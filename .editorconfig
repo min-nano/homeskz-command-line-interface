@@ -1,0 +1,27 @@
+# Formatting rules shared by every language. Language-specific settings go to
+# each language's own configuration (CONTRIBUTING.md).
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.go]
+indent_style = tab
+
+[*.{yml,yaml,md,json}]
+indent_size = 2
+
+# Windows PowerShell 5.1 reads files without a BOM in the ANSI code page and
+# garbles Japanese text (menu and tab names of HomesKZ), so PowerShell files
+# carry a BOM.
+[*.{ps1,psm1,psd1}]
+charset = utf-8-bom
+
+[{LICENSE,NOTICE}]
+indent_style = unset
+indent_size = unset

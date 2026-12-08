@@ -1,0 +1,15 @@
+homeskz-command-line-interface
+Copyright 2026 IKEDA Hiroki
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This is an unofficial project. It is not affiliated with, endorsed by, or
+supported by Integral Corporation. "ホームズ君" and "HomesKZ" are names and
+trademarks of their respective owner and are used only to identify the
+software this project operates.
+
+This repository contains no part of HomesKZ. Using this project requires a
+licensed copy of HomesKZ, used under its own license terms. This project
+operates HomesKZ only through its user interface and documented file import
+and export functions; it does not read, write, or reverse-engineer the
+native project file format.
