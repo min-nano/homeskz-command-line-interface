@@ -27,6 +27,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: cli/go.mod
+          # No go.sum: the CLI has no dependencies.
+          cache: false
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
@@ -50,6 +52,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: cli/go.mod
+          # No go.sum: the CLI has no dependencies.
+          cache: false
       - name: Install Pester and PSScriptAnalyzer
         run: |
           Set-PSRepository PSGallery -InstallationPolicy Trusted
@@ -57,7 +61,8 @@ jobs:
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
       - name: PSScriptAnalyzer
         run: |
-          $issues = Invoke-ScriptAnalyzer -Path bridge, scripts -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 |
+          $issues = @('bridge', 'scripts') |
+            ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 } |
             Where-Object { $_.ScriptPath -notlike '*\tests\*' }
           $issues | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
           if ($issues) { exit 1 }

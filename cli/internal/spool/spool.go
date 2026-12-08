@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync/atomic"
 	"time"
 )
 
@@ -85,11 +86,25 @@ func Running(dir string) bool {
 	return isLocked(filepath.Join(dir, LockName))
 }
 
-// NewID returns an id whose lexical order follows the creation time.
+var lastStamp atomic.Int64
+
+// NewID returns an id whose lexical order follows the creation order within
+// this process. The clock is coarse on Windows, so equal readings are bumped
+// by one nanosecond.
 func NewID() string {
+	now := time.Now().UnixNano()
+	for {
+		last := lastStamp.Load()
+		if now <= last {
+			now = last + 1
+		}
+		if lastStamp.CompareAndSwap(last, now) {
+			break
+		}
+	}
 	var b [4]byte
 	_, _ = rand.Read(b[:])
-	return fmt.Sprintf("%019d-%s", time.Now().UnixNano(), hex.EncodeToString(b[:]))
+	return fmt.Sprintf("%019d-%s", now, hex.EncodeToString(b[:]))
 }
 
 // ValidID reports whether id may be used as a file name in the spool.

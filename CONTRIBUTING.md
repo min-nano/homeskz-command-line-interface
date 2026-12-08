@@ -27,7 +27,7 @@ cd cli && go vet ./... && go test -race ./...
 ```powershell
 # ブリッジ（Windows。Pester 5 と PSScriptAnalyzer）
 Invoke-Pester -Path bridge/tests
-Invoke-ScriptAnalyzer -Path bridge, scripts -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
+'bridge', 'scripts' | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 }
 
 # CLI とブリッジを通しで（HomesKZ は不要）
 cd cli; go build -o ..\dist\hkz.exe .\cmd\hkz; cd ..
