@@ -19,6 +19,9 @@ $env:HKZ_SPOOL = $spool
 $failures = 0
 
 function Check([string]$What, [int]$WantExit, [string]$WantOut, [string[]]$HkzArgs) {
+    # Windows PowerShell 5.1 turns stderr of a native command into an error
+    # record, which 'Stop' would make fatal. hkz writes errors to stderr.
+    $ErrorActionPreference = 'Continue'
     $out = & $Hkz @HkzArgs 2>$null
     $code = $LASTEXITCODE
     $text = ($out -join "`n")
@@ -42,7 +45,9 @@ try {
     $deadline = (Get-Date).AddSeconds(30)
     do {
         Start-Sleep -Milliseconds 200
+        $ErrorActionPreference = 'Continue'
         & $Hkz status *> $null
+        $ErrorActionPreference = 'Stop'
     } while ($LASTEXITCODE -ne 0 -and (Get-Date) -lt $deadline)
 
     Check 'status' 0 '"running":true' @('status')
@@ -60,3 +65,5 @@ try {
 
 if ($failures -gt 0) { throw "$failures check(s) failed" }
 Write-Host 'all checks passed'
+# Do not leak the exit status of the last hkz call (24) to the caller.
+exit 0
