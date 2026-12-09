@@ -26,7 +26,8 @@ jobs:
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
       - name: PSScriptAnalyzer
         run: |
-          $issues = Invoke-ScriptAnalyzer -Path HomesKZ -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 |
+          $issues = @('HomesKZ', 'scripts') |
+            ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 } |
             Where-Object { $_.ScriptPath -notlike '*\tests\*' }
           $issues | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
           if ($issues) { exit 1 }

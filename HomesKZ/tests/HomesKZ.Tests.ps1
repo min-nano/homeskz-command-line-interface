@@ -25,16 +25,37 @@ Describe 'module' {
     }
 }
 
-Describe 'commands not confirmed yet' {
-    It '<name> throws NotImplementedException' -ForEach @(
-        @{ name = 'Import-HkzIfc'; params = @{ Path = 'C:\a.ifc' } }
-        @{ name = 'Invoke-HkzCalc'; params = @{} }
-        @{ name = 'Export-HkzReport'; params = @{ Path = 'C:\a.pdf' } }
+Describe 'Export-HkzReport' {
+    It 'rejects the path <path>' -ForEach @(
+        @{ path = 'report.pdf' }
+        @{ path = 'C:\a\b.txt' }
+        @{ path = 'C:\no\such\folder\report.pdf' }
     ) {
-        $err = $null
-        try { & $name @params } catch { $err = $_ }
-        $err | Should -Not -BeNullOrEmpty
-        $err.Exception | Should -BeOfType [System.NotImplementedException]
+        { Export-HkzReport -Path $path } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'does not replace a file without -Force' {
+        $pdf = Join-Path $TestDrive 'exists.pdf'
+        Set-Content -LiteralPath $pdf -Value 'x'
+        { Export-HkzReport -Path $pdf } | Should -Throw '*-Force*'
+        Test-Path -LiteralPath $pdf | Should -BeTrue
+    }
+}
+
+Describe 'commands that need HomesKZ2' {
+    BeforeAll {
+        # No main window of a process that is not HomesKZ2.
+        $script:NoSuch = 1
+    }
+
+    It '<_> fails without a HomesKZ2 main window' -ForEach @('Invoke-HkzCalc', 'Import-HkzIfc') {
+        $params = @{ ProcessId = $script:NoSuch }
+        if ($_ -eq 'Import-HkzIfc') {
+            $ifc = Join-Path $TestDrive 'a.ifc'
+            Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
+            $params.Path = $ifc
+        }
+        { & $_ @params } | Should -Throw '*no main window*'
     }
 }
 
@@ -65,6 +86,22 @@ Describe 'Open-HkzProject' {
         $si.Arguments | Should -BeExactly '"C:\work\a b.HK5"'
         $si.UseShellExecute | Should -BeFalse
         $si.WorkingDirectory | Should -Be 'C:\HomesKZ'
+    }
+}
+
+Describe 'Import-HkzIfc' {
+    It 'rejects the path <path>' -ForEach @(
+        @{ path = 'box.ifc' }
+        @{ path = 'C:\a\b.HK5' }
+        @{ path = 'C:\no\such\file.ifc' }
+    ) {
+        { Import-HkzIfc -Path $path } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'needs every height' {
+        $ifc = Join-Path $TestDrive 'a.ifc'
+        Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
+        { Import-HkzIfc -Path $ifc -Levels @{ '土台天端' = 'FD' } } | Should -Throw -ExceptionType ([System.ArgumentException])
     }
 }
 

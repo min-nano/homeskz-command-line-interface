@@ -72,6 +72,23 @@ public static class Native {
         method = m;
         return done;
     }
+    // The texts of the status bar directly under a window, through UI Automation,
+    // given up after ms (UI Automation can hang on a window that is busy).
+    // Children only: searching the descendants of a file dialog walks the shell
+    // view and can take minutes. Null if it did not finish in time.
+    public static string[] StatusTexts(IntPtr h, int ms) {
+        var r = new List<string>();
+        bool done = Within(() => {
+            var AE = System.Windows.Automation.AutomationElement.FromHandle(h);
+            var bar = AE.FindFirst(System.Windows.Automation.TreeScope.Children,
+                new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.StatusBar));
+            if (bar == null) return;
+            var w = System.Windows.Automation.TreeWalker.ControlViewWalker;
+            for (var c = w.GetFirstChild(bar); c != null; c = w.GetNextSibling(c)) { if (!string.IsNullOrEmpty(c.Current.Name)) lock (r) r.Add(c.Current.Name); }
+        }, ms);
+        if (!done) return null;
+        return r.ToArray();
+    }
     // A UI Automation Invoke (a menu item), waited for at most ms as in Within.
     public static bool InvokeWithin(System.Windows.Automation.InvokePattern p, int ms) {
         return Within(() => p.Invoke(), ms);
@@ -111,6 +128,46 @@ public static class Native {
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     // WM_CLOSE, posted: what the close box of the window does, without waiting for it.
     public static bool PostClose(IntPtr h) { return PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); }
+    // A left click at a point of one window, given in its client coordinates,
+    // posted to that window only (not input to the desktop). For controls that
+    // draw themselves and expose nothing to UI Automation or MSAA.
+    public static void PostClick(IntPtr h, int x, int y) {
+        IntPtr lp = (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
+        PostMessage(h, 0x0200, IntPtr.Zero, lp);       // WM_MOUSEMOVE
+        PostMessage(h, 0x0201, (IntPtr)0x0001, lp);    // WM_LBUTTONDOWN, MK_LBUTTON
+        PostMessage(h, 0x0202, IntPtr.Zero, lp);       // WM_LBUTTONUP
+    }
+    // A key pressed on one window (WM_KEYDOWN / WM_KEYUP posted to it).
+    public static void PostKey(IntPtr h, int vk) {
+        PostMessage(h, 0x0100, (IntPtr)vk, (IntPtr)1);
+        PostMessage(h, 0x0101, (IntPtr)vk, (IntPtr)unchecked((int)0xC0000001));
+    }
+    // Text typed into one window: WM_CHAR for each character, sent to it.
+    public static void SendChars(IntPtr h, string text) {
+        foreach (char c in text) SendMessage(h, 0x0102, (IntPtr)c, (IntPtr)1);
+    }
+    // List box items, and the client point at the middle of item i.
+    public static string[] ListItems(IntPtr h) {
+        int n = (int)SendMessage(h, 0x018B, IntPtr.Zero, IntPtr.Zero); // LB_GETCOUNT
+        var r = new string[Math.Max(n, 0)];
+        for (int i = 0; i < n; i++) {
+            int len = (int)SendMessage(h, 0x018A, (IntPtr)i, IntPtr.Zero); // LB_GETTEXTLEN
+            var s = new StringBuilder(Math.Max(len, 0) + 1); SendMessage(h, 0x0189, (IntPtr)i, s); r[i] = s.ToString(); // LB_GETTEXT
+        }
+        return r;
+    }
+    // Selects item i of a list box as a user would: LB_SETCURSEL, then
+    // LBN_SELCHANGE to its parent (SelectedIndexChanged in WinForms).
+    public static void ListSelect(IntPtr h, int i) {
+        SendMessage(h, 0x0186, (IntPtr)i, IntPtr.Zero); // LB_SETCURSEL
+        int id = GetDlgCtrlID(h);
+        SendMessage(GetParent(h), 0x0111, (IntPtr)((1 << 16) | (id & 0xFFFF)), h); // WM_COMMAND, LBN_SELCHANGE
+    }
+    public static int[] ListItemPoint(IntPtr h, int i) {
+        int top = (int)SendMessage(h, 0x018E, IntPtr.Zero, IntPtr.Zero);          // LB_GETTOPINDEX
+        int ih = (int)SendMessage(h, 0x01A1, (IntPtr)i, IntPtr.Zero);              // LB_GETITEMHEIGHT
+        return new int[] { 20, (i - top) * ih + ih / 2 };
+    }
     public static void SetText(IntPtr h, string text) { SendMessage(h, 0x000C, IntPtr.Zero, text); } // WM_SETTEXT
 
     // Combo box items, and selection with the notifications the owner listens to.

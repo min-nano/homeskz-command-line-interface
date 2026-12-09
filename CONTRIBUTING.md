@@ -15,7 +15,8 @@ issue・pull request を歓迎します（日本語・英語のどちらでも�
 | `HomesKZ/HomesKZ.psm1` | コマンド（`Open-HkzProject` など）と、画面操作の内部の関数 |
 | `HomesKZ/Native.cs` | Win32・MSAA・UI Automation の呼び出し（モジュールが `Add-Type` で読み込む） |
 | `HomesKZ/HomesKZ.psd1` | モジュールのマニフェスト（公開するコマンドの一覧） |
-| `HomesKZ/tests/` | Pester のテスト |
+| `HomesKZ/tests/` | Pester のテストと、テスト用の自作の IFC（`fixtures/`） |
+| `scripts/e2e-vm.ps1` | HomesKZ2 が入った Windows で、全てのコマンドを 1 回ずつ実行する確認（手動） |
 | `docs/` | 設計・コマンド・ロードマップ |
 
 対象は Windows PowerShell 5.1 のみです（[設計](docs/design.md)）。
@@ -25,10 +26,14 @@ issue・pull request を歓迎します（日本語・英語のどちらでも�
 ```powershell
 # Windows PowerShell 5.1 で（Pester 5 と PSScriptAnalyzer。HomesKZ は不要）
 Invoke-Pester -Path HomesKZ/tests
-Invoke-ScriptAnalyzer -Path HomesKZ -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
+'HomesKZ', 'scripts' | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 }
 ```
 
-CI（`.github/workflows/ci.yml`）は上の両方を実行します。HomesKZ を使う確認は CI ではできないので、手元で確認した手順と結果を pull request に記載してください。
+CI（`.github/workflows/ci.yml`）は上の両方を実行します。HomesKZ を使う確認は CI ではできないので、HomesKZ2 が入った Windows のデスクトップで次を実行し、結果を pull request に記載してください（HomesKZ2 は閉じておく。物件はご自身のものの複製を使う）。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e-vm.ps1 -Project C:\work\sample.HK5
+```
 
 ## 規約
 

@@ -7,7 +7,7 @@
 > - **非公式のプロジェクトです。** 株式会社インテグラルとは関係がなく、同社の承認や支援を受けていません。本ツールに関するお問い合わせを同社へ送らないでください。
 > - **ホームズ君構造EX は同梱していません。** 利用者ご自身が正規にライセンスを受けた製品を、その使用許諾の範囲で使用してください。
 > - **ネイティブ形式（.HK5）の解析・リバースエンジニアリングは行いません。** 本ツールは画面の操作（UI Automation / MSAA）と、製品が備える IFC の読込・帳票の出力機能のみを使用します。
-> - 開発中です（[ロードマップ](docs/roadmap.md)）。IFC 読込・計算の実行・帳票 PDF の出力はまだ実装されていません。
+> - 開発中です（[ロードマップ](docs/roadmap.md)）。計算と帳票は、今は建築基準法の壁量計算だけ、IFC 読込は平屋だけに対応しています。
 
 English: An unofficial PowerShell module for Integral's HomesKZ (ホームズ君構造EX) structural design software on Windows. It drives the application through UI Automation; it does not include HomesKZ and does not parse its native file format. You need your own licensed copy. Documentation is mainly in Japanese; issues and pull requests in English are welcome.
 
@@ -53,12 +53,19 @@ Open-HkzProject C:\work\sample.HK5
 # --------- ----                  -----
 #      5678 C:\work\sample.HK5    ホームズ君「構造EX」 Ver5.16A - [sample.HK5]
 
+# 建築基準法の壁量計算の［判定］を行い、帳票を PDF にする
+Invoke-HkzCalc
+Export-HkzReport C:\work\out\report.pdf
+
+# IFC2x3（平屋）を新しいデータに読み込む
+Import-HkzIfc C:\work\box.ifc
+
 # 一覧と説明
 Get-Command -Module HomesKZ
-Get-Help Open-HkzProject -Full
+Get-Help Import-HkzIfc -Full
 ```
 
-失敗したときは例外を投げます。まだ実機で手順を確認していないコマンド（`Import-HkzIfc`・`Invoke-HkzCalc`・`Export-HkzReport`）は `NotImplementedException` を投げます。各コマンドの詳細は [docs/tools.md](docs/tools.md) にあります。
+失敗したときは例外を投げます。HomesKZ2 が想定しないメッセージを出したときは、その文を例外のメッセージにします。各コマンドの詳細と、実機で確認した手順は [docs/tools.md](docs/tools.md) にあります。
 
 ## ドキュメント
 

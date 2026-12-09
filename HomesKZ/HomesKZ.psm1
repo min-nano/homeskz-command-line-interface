@@ -55,6 +55,15 @@ function Get-HkzTopWindow([string]$Title, [int]$ProcessId) {
     }
 }
 
+# The main window of HomesKZ2 (title 「ホームズ君「構造EX」 Ver…」), of process
+# $ProcessId if given. Throws if there is none or, without $ProcessId, more than one.
+function Get-HkzMainWindow([int]$ProcessId) {
+    $m = @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title.StartsWith('ホームズ君「構造EX」 Ver', [StringComparison]::Ordinal) })
+    if ($m.Count -eq 0) { throw (New-HkzError 'HomesKZ2 is not running (no main window); open a project first (Open-HkzProject)') }
+    if ($m.Count -gt 1) { throw (New-HkzError "$($m.Count) HomesKZ2 main windows; give -ProcessId") }
+    return $m[0]
+}
+
 # The child windows of a window, with what the operations below look at.
 function Get-HkzChild([IntPtr]$Hwnd) {
     foreach ($c in [HomesKZ.Native]::Children($Hwnd)) {
@@ -98,16 +107,8 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
 # What a window shows: its labels, buttons and status bar.
 function Read-HkzWindow($Window) {
     $kids = @(Get-HkzChild $Window.Hwnd)
-    $AE = [System.Windows.Automation.AutomationElement]
-    # Children only: searching the descendants of a file dialog walks the shell view and can take minutes.
-    $cond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::StatusBar)
-    $sbar = $AE::FromHandle($Window.Hwnd).FindFirst('Children', $cond)
-    $status = @()
-    if ($sbar) {
-        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-        $c = $walker.GetFirstChild($sbar)
-        while ($c) { if ($c.Current.Name) { $status += $c.Current.Name }; $c = $walker.GetNextSibling($c) }
-    }
+    # $null when UI Automation did not answer in time (the window is busy).
+    $status = [HomesKZ.Native]::StatusTexts($Window.Hwnd, 3000)
     [pscustomobject]@{
         Title   = $Window.Title
         Status  = $status
@@ -131,18 +132,23 @@ function Invoke-HkzButton($Window, [string]$Name) {
     return (Invoke-HkzPress $m[0].Hwnd)
 }
 
-# Presses a button without text: the one of width $Width in the panel of size
-# $PanelWidth x $PanelHeight, at offset $Offset (x, y) in the panel if given.
-function Invoke-HkzButtonAt($Window, [int]$PanelWidth, [int]$PanelHeight, [int]$Width, [int[]]$Offset) {
+# Presses a button without text: the one of width $Width (and height $Height,
+# if given) in the panel of size $PanelWidth x $PanelHeight, at offset $Offset
+# (x, y) in the panel if given. Without a panel size, the buttons of any panel
+# count and $Offset is taken from each button's own panel.
+function Invoke-HkzButtonAt($Window, [int]$PanelWidth, [int]$PanelHeight, [int]$Width, [int]$Height, [int[]]$Offset) {
     $kids = @(Get-HkzChild $Window.Hwnd)
-    $panels = @($kids | Where-Object { $_.Visible -and $_.Rect[2] -eq $PanelWidth -and $_.Rect[3] -eq $PanelHeight })
-    if ($panels.Count -ne 1) { throw (New-HkzError "expected 1 panel ${PanelWidth}x${PanelHeight}, found $($panels.Count)") }
-    $pr = $panels[0].Rect
-    $m = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Parent -eq $panels[0].Hwnd -and $_.Rect[2] -eq $Width })
-    if ($Offset) { $m = @($m | Where-Object { ($_.Rect[0] - $pr[0]) -eq $Offset[0] -and ($_.Rect[1] - $pr[1]) -eq $Offset[1] }) }
+    $m = @($kids | Where-Object { (Test-HkzButton $_) -and -not $_.Text -and $_.Rect[2] -eq $Width -and (-not $Height -or $_.Rect[3] -eq $Height) })
+    if ($PanelWidth) {
+        $panels = @($kids | Where-Object { $_.Visible -and $_.Rect[2] -eq $PanelWidth -and $_.Rect[3] -eq $PanelHeight })
+        if ($panels.Count -ne 1) { throw (New-HkzError "expected 1 panel ${PanelWidth}x${PanelHeight}, found $($panels.Count)") }
+        $m = @($m | Where-Object { $_.Parent -eq $panels[0].Hwnd })
+    }
+    $off = { param($b) $pr = [HomesKZ.Native]::Rect($b.Parent); @(($b.Rect[0] - $pr[0]), ($b.Rect[1] - $pr[1])) }
+    if ($Offset) { $m = @($m | Where-Object { $o = & $off $_; $o[0] -eq $Offset[0] -and $o[1] -eq $Offset[1] }) }
     if ($m.Count -ne 1) {
-        $at = ($m | ForEach-Object { '{0},{1}' -f ($_.Rect[0] - $pr[0]), ($_.Rect[1] - $pr[1]) }) -join ' '
-        throw (New-HkzError "expected 1 button of width $Width in the panel, found $($m.Count) (offsets: $at)")
+        $at = ($m | ForEach-Object { (& $off $_) -join ',' }) -join ' '
+        throw (New-HkzError "expected 1 button of width $Width, found $($m.Count) (offsets: $at)")
     }
     return (Invoke-HkzPress $m[0].Hwnd)
 }
@@ -230,9 +236,149 @@ function Select-HkzTab($Window, [string]$Name) {
     if ($cur -ne $idx) { throw (New-HkzError "tab '$Name' (index $idx) was not selected; current is $cur") }
 }
 
-function New-HkzNotImplemented([string]$Command) {
-    return (New-Object System.NotImplementedException "$Command is not implemented yet: the steps are not confirmed on HomesKZ2 (docs/roadmap.md).")
+# The list box of a drop-down list that is open in process $ProcessId, or $null.
+function Get-HkzDropDownList([int]$ProcessId) {
+    foreach ($h in [HomesKZ.Native]::TopWindows([uint32]$ProcessId)) {
+        if ([HomesKZ.Native]::Text($h)) { continue }
+        foreach ($c in [HomesKZ.Native]::Children($h)) {
+            if ([HomesKZ.Native]::IsWindowVisible($c) -and [HomesKZ.Native]::Cls($c) -like '*LISTBOX*') { return $c }
+        }
+    }
+    return $null
 }
+
+# In the self-drawn table of the group $Group (「エンティティごとの読込先設定」 of
+# 「IFC読込設定」), chooses $Item in the last column of every row that offers it.
+# The table exposes nothing to UI Automation or MSAA, so it is operated with
+# messages posted to its own windows: a click on a cell of the last column
+# (Native.PostClick) opens the cell's editor, an edit box, and usually its
+# drop-down list (F4 on the edit box opens it otherwise). The list tells the
+# values the row offers; the value is chosen as a user would (LB_SETCURSEL with
+# LBN_SELCHANGE, then Enter; Native.ListSelect), else the list is closed with
+# Esc. Clicking an item of the list, or Down on the edit box, shows the value
+# but HomesKZ2 does not take it. The rows are found by going down the column:
+# the editor shows where the clicked row is and how high it is. Returns the
+# number of rows that show $Item. Rows that need scrolling are not reached.
+function Set-HkzTableChoice($Window, [string]$Group, [string]$Item) {
+    $ErrorActionPreference = 'Stop'
+    $kids = @(Get-HkzChild $Window.Hwnd)
+    $box = @($kids | Where-Object { $_.Visible -and $_.Text -ceq $Group })
+    if ($box.Count -ne 1) { throw (New-HkzError "expected 1 group '$Group', found $($box.Count)") }
+    $tables = @($kids | Where-Object { $_.Visible -and $_.Parent -eq $box[0].Hwnd -and $_.Class -like '*.Window.*' } |
+            Sort-Object { $_.Rect[2] * $_.Rect[3] } -Descending)
+    if ($tables.Count -eq 0) { throw (New-HkzError "no table in '$Group'") }
+    $table = $tables[0]
+    $bars = @($kids | Where-Object { $_.Visible -and $_.Parent -eq $table.Hwnd -and $_.Rect[2] -gt 0 -and $_.Rect[2] -lt 30 -and $_.Rect[3] -gt $table.Rect[3] / 2 })
+    $barWidth = if ($bars.Count -gt 0) { $bars[0].Rect[2] } else { 0 }
+    $x = $table.Rect[2] - $barWidth - 55   # inside the last column
+
+    $getEditor = { @(Get-HkzChild $table.Hwnd | Where-Object { $_.Visible -and $_.Class -like '*EDIT*' }) }
+    $closeList = {
+        $l = Get-HkzDropDownList $Window.ProcessId
+        if ($l) { [HomesKZ.Native]::PostKey($l, 0x1B); Start-Sleep -Milliseconds 300 }   # Esc
+    }
+
+    $set = 0; $y = 2; $lastTop = -1; $stepY = 4
+    while ($y -lt $table.Rect[3] - 2) {
+        if ($y -gt 2) { & $closeList }
+        [HomesKZ.Native]::PostClick($table.Hwnd, $x, $y)
+        Start-Sleep -Milliseconds 300
+        $editor = @(& $getEditor)
+        if ($editor.Count -eq 0 -or $editor[0].Rect[1] -eq $lastTop) { $y += $stepY; continue }
+
+        # A new row. The row height is the height of the editor's frame.
+        $lastTop = $editor[0].Rect[1]
+        $rowHeight = [HomesKZ.Native]::Rect([HomesKZ.Native]::GetParent($editor[0].Hwnd))[3]
+        $edit = $editor[0].Hwnd
+        $list = $null
+        for ($t = 0; $t -lt 2 -and -not $list; $t++) {
+            if ($t -eq 1) { [HomesKZ.Native]::PostKey($edit, 0x73) }   # F4: open the list
+            for ($w = 0; $w -lt 10 -and -not $list; $w++) { Start-Sleep -Milliseconds 100; $list = Get-HkzDropDownList $Window.ProcessId }
+        }
+        if (-not $list) { throw (New-HkzError "the drop-down list of a row of '$Group' did not open") }
+        $items = @([HomesKZ.Native]::ListItems($list))
+        $value = [HomesKZ.Native]::Text($edit)
+        $to = [array]::IndexOf($items, $Item)
+        Write-Verbose ("row at {0}: '{1}' of {2}" -f $lastTop, $value, ($items -join '|'))
+        if ($to -ge 0) {
+            [HomesKZ.Native]::ListSelect($list, $to)
+            Start-Sleep -Milliseconds 200
+            [HomesKZ.Native]::PostKey($list, 0x0D)   # Enter
+            $now = ''
+            for ($w = 0; $w -lt 10 -and $now -cne $Item; $w++) { Start-Sleep -Milliseconds 100; $now = [HomesKZ.Native]::Text($edit) }
+            if ($now -cne $Item) { throw (New-HkzError "a row of '$Group' did not take '$Item' (it shows '$now')") }
+        } else {
+            & $closeList
+        }
+        if ([HomesKZ.Native]::Text($edit) -ceq $Item) { $set++ }
+        # Go on from the middle of the next row.
+        $y = ($lastTop - $table.Rect[1]) + $rowHeight + [int]($rowHeight / 2)
+        $stepY = $rowHeight
+    }
+    return $set
+}
+
+# The message boxes of HomesKZ2 shown now (title 「ホームズ君「構造EX」」 or
+# 「ホームズ君」), with their whole text.
+function Get-HkzMessage([int]$ProcessId) {
+    foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title -ceq 'ホームズ君「構造EX」' -or $_.Title -ceq 'ホームズ君' })) {
+        $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
+        [pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title; ProcessId = $w.ProcessId; Text = $text }
+    }
+}
+
+# Sets the file name of a common file dialog (open or save) to $Path: the edit
+# box inside the file name combo box, typed with WM_CHAR. WM_SETTEXT shows the
+# text, but the newer save dialog does not use it.
+function Set-HkzFileName($Window, [string]$Path) {
+    $edits = @(Get-HkzChild $Window.Hwnd | Where-Object { $_.Visible -and $_.Class -ceq 'Edit' -and [HomesKZ.Native]::Cls($_.Parent) -like 'ComboBox*' })
+    if ($edits.Count -eq 0) { throw (New-HkzError "no file name box in '$($Window.Title)'") }
+    [HomesKZ.Native]::SetText($edits[0].Hwnd, '')
+    [HomesKZ.Native]::SendChars($edits[0].Hwnd, $Path)
+    $now = [HomesKZ.Native]::Text($edits[0].Hwnd)
+    if ($now -cne $Path) { throw (New-HkzError "the file name box shows '$now', not '$Path'") }
+}
+
+# Shows the menu screen of the main window (the first screen after a project is
+# opened): from an input screen with ［メニュー］. Returns the main window.
+function Enter-HkzMenuScreen($Main, [int]$TimeoutSeconds) {
+    $hasMenuButton = { param($w) @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq 'メニュー' }).Count -gt 0 }
+    if (-not (& $hasMenuButton $Main)) { return $Main }
+    $null = Invoke-HkzButton $Main 'メニュー'
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 500
+        $main = Get-HkzMainWindow $Main.ProcessId
+        if (-not (& $hasMenuButton $main)) { return $main }
+    }
+    throw (New-HkzError "the menu screen did not open within $TimeoutSeconds s")
+}
+
+# Shows the screen 「建築基準法 壁量計算」 of the main window: from the menu
+# screen with its image button 「基準法壁量計算」 (the left column, 110 x 55 at
+# 14,198 in its panel; Ver.5.16A, 100 %), from the input screen with ［壁量］.
+# Throws with the text of a message HomesKZ2 shows instead (such as conditions
+# that are not set yet). Returns the main window.
+function Enter-HkzWallScreen($Main, [int]$TimeoutSeconds) {
+    $isWall = { param($w) @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq '判定' }).Count -gt 0 }
+    if (& $isWall $Main) { return $Main }
+    $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq '壁量' })
+    if ($buttons.Count -gt 0) { $null = Invoke-HkzPress $buttons[0].Hwnd }
+    else { $null = Invoke-HkzButtonAt $Main -Width 110 -Height 55 -Offset 14, 198 }
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 500
+        $msg = @(Get-HkzMessage $Main.ProcessId)
+        if ($msg.Count -gt 0) {
+            $null = Invoke-HkzButton (Get-HkzTopWindow -ProcessId $Main.ProcessId | Where-Object { $_.Hwnd -eq $msg[0].Hwnd }) 'OK'
+            throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
+        }
+        $main = Get-HkzMainWindow $Main.ProcessId
+        if (& $isWall $main) { return $main }
+    }
+    throw (New-HkzError "the screen 建築基準法 壁量計算 did not open within $TimeoutSeconds s")
+}
+
 
 # ================================================================ commands
 
@@ -294,42 +440,215 @@ function Open-HkzProject {
 
 <#
 .SYNOPSIS
-TODO: reads an IFC2x3 file into the open project with 「IFCファイル読込」.
+Reads an IFC2x3 file into new data with 「IFCファイル読込」 (平屋 only so far).
 
 .DESCRIPTION
-Not implemented yet: the IFC entity table of 「IFC読込設定」 cannot be operated
-so far (docs/roadmap.md). Always throws NotImplementedException.
+Chooses ファイル(F) > IFCファイル読込, closes 「IFC読込について」, opens the file,
+and in 「IFC読込設定」 chooses 平屋, the storeys of the IFC for the heights,
+and 「通り芯」 for the IfcGrid rows of the entity table. Then presses OK,
+closes 「建物概要」 and 「IFCファイルを読み込みました。」. The IFC is read into new
+data (「データを新規作成してプラン1に読み込む」, the default). Returns the path and
+the title of the main window.
+
+The IFC needs an IfcGrid and, for 平屋, three storeys for 土台天端, 1階床 and
+1階小屋梁天端, each higher than the one before (docs/tools.md).
+
+.PARAMETER Path
+The absolute path of the .ifc file.
+
+.PARAMETER Levels
+The storey (IfcBuildingStorey name) of each height. Default:
+@{ '土台天端' = 'FD'; '1階床' = '1F'; '1階小屋梁天端' = 'RF' }.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER DiscardChanges
+When HomesKZ2 asks whether to save the data open now (「…を保存しますか？」),
+answer いいえ. Without it, answer キャンセル and throw.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 120.
 #>
 function Import-HkzIfc {
     [CmdletBinding()]
-    param([Parameter(Mandatory = $true, Position = 0)][string]$Path)
-    throw (New-HkzNotImplemented 'Import-HkzIfc')
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true, Position = 0)]
+        [string]$Path,
+        [hashtable]$Levels = @{ '土台天端' = 'FD'; '1階床' = '1F'; '1階小屋梁天端' = 'RF' },
+        [int]$ProcessId,
+        [switch]$DiscardChanges,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 120
+    )
+    $ErrorActionPreference = 'Stop'
+    if (-not [System.IO.Path]::IsPathRooted($Path)) { throw (New-Object System.ArgumentException 'Path must be absolute.') }
+    if ([System.IO.Path]::GetExtension($Path) -ine '.ifc') { throw (New-Object System.ArgumentException 'Path must be an .ifc file.') }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-Object System.ArgumentException "No such file: $Path") }
+    foreach ($k in @('土台天端', '1階床', '1階小屋梁天端')) {
+        if (-not $Levels.ContainsKey($k)) { throw (New-Object System.ArgumentException "Levels must give '$k'.") }
+    }
+
+    $main = Enter-HkzMenuScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
+    $procId = $main.ProcessId
+    if (-not (Invoke-HkzMenu $main 'ファイル(F)', 'IFCファイル読込')) { Write-Verbose 'IFCファイル読込 opened a dialog' }
+    $about = Wait-HkzWindow -Title 'IFC読込について' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+    $null = Invoke-HkzButton $about 'OK'
+    $open = Wait-HkzWindow -Title 'IFCファイル読込' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+    Set-HkzFileName $open $Path
+    $null = Invoke-HkzButton $open '開く(&O)'
+    Write-Verbose "opened $Path"
+
+    $set = Wait-HkzWindow -Title 'IFC読込設定' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+    $null = Invoke-HkzButton $set '平屋'
+    Select-HkzTab $set '天端の基準を選択'
+    foreach ($k in @('土台天端', '1階床', '1階小屋梁天端')) {
+        $name = [string]$Levels[$k]
+        $combo = [HomesKZ.Native]::FieldNear((Get-HkzLabel $set $k), $true)
+        $item = @([HomesKZ.Native]::ComboItems($combo) | Where-Object { $_.StartsWith($name + '(', [StringComparison]::Ordinal) })
+        if ($item.Count -ne 1) { throw (New-HkzError "expected 1 storey '$name' for '$k', found $($item.Count); items: $([HomesKZ.Native]::ComboItems($combo) -join ', ')") }
+        $null = Select-HkzFieldItem $set $k $item[0]
+        Write-Verbose "$k = $($item[0])"
+    }
+    $grids = Set-HkzTableChoice $set 'エンティティごとの読込先設定' '通り芯'
+    if ($grids -lt 1) { throw (New-HkzError 'no IfcGrid row in the entity table') }
+    Write-Verbose "IfcGrid rows set to 通り芯: $grids"
+    $null = Invoke-HkzButton $set 'OK'
+
+    # After OK: 「建物概要」, then the message 「IFCファイルを読み込みました。」. Any
+    # other message is a failure (such as a height that is not accepted).
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ($true) {
+        if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the IFC was not read within $TimeoutSeconds s") }
+        Start-Sleep -Milliseconds 500
+        $wins = @(Get-HkzTopWindow -ProcessId $procId)
+        $summary = @($wins | Where-Object { $_.Title.StartsWith('建物概要') })
+        if ($summary.Count -gt 0) { $null = Invoke-HkzButton $summary[0] 'OK'; Write-Verbose 'closed 建物概要'; continue }
+        $messages = @($wins | Where-Object { $_.Title -ceq 'ホームズ君「構造EX」' })
+        if ($messages.Count -eq 0) { continue }
+        $text = (@(Get-HkzChild $messages[0].Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
+        if ($text.StartsWith('IFCファイルを読み込みました。')) { $null = Invoke-HkzButton $messages[0] 'OK'; break }
+        if ($text.EndsWith('を保存しますか？')) {
+            # The data open now has changes that are not saved.
+            if ($DiscardChanges) { $null = Invoke-HkzButton $messages[0] 'いいえ(&N)'; Write-Verbose "discarded: $text"; continue }
+            $null = Invoke-HkzButton $messages[0] 'キャンセル'
+            throw (New-HkzError "HomesKZ2 asks: $text Save the data first, or give -DiscardChanges.")
+        }
+        throw (New-HkzError "HomesKZ2 says: $text")
+    }
+    [pscustomobject]@{
+        Path  = $Path
+        Title = (Get-HkzMainWindow $procId).Title
+    }
 }
 
 <#
 .SYNOPSIS
-TODO: runs the structural calculation of the open project.
+Runs the wall quantity check (建築基準法 壁量計算) of the open data: ［判定］.
 
 .DESCRIPTION
-Not implemented yet (docs/roadmap.md). Always throws NotImplementedException.
+Shows the screen 「建築基準法 壁量計算」 and presses ［判定］, which opens the
+judgement table (「建築基準法 壁量計算　判定表」), then closes it. HomesKZ2
+draws the table itself and exposes nothing of it, so the result is not
+returned: write the report with Export-HkzReport to read it. A message that
+HomesKZ2 shows instead (such as 「壁量計算や柱の小径判定のための条件が未設定です。」)
+is thrown. Only 建築基準法 壁量計算 is supported so far.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 120.
 #>
 function Invoke-HkzCalc {
     [CmdletBinding()]
-    param()
-    throw (New-HkzNotImplemented 'Invoke-HkzCalc')
+    [OutputType([pscustomobject])]
+    param(
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 120
+    )
+    $ErrorActionPreference = 'Stop'
+    $main = Enter-HkzWallScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
+    $null = Invoke-HkzButton $main '判定'
+    $table = Wait-HkzWindow -Title '判定表' -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds
+    $title = $table.Title
+    $null = Invoke-HkzButton $table '閉じる'
+    [pscustomobject]@{
+        Calculation = '建築基準法 壁量計算'
+        Table       = $title
+        Title       = $main.Title
+    }
 }
 
 <#
 .SYNOPSIS
-TODO: writes the calculation report (帳票) of the open project as PDF.
+Writes the report (帳票) of the wall quantity check (建築基準法 壁量計算) as PDF.
 
 .DESCRIPTION
-Not implemented yet (docs/roadmap.md). Always throws NotImplementedException.
+Shows the screen 「建築基準法 壁量計算」, presses ［印刷］, and in 「印刷選択」
+［PDF出力］ with the reports and paper settings as they are. Gives $Path to the
+save dialog and waits for 「PDFファイルを出力しました。」. Returns the path and the
+size of the file.
+
+.PARAMETER Path
+The absolute path of the .pdf file to write. Its folder must exist.
+
+.PARAMETER Force
+Replace the file if it exists (it is deleted first). Without it, an existing file is an error.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen and for the PDF. Default: 300.
 #>
 function Export-HkzReport {
     [CmdletBinding()]
-    param([Parameter(Mandatory = $true, Position = 0)][string]$Path)
-    throw (New-HkzNotImplemented 'Export-HkzReport')
-}
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true, Position = 0)]
+        [string]$Path,
+        [switch]$Force,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 300
+    )
+    $ErrorActionPreference = 'Stop'
+    if (-not [System.IO.Path]::IsPathRooted($Path)) { throw (New-Object System.ArgumentException 'Path must be absolute.') }
+    if ([System.IO.Path]::GetExtension($Path) -ine '.pdf') { throw (New-Object System.ArgumentException 'Path must be a .pdf file.') }
+    if (-not (Test-Path -LiteralPath ([System.IO.Path]::GetDirectoryName($Path)) -PathType Container)) { throw (New-Object System.ArgumentException "No such folder: $([System.IO.Path]::GetDirectoryName($Path))") }
+    if (Test-Path -LiteralPath $Path) {
+        if (-not $Force) { throw (New-Object System.ArgumentException "The file exists: $Path (give -Force to replace it)") }
+        Remove-Item -LiteralPath $Path
+    }
 
+    $main = Enter-HkzWallScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
+    $procId = $main.ProcessId
+    $null = Invoke-HkzButton $main '印刷'
+    $select = Wait-HkzWindow -Title '印刷選択' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+    $null = Invoke-HkzButton $select 'PDF出力'
+    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+    Set-HkzFileName $save $Path
+    $null = Invoke-HkzButton $save '保存(&S)'
+    Write-Verbose "writing $Path"
+
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ($true) {
+        if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the PDF was not written within $TimeoutSeconds s") }
+        Start-Sleep -Milliseconds 500
+        $msg = @(Get-HkzMessage $procId)
+        if ($msg.Count -eq 0) { continue }
+        $w = Get-HkzTopWindow -ProcessId $procId | Where-Object { $_.Hwnd -eq $msg[0].Hwnd }
+        $null = Invoke-HkzButton $w 'OK'
+        if (-not $msg[0].Text.StartsWith('PDFファイルを出力しました。')) { throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
+        if (-not $msg[0].Text.Contains($Path)) { throw (New-HkzError "HomesKZ2 wrote another file: $($msg[0].Text)") }
+        break
+    }
+    [pscustomobject]@{
+        Path   = $Path
+        Length = (Get-Item -LiteralPath $Path).Length
+    }
+}
 Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport

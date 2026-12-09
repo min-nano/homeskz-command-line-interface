@@ -1,24 +1,24 @@
 # コマンド
 
-`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。
+`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。全て Ver.5.16A で確認しました（`scripts/e2e-vm.ps1`）。
 
-| コマンド | 状態 | 引数 | 結果 |
-| --- | --- | --- | --- |
-| `Open-HkzProject` | 実装済み（Ver.5.16A で確認） | `-Path`: .HK5 の絶対パス、`-Exe`: HomesKZ2.exe（省略可）、`-TimeoutSeconds`: 画面ごとの待ち時間（既定 120） | `ProcessId`・`Path`・`Title`（メインの窓のタイトル） |
-| `Import-HkzIfc` | TODO | `-Path`: .ifc | 未定 |
-| `Invoke-HkzCalc` | TODO | なし | 未定 |
-| `Export-HkzReport` | TODO | `-Path`: .pdf | 未定 |
+| コマンド | 引数 | 結果 |
+| --- | --- | --- |
+| `Open-HkzProject` | `-Path`: .HK5 の絶対パス、`-Exe`: HomesKZ2.exe（省略可）、`-TimeoutSeconds`（既定 120） | `ProcessId`・`Path`・`Title`（メインの窓のタイトル） |
+| `Import-HkzIfc` | `-Path`: .ifc の絶対パス、`-Levels`: 高さごとの階の名前（既定 `@{ '土台天端'='FD'; '1階床'='1F'; '1階小屋梁天端'='RF' }`）、`-DiscardChanges`、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `Path`・`Title` |
+| `Invoke-HkzCalc` | `-ProcessId`、`-TimeoutSeconds`（既定 120） | `Calculation`（`建築基準法 壁量計算`）・`Table`・`Title` |
+| `Export-HkzReport` | `-Path`: .pdf の絶対パス（フォルダは既存）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Path`・`Length` |
 
-TODO のコマンドは、実機で手順を確認するまで `NotImplementedException` を投げます（[ロードマップ](roadmap.md)）。コマンドの一覧は `HomesKZ.psd1` の `FunctionsToExport` と対応しており、変更する場合は両方を直します。
-
-## `Open-HkzProject`
+`-ProcessId` は、HomesKZ2 が複数動いているときに使うものを指定します。コマンドの一覧は `HomesKZ.psd1` の `FunctionsToExport` と対応しており、変更する場合は両方を直します。
 
 ```powershell
-Open-HkzProject C:\work\sample.HK5 -Verbose
-# VERBOSE: started HomesKZ2 (process 5678)
-# VERBOSE: pressed ［起動］
-# VERBOSE: closed 「データを開きました。」
+Open-HkzProject C:\work\sample.HK5                  # 約 30 秒
+Invoke-HkzCalc                                      # 約 20 秒
+Export-HkzReport C:\work\out\report.pdf             # 約 45 秒
+Import-HkzIfc C:\work\box.ifc -DiscardChanges       # 約 25 秒。新しいデータに読み込む
 ```
+
+## `Open-HkzProject`
 
 1. HomesKZ2.exe を `"<HomesKZ2.exe>" "<パス>"` ちょうどのコマンドラインで起動する。Windows PowerShell 5.1 の `Start-Process` は末尾に空白を付けるため使わない（HomesKZ2 が「パスに無効な文字が含まれています」で終了する）。
 2. 起動画面（タイトルに「ようこそ」を含む窓）で、文字のない画像ボタン［起動］を押す。パネル 974×83 の中の幅 190 のボタン（Ver.5.16A・表示倍率 100%）。
@@ -28,34 +28,52 @@ Open-HkzProject C:\work\sample.HK5 -Verbose
 - HomesKZ2.exe の場所は `-Exe`、または環境変数 `HKZ_EXE` で変更できます。既定は `C:\HomesKZ\HomesKZ2.exe` です。
 - 画面が待ち時間内に出ないときは、そのとき表示されていた HomesKZ2 の窓（タイトルと最初のラベル）を例外のメッセージに書きます。たとえば、前回 HomesKZ2 が異常終了していると「前回「構造EX」が異常終了した際のデータが残されています。このデータを復元しますか？」が先に出ます。
 
-## 「IFC読込」の手順（確認済みの範囲）
+## `Import-HkzIfc`
 
-Ver.5.16A で、自作の IFC2x3（通り芯 2×2・壁 4・柱 4）を、次の手順で「IFC読込設定」の OK の手前まで進められることを確認しました。内部の関数で書いています（[手順を調べる](#手順を調べる)）。
+平屋の IFC2x3 だけに対応しています（2 階建て・3 階建ては未確認）。読み込み先は「データを新規作成してプラン1に読み込む」（既定）です。
 
-```powershell
-& (Get-Module HomesKZ) {
-    $main = @(Get-HkzTopWindow -Title '[sample.HK5]')[0]
-    Invoke-HkzMenu $main 'ファイル(F)', 'IFCファイル読込'                  # 完了しない（ダイアログが開いたまま）
-    Invoke-HkzButton (Wait-HkzWindow -Title 'IFC読込について') 'OK'        # 説明の窓を閉じる
-    $open = Wait-HkzWindow -Title 'IFCファイル読込'
-    Set-HkzFieldText $open 'ファイル名(&N):' 'C:\work\box.ifc'
-    Invoke-HkzButton $open '開く(&O)'
-    $set = Wait-HkzWindow -Title 'IFC読込設定'
-    Invoke-HkzButton $set '平屋'
-    Select-HkzTab $set '天端の基準を選択'
-    Select-HkzFieldItem $set '土台天端' 'FD(GLから400mm)'
-    Select-HkzFieldItem $set '1階床' '1F(GLから450mm)'
-    Select-HkzFieldItem $set '1階小屋梁天端' 'RF(GLから3200mm)'
-    # ここで「エンティティごとの読込先設定」の表の IfcGrid を「通り芯」にする必要がある（未解決）
-}
-```
+1. 入力画面にいるときは［メニュー］でメニューの画面に戻る。
+2. メニュー「ファイル(F)」>「IFCファイル読込」を選び、「IFC読込について」の OK を押す。
+3. 「IFCファイル読込」でファイル名を入れて［開く(&O)］。
+4. 「IFC読込設定」で［平屋］、タブ「天端の基準を選択」で「土台天端」「1階床」「1階小屋梁天端」に、`-Levels` の名前の階（「<名前>(GLから<高さ>mm)」）を選ぶ。
+5. 「エンティティごとの読込先設定」の表で、`IfcGrid` の行の「読込先部位」を「通り芯」にする（既定は「読み込まない」）。
+6. OK を押す。今のデータに保存していない変更があると「「…」を保存しますか？」が出る。`-DiscardChanges` があれば［いいえ］、なければ［キャンセル］を押して例外を投げる。
+7. 「建物概要」の OK、「IFCファイルを読み込みました。」の OK を押す。
 
-分かったこと:
+IFC に求められること:
 
-- IFC に通り芯（`IfcGrid`）が無いと「IFCファイル内に通り芯(IfcGrid)が存在しません。」で読み込めない。
-- 高さは、IFC の階（`IfcBuildingStorey`）から選ぶ。選択肢は「<階の名前>(GLから<高さ>mm)」。平屋では「土台天端」「1階床」「1階小屋梁天端」の 3 つが要り、上の階ほど高くなければならない（同じ高さだと「高さ設定が適切でない箇所があります」）。そのため IFC には、土台天端・1階床・小屋梁天端に当たる 3 つの階を作る。
-- 「エンティティごとの読込先設定」の表で、`IfcGrid` の「読込先部位」の既定は「読み込まない」。このままでは OK で「通り芯として読み込むエンティティが設定されていません。」となる。この表は独自に描画されており、UI Automation・MSAA に中身を公開していないので、まだ操作できない（[ロードマップ](roadmap.md)）。
+- 通り芯（`IfcGrid`）。無いと「IFCファイル内に通り芯(IfcGrid)が存在しません。」で読み込めない。
+- 高さに使う階（`IfcBuildingStorey`）。平屋では「土台天端」「1階床」「1階小屋梁天端」の 3 つが要り、上ほど高くなければならない（同じ高さだと「高さ設定が適切でない箇所があります」）。テストに使う `HomesKZ/tests/fixtures/box.ifc`（自作。通り芯 2×2・壁 4・柱 4）は、FD（400）・1F（450）・RF（3200）の 3 つの階を持つ。
 
+「エンティティごとの読込先設定」の表は独自に描画されており、UI Automation・MSAA に中身を公開していません。そのため、表の窓だけにメッセージを送って操作します（デスクトップへの入力は使わない）。
+
+- 「読込先部位」の列のセルに、クリックのメッセージ（`WM_LBUTTONDOWN`・`WM_LBUTTONUP`）を表の窓へ送ると、セルの編集欄（エディット）とドロップダウンの一覧（リストボックス）が出る。出なければ編集欄に F4 を送る。
+- 一覧の項目で、その行のエンティティの種類が分かる（`IfcGrid` の行は「読み込まない」「通り芯」）。
+- 項目は、`LB_SETCURSEL` と `LBN_SELCHANGE` の通知の後に Enter を一覧へ送って選ぶ。一覧の項目へのクリックのメッセージや、編集欄への ↓ キーでは、表示は変わるが HomesKZ2 は値を受け取らない（OK で「通り芯として読み込むエンティティが設定されていません。」になる）。
+- 行の位置は、上から順にクリックし、出た編集欄の位置と高さから求める。スクロールが必要な行には届かない。
+
+## `Invoke-HkzCalc`
+
+建築基準法の壁量計算だけに対応しています。
+
+1. 画面「建築基準法 壁量計算」を出す。メニューの画面からは画像ボタン「基準法壁量計算」（左の列、パネルの左上から 14,198 の 110×55 のボタン。Ver.5.16A・表示倍率 100%）、入力画面からは［壁量］。
+2. ［判定］を押し、出た「建築基準法 壁量計算　判定表」を［閉じる］で閉じる。
+
+- 判定表は独自に描画されており、中身（「適合」など）を読めません。結果は `Export-HkzReport` の PDF で確認してください。
+- 条件が足りないと、HomesKZ2 のメッセージを例外にします。たとえば IFC から読み込んだだけのデータでは「壁量計算や柱の小径判定のための条件が未設定です。建物概要の「必要壁量・柱の小径算定」で設定を行ってください。」となります。
+
+## `Export-HkzReport`
+
+建築基準法の壁量計算の帳票を、そのときの選択（帳票の種類・用紙）のまま PDF にします。
+
+1. 画面「建築基準法 壁量計算」を出し（`Invoke-HkzCalc` と同じ）、［印刷］を押す。
+2. 「印刷選択」で［PDF出力］を押す。
+3. 「名前を付けて保存」でファイル名を入れて［保存(&S)］。
+4. 「PDFファイルを出力しました。」（出力先のパスを含む）の OK を押す。
+
+- 保存の画面のファイル名は、`WM_SETTEXT` では表示が変わるだけで使われない（既定の名前でデスクトップに保存される）。1 文字ずつ `WM_CHAR` を送って入れる。
+- 同じ名前のファイルがあるときは、`-Force` が無ければ `ArgumentException`、あれば先に削除する。
+- PDF は製品の出力なので、リポジトリ・issue・pull request に含めないでください。
 ## 手順を調べる
 
 画面の操作は、モジュールの内部の関数で行います（[設計](design.md#画面の操作内部の関数)）。新しいコマンドの手順を調べるときは、モジュールの中で直接呼び出せます。
@@ -71,10 +89,14 @@ Import-Module .\HomesKZ -Force
 | `Wait-HkzWindow [-Title <タイトルの一部>] [-Label <ラベルの先頭>] [-ProcessId <n>] [-TimeoutSeconds <n>]` | 窓が出るまで 0.5 秒ごとに探す | 窓 |
 | `Read-HkzWindow <窓>` | 窓の表示されている文字（STATIC）・ボタン（BUTTON）と、ステータスバーを読む | `Title`・`Status`・`Labels`・`Buttons`（`Text`・`Enabled`） |
 | `Invoke-HkzButton <窓> <文字>` | 文字が完全に一致する、表示されていて有効なボタンを 1 つだけ押す（MSAA の既定の動作。できなければ `BM_CLICK`） | `Method`・`Completed`※ |
-| `Invoke-HkzButtonAt <窓> -PanelWidth -PanelHeight -Width [-Offset x,y]` | 文字のない画像ボタンを、親のパネルの大きさとボタンの幅（同じものが複数あればパネルの左上からの位置も）で 1 つに特定して押す。見つからない・複数あるときは、候補の位置を例外に書く | `Method`・`Completed`※ |
+| `Invoke-HkzButtonAt <窓> [-PanelWidth -PanelHeight] -Width [-Height] [-Offset x,y]` | 文字のない画像ボタンを、親のパネルの大きさ（省略するとどのパネルでも）とボタンの大きさ（同じものが複数あればパネルの左上からの位置も）で 1 つに特定して押す。見つからない・複数あるときは、候補の位置を例外に書く | `Method`・`Completed`※ |
 | `Invoke-HkzMenu <窓> <名前>, <名前>...` | メニューバーの項目を、名前（完全一致）でたどって選ぶ | 完了したか※ |
 | `Select-HkzTab <窓> <見出し>` | タブを切り替える。`TCM_SETCURFOCUS` で切り替わらなければ、`TCM_SETCURSEL` と `TCN_SELCHANGE` の通知で切り替える | なし |
 | `Set-HkzFieldText <窓> <見出し> <文字>` | 見出し（文字が完全に一致するラベル）の右か下にある、最も近い入力欄に文字を入れる（`WM_SETTEXT`。ファイルの選択画面のようにコンボボックスの中の入力欄も対象） | なし |
+| `Set-HkzFileName <窓> <パス>` | ファイルの選択画面（開く・保存）のファイル名の欄に、1 文字ずつ `WM_CHAR` で入れる | なし |
+| `Set-HkzTableChoice <窓> <グループの見出し> <項目>` | 独自に描画された表（「IFC読込設定」の実体の表）の最後の列で、その項目を選べる行の全てでその項目を選ぶ（[`Import-HkzIfc`](#import-hkzifc)） | 選んだ行の数 |
+| `Get-HkzMessage [-ProcessId <n>]` | 表示されているメッセージ（タイトル「ホームズ君「構造EX」」または「ホームズ君」）と、その文 | `Hwnd`・`Title`・`Text` |
+| `Enter-HkzMenuScreen <メインの窓>`・`Enter-HkzWallScreen <メインの窓>` | メニューの画面・画面「建築基準法 壁量計算」を出す | メインの窓 |
 | `Select-HkzFieldItem <窓> <見出し> <項目>` | 見出しの右か下にある、最も近いコンボボックスの項目を選ぶ（`CB_SETCURSEL` と、利用者が選んだときと同じ `CBN_SELCHANGE`・`CBN_SELENDOK` の通知） | 完了したか※ |
 
 ※ 完了しなかった（`false`）ときは、HomesKZ2 が操作に応えてモーダルの窓（ダイアログ・メッセージ）を開いたまま、まだ処理を終えていないことを表します。HomesKZ2 はモーダルの窓が閉じるまで操作から戻らないので、2 秒だけ待って戻ります。開いた窓は `Get-HkzTopWindow` で確かめます。
@@ -93,4 +115,9 @@ Import-Module .\HomesKZ -Force
 - メインの画面（物件を開いた後）のボタンは全て文字のない画像ボタンで、同じ大きさのものが多い（`-Offset` で区別する）
 - WinForms の窓では、ラベルと入力欄の並び順が対応しないので、位置（右か下で最も近いもの）で対応づける
 - ファイルの選択画面（コモンダイアログ）は、UI Automation で子孫をたどると非常に遅い（シェルの一覧を含むため）。ステータスバーは窓の直下だけで探し、入力欄は Win32 で探す
+- メニューの画面の大きなボタン（「基準法壁量計算」など）も文字のない画像ボタンで、UI Automation の名前も無い。入力画面の上のボタン（［壁量］［判定］［印刷］［メニュー］など）は文字を持つ
+- 計算の判定表・入力画面の図は独自に描画されており、中身を読めない
+- メッセージの窓のタイトルは、「ホームズ君「構造EX」」のものと「ホームズ君」のもの（PDF の出力など）がある
+- 新しい形式の保存の画面では、ファイル名の欄の見出しはラベル（STATIC）ではない。また `WM_SETTEXT` で入れた名前は使われない
+- UI Automation は、HomesKZ2 が忙しい窓に対して応答しないことがある。ステータスバーの読み取りは 3 秒で諦める
 - メインの窓を閉じる（`WM_CLOSE`）と「ホームズ君 構造EXを終了します。よろしいですか？」が出る（保存していない変更がない場合。変更がある場合は未確認）
