@@ -278,7 +278,7 @@ function Set-HkzTableChoice($Window, [string]$Group, [string]$Item) {
         if ($l) { [HomesKZ.Native]::PostKey($l, 0x1B); Start-Sleep -Milliseconds 300 }   # Esc
     }
 
-    $set = 0; $y = 2; $lastTop = -1; $stepY = 4
+    $set = 0; $y = 2; $lastTop = -1; $lastBottom = 0; $rowHeight = 0; $stepY = 4
     while ($y -lt $table.Rect[3] - 2) {
         if ($y -gt 2) { & $closeList }
         [HomesKZ.Native]::PostClick($table.Hwnd, $x, $y)
@@ -288,7 +288,17 @@ function Set-HkzTableChoice($Window, [string]$Group, [string]$Item) {
 
         # A new row. The row height is the height of the editor's frame.
         $lastTop = $editor[0].Rect[1]
-        $rowHeight = [HomesKZ.Native]::Rect([HomesKZ.Native]::GetParent($editor[0].Hwnd))[3]
+        $frame = [HomesKZ.Native]::Rect([HomesKZ.Native]::GetParent($editor[0].Hwnd))
+        $rowHeight = $frame[3]
+        $lastBottom = $frame[1] + $frame[3]
+        # The editor must be in the last column, where the click was: else the
+        # columns are not as expected (another version or layout) and nothing is changed.
+        $clickX = $table.Rect[0] + $x
+        $lastColumnRight = $table.Rect[0] + $table.Rect[2] - $barWidth
+        if ($clickX -lt $frame[0] -or $clickX -gt $frame[0] + $frame[2] -or [Math]::Abs(($frame[0] + $frame[2]) - $lastColumnRight) -gt 30) {
+            & $closeList
+            throw (New-HkzError ("the cell editor of '{0}' is at x {1}..{2}, not in the last column (to x {3}); the table is not laid out as expected" -f $Group, $frame[0], ($frame[0] + $frame[2]), $lastColumnRight))
+        }
         $edit = $editor[0].Hwnd
         $list = $null
         for ($t = 0; $t -lt 2 -and -not $list; $t++) {
@@ -309,11 +319,17 @@ function Set-HkzTableChoice($Window, [string]$Group, [string]$Item) {
             if ($now -cne $Item) { throw (New-HkzError "a row of '$Group' did not take '$Item' (it shows '$now')") }
         } else {
             & $closeList
+            $now = [HomesKZ.Native]::Text($edit)
+            if ($now -cne $value) { throw (New-HkzError "a row of '$Group' changed from '$value' to '$now' while only looked at") }
         }
         if ([HomesKZ.Native]::Text($edit) -ceq $Item) { $set++ }
         # Go on from the middle of the next row.
         $y = ($lastTop - $table.Rect[1]) + $rowHeight + [int]($rowHeight / 2)
         $stepY = $rowHeight
+    }
+    # The rows below the visible part are not reached: fail rather than leave them as they are.
+    if ($lastTop -ge 0 -and ($table.Rect[1] + $table.Rect[3]) - $lastBottom -lt $rowHeight) {
+        throw (New-HkzError "the table '$Group' may have more rows than it shows (they need scrolling, which is not supported)")
     }
     return $set
 }
@@ -646,9 +662,15 @@ function Export-HkzReport {
         if (-not $msg[0].Text.Contains($Path)) { throw (New-HkzError "HomesKZ2 wrote another file: $($msg[0].Text)") }
         break
     }
+    # The file is a PDF: it starts with "%PDF-" and ends with "%%EOF".
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-HkzError "HomesKZ2 reported the PDF, but there is no file: $Path") }
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    $head = [System.Text.Encoding]::ASCII.GetString($bytes, 0, [Math]::Min(5, $bytes.Length))
+    $tail = [System.Text.Encoding]::ASCII.GetString($bytes, [Math]::Max(0, $bytes.Length - 32), [Math]::Min(32, $bytes.Length))
+    if ($head -cne '%PDF-' -or -not $tail.Contains('%%EOF')) { throw (New-HkzError "the file is not a complete PDF: $Path") }
     [pscustomobject]@{
         Path   = $Path
-        Length = (Get-Item -LiteralPath $Path).Length
+        Length = $bytes.Length
     }
 }
 Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport
