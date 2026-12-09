@@ -27,10 +27,10 @@ public static class Native {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, uint pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
-    [DllImport("kernel32.dll")] static extern IntPtr VirtualAllocEx(IntPtr p, IntPtr a, UIntPtr s, uint t, uint pr);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr VirtualAllocEx(IntPtr p, IntPtr a, UIntPtr s, uint t, uint pr);
     [DllImport("kernel32.dll")] static extern bool VirtualFreeEx(IntPtr p, IntPtr a, UIntPtr s, uint t);
-    [DllImport("kernel32.dll")] static extern bool WriteProcessMemory(IntPtr p, IntPtr a, byte[] b, UIntPtr s, out UIntPtr w);
-    [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr p, IntPtr a, byte[] b, UIntPtr s, out UIntPtr r);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool WriteProcessMemory(IntPtr p, IntPtr a, byte[] b, UIntPtr s, out UIntPtr w);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr p, IntPtr a, byte[] b, UIntPtr s, out UIntPtr r);
     [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr h, uint id, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
 
     public static uint Pid(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
@@ -146,7 +146,7 @@ public static class Native {
     public static void SendChars(IntPtr h, string text) {
         foreach (char c in text) SendMessage(h, 0x0102, (IntPtr)c, (IntPtr)1);
     }
-    // List box items, and the client point at the middle of item i.
+    // List box items.
     public static string[] ListItems(IntPtr h) {
         int n = (int)SendMessage(h, 0x018B, IntPtr.Zero, IntPtr.Zero); // LB_GETCOUNT
         var r = new string[Math.Max(n, 0)];
@@ -162,11 +162,6 @@ public static class Native {
         SendMessage(h, 0x0186, (IntPtr)i, IntPtr.Zero); // LB_SETCURSEL
         int id = GetDlgCtrlID(h);
         SendMessage(GetParent(h), 0x0111, (IntPtr)((1 << 16) | (id & 0xFFFF)), h); // WM_COMMAND, LBN_SELCHANGE
-    }
-    public static int[] ListItemPoint(IntPtr h, int i) {
-        int top = (int)SendMessage(h, 0x018E, IntPtr.Zero, IntPtr.Zero);          // LB_GETTOPINDEX
-        int ih = (int)SendMessage(h, 0x01A1, (IntPtr)i, IntPtr.Zero);              // LB_GETITEMHEIGHT
-        return new int[] { 20, (i - top) * ih + ih / 2 };
     }
     public static void SetText(IntPtr h, string text) { SendMessage(h, 0x000C, IntPtr.Zero, text); } // WM_SETTEXT
 
@@ -197,22 +192,36 @@ public static class Native {
     public static int TabCount(IntPtr tab) { return (int)SendMessage(tab, TCM_GETITEMCOUNT, IntPtr.Zero, IntPtr.Zero); }
     public static int TabCur(IntPtr tab) { return (int)SendMessage(tab, TCM_GETCURSEL, IntPtr.Zero, IntPtr.Zero); }
     // The tab headings, read through a TCITEM placed in the target process.
+    // Memory in another process: fail rather than send it a bad pointer.
+    static IntPtr Alloc(IntPtr hp, int size) {
+        IntPtr mem = VirtualAllocEx(hp, IntPtr.Zero, (UIntPtr)size, 0x3000, 0x04);
+        if (mem == IntPtr.Zero) { CloseHandle(hp); throw new Exception("VirtualAllocEx failed: " + Marshal.GetLastWin32Error()); }
+        return mem;
+    }
+    static void Write(IntPtr hp, IntPtr at, byte[] b) {
+        UIntPtr w;
+        if (!WriteProcessMemory(hp, at, b, (UIntPtr)b.Length, out w) || (int)w != b.Length) throw new Exception("WriteProcessMemory failed: " + Marshal.GetLastWin32Error());
+    }
+    static void Read(IntPtr hp, IntPtr at, byte[] b) {
+        UIntPtr r;
+        if (!ReadProcessMemory(hp, at, b, (UIntPtr)b.Length, out r) || (int)r != b.Length) throw new Exception("ReadProcessMemory failed: " + Marshal.GetLastWin32Error());
+    }
     public static string[] TabLabels(IntPtr tab) {
         int n = TabCount(tab); var res = new string[n];
         IntPtr hp = OpenProcess(0x0008 | 0x0010 | 0x0020 | 0x0400, false, Pid(tab)); // VM_OPERATION|VM_READ|VM_WRITE|QUERY_INFORMATION
         if (hp == IntPtr.Zero) throw new Exception("OpenProcess failed");
         const int STRUCT = 40, TEXTOFF = 64, CCH = 260, SIZE = TEXTOFF + CCH * 2;
-        IntPtr mem = VirtualAllocEx(hp, IntPtr.Zero, (UIntPtr)SIZE, 0x3000, 0x04);
+        IntPtr mem = Alloc(hp, SIZE);
         try {
             for (int i = 0; i < n; i++) {
                 var b = new byte[STRUCT];
                 BitConverter.GetBytes((uint)0x0001).CopyTo(b, 0);                    // mask = TCIF_TEXT
                 BitConverter.GetBytes((long)mem + TEXTOFF).CopyTo(b, 16);            // pszText
                 BitConverter.GetBytes(CCH).CopyTo(b, 24);                            // cchTextMax
-                UIntPtr w; WriteProcessMemory(hp, mem, b, (UIntPtr)STRUCT, out w);
-                WriteProcessMemory(hp, mem + TEXTOFF, new byte[CCH * 2], (UIntPtr)(CCH * 2), out w);
+                Write(hp, mem, b);
+                Write(hp, mem + TEXTOFF, new byte[CCH * 2]);
                 SendMessage(tab, TCM_GETITEMW, (IntPtr)i, mem);
-                var t = new byte[CCH * 2]; UIntPtr r; ReadProcessMemory(hp, mem + TEXTOFF, t, (UIntPtr)t.Length, out r);
+                var t = new byte[CCH * 2]; Read(hp, mem + TEXTOFF, t);
                 var s = Encoding.Unicode.GetString(t); int z = s.IndexOf('\0'); res[i] = z >= 0 ? s.Substring(0, z) : s;
             }
         } finally { VirtualFreeEx(hp, mem, UIntPtr.Zero, 0x8000); CloseHandle(hp); }
@@ -224,13 +233,13 @@ public static class Native {
         IntPtr parent = GetParent(tab); int id = GetDlgCtrlID(tab);
         IntPtr hp = OpenProcess(0x0008 | 0x0010 | 0x0020 | 0x0400, false, Pid(tab));
         if (hp == IntPtr.Zero) throw new Exception("OpenProcess failed");
-        IntPtr mem = VirtualAllocEx(hp, IntPtr.Zero, (UIntPtr)24, 0x3000, 0x04);
+        IntPtr mem = Alloc(hp, 24);
         try {
             foreach (int code in new int[] { -552, -551 }) { // TCN_SELCHANGING, TCN_SELCHANGE
                 if (code == -551) SendMessage(tab, TCM_SETCURSEL, (IntPtr)i, IntPtr.Zero);
                 var b = new byte[24];
                 BitConverter.GetBytes((long)tab).CopyTo(b, 0); BitConverter.GetBytes((long)id).CopyTo(b, 8); BitConverter.GetBytes(code).CopyTo(b, 16);
-                UIntPtr w; WriteProcessMemory(hp, mem, b, (UIntPtr)24, out w);
+                Write(hp, mem, b);
                 SendMessage(parent, 0x004E, (IntPtr)id, mem);
             }
         } finally { VirtualFreeEx(hp, mem, UIntPtr.Zero, 0x8000); CloseHandle(hp); }

@@ -40,6 +40,13 @@ Describe 'Export-HkzReport' {
         { Export-HkzReport -Path $pdf } | Should -Throw '*-Force*'
         Test-Path -LiteralPath $pdf | Should -BeTrue
     }
+
+    It 'keeps the file with -Force when HomesKZ2 cannot write a new one' {
+        $pdf = Join-Path $TestDrive 'keep.pdf'
+        Set-Content -LiteralPath $pdf -Value 'x'
+        { Export-HkzReport -Path $pdf -Force -ProcessId 1 } | Should -Throw '*no main window*'
+        Get-Content -LiteralPath $pdf | Should -Be 'x'
+    }
 }
 
 Describe 'commands that need HomesKZ2' {
