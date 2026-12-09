@@ -126,6 +126,12 @@ public static class Native {
         return best;
     }
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+    // The width of the vertical scroll bar a window draws in its frame (WS_VSCROLL), or 0.
+    public static int FrameVScrollWidth(IntPtr h) {
+        return (GetWindowLong(h, -16) & 0x00200000) != 0 ? GetSystemMetrics(2) : 0; // GWL_STYLE, WS_VSCROLL, SM_CXVSCROLL
+    }
     // WM_CLOSE, posted: what the close box of the window does, without waiting for it.
     public static bool PostClose(IntPtr h) { return PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); }
     // A left click at a point of one window, given in its client coordinates,
@@ -191,7 +197,6 @@ public static class Native {
     const uint TCM_GETITEMCOUNT = 0x1304, TCM_GETCURSEL = 0x130B, TCM_SETCURSEL = 0x130C, TCM_SETCURFOCUS = 0x1330, TCM_GETITEMW = 0x133C;
     public static int TabCount(IntPtr tab) { return (int)SendMessage(tab, TCM_GETITEMCOUNT, IntPtr.Zero, IntPtr.Zero); }
     public static int TabCur(IntPtr tab) { return (int)SendMessage(tab, TCM_GETCURSEL, IntPtr.Zero, IntPtr.Zero); }
-    // The tab headings, read through a TCITEM placed in the target process.
     // Memory in another process: fail rather than send it a bad pointer.
     static IntPtr Alloc(IntPtr hp, int size) {
         IntPtr mem = VirtualAllocEx(hp, IntPtr.Zero, (UIntPtr)size, 0x3000, 0x04);
@@ -206,6 +211,7 @@ public static class Native {
         UIntPtr r;
         if (!ReadProcessMemory(hp, at, b, (UIntPtr)b.Length, out r) || (int)r != b.Length) throw new Exception("ReadProcessMemory failed: " + Marshal.GetLastWin32Error());
     }
+    // The tab headings, read through a TCITEM placed in the target process.
     public static string[] TabLabels(IntPtr tab) {
         int n = TabCount(tab); var res = new string[n];
         IntPtr hp = OpenProcess(0x0008 | 0x0010 | 0x0020 | 0x0400, false, Pid(tab)); // VM_OPERATION|VM_READ|VM_WRITE|QUERY_INFORMATION

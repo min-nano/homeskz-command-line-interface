@@ -125,7 +125,6 @@ function Invoke-HkzPress([IntPtr]$Hwnd) {
     return [pscustomobject]@{ Method = $method; Completed = $done }
 }
 
-# Presses the one visible button whose text is exactly $Name.
 # Runs $Find until it returns without an error, for up to $script:FindWaitMs: a
 # window can be shown before its buttons and panels are made. Throws its last error.
 function Find-HkzRetry([scriptblock]$Find) {
@@ -137,6 +136,7 @@ function Find-HkzRetry([scriptblock]$Find) {
     }
 }
 
+# Presses the one visible button whose text is exactly $Name.
 function Invoke-HkzButton($Window, [string]$Name) {
     $hwnd = Find-HkzRetry {
         $m = @(Get-HkzChild $Window.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq $Name })
@@ -291,7 +291,8 @@ function Set-HkzTableChoice($Window, [string]$Group, [string]$Item) {
     if ($tables.Count -eq 0) { throw (New-HkzError "no table in '$Group'") }
     $table = $tables[0]
     $bars = @($kids | Where-Object { $_.Visible -and $_.Parent -eq $table.Hwnd -and $_.Rect[2] -gt 0 -and $_.Rect[2] -lt 30 -and $_.Rect[3] -gt $table.Rect[3] / 2 })
-    $barWidth = if ($bars.Count -gt 0) { $bars[0].Rect[2] } else { 0 }
+    # A scroll bar is either a child window or drawn in the table's frame (WS_VSCROLL).
+    $barWidth = if ($bars.Count -gt 0) { $bars[0].Rect[2] } else { [HomesKZ.Native]::FrameVScrollWidth($table.Hwnd) }
     $x = $table.Rect[2] - $barWidth - 55   # inside the last column
 
     $getEditor = { @(Get-HkzChild $table.Hwnd | Where-Object { $_.Visible -and $_.Class -like '*EDIT*' }) }
@@ -349,8 +350,10 @@ function Set-HkzTableChoice($Window, [string]$Group, [string]$Item) {
         $y = ($lastTop - $table.Rect[1]) + $rowHeight + [int]($rowHeight / 2)
         $stepY = $rowHeight
     }
-    # The rows below the visible part are not reached: fail rather than leave them as they are.
-    if ($barWidth -gt 0 -and $lastTop -ge 0 -and ($table.Rect[1] + $table.Rect[3]) - $lastBottom -lt $rowHeight) {
+    # The rows below the visible part are not reached: fail rather than leave them
+    # as they are. Rows that end at the very bottom also fail: whether the table
+    # scrolls cannot be told for sure (a scroll bar may not be a window of its own).
+    if ($lastTop -ge 0 -and ($table.Rect[1] + $table.Rect[3]) - $lastBottom -lt $rowHeight) {
         throw (New-HkzError "the table '$Group' may have more rows than it shows (they need scrolling, which is not supported)")
     }
     return $set
@@ -671,7 +674,12 @@ function Export-HkzReport {
     if ([System.IO.Path]::GetExtension($Path) -ine '.pdf') { throw (New-Object System.ArgumentException 'Path must be a .pdf file.') }
     if (-not (Test-Path -LiteralPath ([System.IO.Path]::GetDirectoryName($Path)) -PathType Container)) { throw (New-Object System.ArgumentException "No such folder: $([System.IO.Path]::GetDirectoryName($Path))") }
     $Path = [System.IO.Path]::GetFullPath($Path)
-    if ((Test-Path -LiteralPath $Path) -and -not $Force) { throw (New-Object System.ArgumentException "The file exists: $Path (give -Force to replace it)") }
+    if (Test-Path -LiteralPath $Path) {
+        if (-not $Force) { throw (New-Object System.ArgumentException "The file exists: $Path (give -Force to replace it)") }
+        # Fail before HomesKZ2 is touched if the file cannot be replaced (such as open in a PDF viewer).
+        try { ([System.IO.File]::Open($Path, 'Open', 'ReadWrite', 'None')).Dispose() }
+        catch { throw (New-Object System.ArgumentException "The file cannot be replaced: $Path ($($_.Exception.InnerException.Message))") }
+    }
 
     $main = Enter-HkzWallScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
     $procId = $main.ProcessId
@@ -680,7 +688,15 @@ function Export-HkzReport {
     $null = Invoke-HkzButton $select 'PDF出力'
     $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
     # Only now that HomesKZ2 is about to write it: an earlier failure keeps the old file.
-    if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path; Write-Verbose "removed the old $Path" }
+    if (Test-Path -LiteralPath $Path) {
+        try { Remove-Item -LiteralPath $Path; Write-Verbose "removed the old $Path" }
+        catch {
+            # Leave HomesKZ2 as it was: ［キャンセル］ of the save dialog also closes 「印刷選択」 (Ver.5.16A).
+            $err = $_
+            try { $null = Invoke-HkzButton $save 'キャンセル' } catch { Write-Verbose "could not cancel the save dialog: $_" }
+            throw $err
+        }
+    }
     Set-HkzFileName $save $Path
     $null = Invoke-HkzButton $save '保存(&S)'
     Write-Verbose "writing $Path"

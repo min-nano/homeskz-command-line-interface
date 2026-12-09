@@ -41,6 +41,13 @@ Describe 'Export-HkzReport' {
         Test-Path -LiteralPath $pdf | Should -BeTrue
     }
 
+    It 'does not touch HomesKZ2 with -Force when the file cannot be replaced' {
+        $pdf = Join-Path $TestDrive 'locked.pdf'
+        Set-Content -LiteralPath $pdf -Value 'x'
+        $fs = [System.IO.File]::Open($pdf, 'Open', 'ReadWrite', 'None')
+        try { { Export-HkzReport -Path $pdf -Force -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException]) }
+        finally { $fs.Dispose() }
+    }
     It 'keeps the file with -Force when HomesKZ2 cannot write a new one' {
         $pdf = Join-Path $TestDrive 'keep.pdf'
         Set-Content -LiteralPath $pdf -Value 'x'
