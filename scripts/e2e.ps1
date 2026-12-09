@@ -18,11 +18,17 @@ New-Item -ItemType Directory -Path $spool | Out-Null
 $env:HKZ_SPOOL = $spool
 $failures = 0
 
-function Check([string]$What, [int]$WantExit, [string]$WantOut, [string[]]$HkzArgs) {
+function Check([string]$What, [int]$WantExit, [string]$WantOut, [string[]]$HkzArgs, [string]$Stdin) {
     # Windows PowerShell 5.1 turns stderr of a native command into an error
     # record, which 'Stop' would make fatal. hkz writes errors to stderr.
     $ErrorActionPreference = 'Continue'
-    $out = & $Hkz @HkzArgs 2>$null
+    if ($Stdin) {
+        # Arguments with double quotes do not survive Windows PowerShell 5.1's
+        # command line, so JSON goes through standard input ("-").
+        $out = $Stdin | & $Hkz @HkzArgs 2>$null
+    } else {
+        $out = & $Hkz @HkzArgs 2>$null
+    }
     $code = $LASTEXITCODE
     $text = ($out -join "`n")
     if ($code -ne $WantExit -or ($WantOut -and $text -notmatch $WantOut)) {
@@ -56,7 +62,8 @@ try {
     Check 'unknown tool' 23 '' @('call', 'nope')
     Check 'invalid args' 22 '' @('call', 'app.open', '{}')
     Check 'todo tool' 24 '' @('call', 'calc.run')
-    Check 'placeholder hkz-ui.ps1' 24 '' @('call', 'ui.tabs')
+    Check 'ui invalid args' 22 '' @('call', 'ui.press_at', '-') '{"panel":"1,2","width":3}'
+    Check 'hkz-ui.ps1 no window' 21 '' @('call', 'ui.tabs', '-') '{"window":"hkz-e2e-no-such-window"}'
 } finally {
     Stop-Process -Id $bridge.Id -Force -ErrorAction SilentlyContinue
     $bridge.WaitForExit()
@@ -65,5 +72,5 @@ try {
 
 if ($failures -gt 0) { throw "$failures check(s) failed" }
 Write-Host 'all checks passed'
-# Do not leak the exit status of the last hkz call (24) to the caller.
+# Do not leak the exit status of the last hkz call (21) to the caller.
 exit 0

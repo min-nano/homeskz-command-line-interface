@@ -73,7 +73,7 @@ HomesKZ2.exe が `C:\HomesKZ\HomesKZ2.exe` 以外にある場合は、`-HomesKZE
 '{"path":"C:\\work\\sample.HK5"}' | .\dist\hkz.exe call app.open -
 # {"pid":5678,"path":"C:\\work\\sample.HK5"}
 
-# ボタンを名前で押す（hkz-ui.ps1 の取り込み後に使用可能）
+# ボタンを文字で押す
 '{"name":"OK"}' | .\dist\hkz.exe call ui.press -
 ```
 

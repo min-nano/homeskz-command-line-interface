@@ -62,8 +62,15 @@ function Invoke-HkzUi([string[]]$UiArgs) {
         return (New-HkzError 'tool_failed' "hkz-ui.ps1 not found: $script")
     }
     $exe = (Get-Process -Id $PID).Path
-    $lines = & $exe -NoProfile -ExecutionPolicy Bypass -File $script @UiArgs 2>$null
-    $code = $LASTEXITCODE
+    # hkz-ui.ps1 writes UTF-8; decode its output as such whatever the code page is.
+    $saved = [Console]::OutputEncoding
+    try {
+        if ($saved.CodePage -ne 65001) { [Console]::OutputEncoding = $script:Utf8NoBom }
+        $lines = & $exe -NoProfile -ExecutionPolicy Bypass -File $script @UiArgs 2>$null
+        $code = $LASTEXITCODE
+    } finally {
+        if ($saved.CodePage -ne 65001) { [Console]::OutputEncoding = $saved }
+    }
     $last = @($lines | Where-Object { "$_".Trim() -ne '' }) | Select-Object -Last 1
     if ($null -eq $last) {
         return (New-HkzError 'tool_failed' "hkz-ui.ps1 printed nothing (exit $code)")
@@ -83,6 +90,15 @@ function Invoke-HkzUi([string[]]$UiArgs) {
 }
 
 # ---------------------------------------------------------------- tools
+
+# Arguments for hkz-ui.ps1 -Window from the optional "window" argument: a part
+# of the title of the HomesKZ2 window to act on (default: the first one).
+function Get-HkzWindowArg($Arguments) {
+    $window = Get-HkzArg $Arguments 'window'
+    if ($null -eq $window) { return @() }
+    Assert-HkzArg ($window -is [string] -and $window -ne '') 'window must be a non-empty string'
+    return @('-Window', $window)
+}
 
 function New-HkzTodo([string]$What) {
     return (New-HkzError 'not_implemented' "$What is not implemented yet (see docs/roadmap.md).")
@@ -144,53 +160,54 @@ $script:Tools = [ordered]@{
     }
     'ui.read' = @{
         kind = 'read'; status = 'available'
-        description = 'Read the controls of the HomesKZ2 windows (hkz-ui.ps1 read).'
-        handler = { param($a) Invoke-HkzUi @('read') }
+        description = 'Read the labels, buttons and status bar of a HomesKZ2 window. Args: {"window": "<title part>"} (optional) (hkz-ui.ps1 read).'
+        handler = { param($a) Invoke-HkzUi (@('read') + (Get-HkzWindowArg $a)) }
     }
     'ui.tabs' = @{
         kind = 'read'; status = 'available'
-        description = 'List the tab headings of the input screen (hkz-ui.ps1 tabs).'
-        handler = { param($a) Invoke-HkzUi @('tabs') }
+        description = 'List the tab headings of a HomesKZ2 window. Args: {"window": "<title part>"} (optional) (hkz-ui.ps1 tabs).'
+        handler = { param($a) Invoke-HkzUi (@('tabs') + (Get-HkzWindowArg $a)) }
     }
     'ui.tab' = @{
         kind = 'ui'; status = 'available'
-        description = 'Switch to a tab. Args: {"name": "<heading>"} (hkz-ui.ps1 tab).'
+        description = 'Switch to a tab. Args: {"name": "<heading>", "window": "<title part>"} (hkz-ui.ps1 tab).'
         handler = {
             param($a)
             $name = Get-HkzArg $a 'name'
             Assert-HkzArg ($name -is [string] -and $name -ne '') 'name is required'
-            Invoke-HkzUi @('tab', '-Name', $name)
+            Invoke-HkzUi (@('tab', '-Name', $name) + (Get-HkzWindowArg $a))
         }
     }
     'ui.press' = @{
         kind = 'ui'; status = 'available'
-        description = 'Press a button by its accessible name. Args: {"name": "<name>"} (hkz-ui.ps1 press).'
+        description = 'Press a button by its text. Args: {"name": "<text>", "window": "<title part>"} (hkz-ui.ps1 press).'
         handler = {
             param($a)
             $name = Get-HkzArg $a 'name'
             Assert-HkzArg ($name -is [string] -and $name -ne '') 'name is required'
-            Invoke-HkzUi @('press', '-Name', $name)
+            Invoke-HkzUi (@('press', '-Name', $name) + (Get-HkzWindowArg $a))
         }
     }
     'ui.press_at' = @{
         kind = 'ui'; status = 'available'
-        description = 'Press the control at a point of the main window. Args: {"x": <int>, "y": <int>} (hkz-ui.ps1 press-at).'
+        description = 'Press a button without text by the size of its panel and its own width. Args: {"panel": "<w>x<h>", "width": <int>, "window": "<title part>"} (hkz-ui.ps1 press-at).'
         handler = {
             param($a)
-            $x = Get-HkzArg $a 'x'
-            $y = Get-HkzArg $a 'y'
-            Assert-HkzArg (($x -is [int] -or $x -is [long]) -and ($y -is [int] -or $y -is [long])) 'x and y must be integers'
-            Invoke-HkzUi @('press-at', '-X', [string]$x, '-Y', [string]$y)
+            $panel = Get-HkzArg $a 'panel'
+            $width = Get-HkzArg $a 'width'
+            Assert-HkzArg ($panel -is [string] -and $panel -match '^\d+x\d+$') 'panel must be "<width>x<height>"'
+            Assert-HkzArg (($width -is [int] -or $width -is [long]) -and $width -gt 0) 'width must be a positive integer'
+            Invoke-HkzUi (@('press-at', '-Panel', $panel, '-Width', [string]$width) + (Get-HkzWindowArg $a))
         }
     }
     'ui.menu' = @{
         kind = 'ui'; status = 'available'
-        description = 'Choose a menu item by its path. Args: {"path": ["<menu>", "<item>", ...]} (hkz-ui.ps1 menu).'
+        description = 'Choose a menu item by its path. Args: {"path": ["<menu>", "<item>", ...], "window": "<title part>"} (hkz-ui.ps1 menu).'
         handler = {
             param($a)
             $path = @(Get-HkzArg $a 'path')
-            Assert-HkzArg ($path.Count -ge 1 -and @($path | Where-Object { $_ -isnot [string] -or $_ -eq '' }).Count -eq 0) 'path must be a non-empty array of strings'
-            Invoke-HkzUi (@('menu', '-Path') + ($path -join '>'))
+            Assert-HkzArg ($path.Count -ge 1 -and @($path | Where-Object { $_ -isnot [string] -or $_ -eq '' -or $_.Contains('>') }).Count -eq 0) 'path must be a non-empty array of strings without ">"'
+            Invoke-HkzUi (@('menu', '-Path', ($path -join '>')) + (Get-HkzWindowArg $a))
         }
     }
     'ifc.import' = @{

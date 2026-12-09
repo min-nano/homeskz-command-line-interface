@@ -1,7 +1,8 @@
 ﻿# Pester 5 tests for the bridge. Run on Windows:
 #   Invoke-Pester -Path bridge/tests
-# They never touch HomesKZ: app.open is pointed at a missing exe, and the UI
-# tools use the placeholder hkz-ui.ps1 or a fake written to TestDrive.
+# They never operate HomesKZ: app.open only gets arguments it rejects, and the UI
+# tools use a fake hkz-ui.ps1 written to TestDrive, or the real one pointed at a
+# window title that does not exist.
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..\HkzBridge.psm1') -Force
@@ -59,14 +60,29 @@ Describe 'Invoke-HkzTool' {
     It 'rejects UI arguments <tool> <json>' -ForEach @(
         @{ tool = 'ui.tab'; json = '{}' }
         @{ tool = 'ui.press'; json = '{"name": ""}' }
-        @{ tool = 'ui.press_at'; json = '{"x": "1", "y": 2}' }
+        @{ tool = 'ui.press_at'; json = '{"panel": "10x20", "width": "1"}' }
+        @{ tool = 'ui.press_at'; json = '{"panel": "10,20", "width": 1}' }
         @{ tool = 'ui.menu'; json = '{"path": []}' }
+        @{ tool = 'ui.menu'; json = '{"path": ["a>b"]}' }
+        @{ tool = 'ui.read'; json = '{"window": ""}' }
     ) {
         (Invoke-HkzTool $tool (Get-Args $json)).error.code | Should -Be 'invalid_args'
     }
 
-    It 'passes on not_implemented from the placeholder hkz-ui.ps1' {
-        (Invoke-HkzTool 'ui.read' (Get-Args '{}')).error.code | Should -Be 'not_implemented'
+    It 'passes on the error of hkz-ui.ps1 when no HomesKZ2 window matches' {
+        $r = Invoke-HkzTool 'ui.read' (Get-Args '{"window": "hkz-test-no-such-window"}')
+        $r.ok | Should -BeFalse
+        $r.error.code | Should -Be 'tool_failed'
+    }
+}
+
+Describe 'hkz-ui.ps1' {
+    It 'prints one line of JSON with an error and exits 1 when no window matches' {
+        $exe = (Get-Process -Id $PID).Path
+        $out = @(& $exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot '..\hkz-ui.ps1') read -Window 'hkz-test-no-such-window')
+        $LASTEXITCODE | Should -Be 1
+        $out.Count | Should -Be 1
+        (ConvertFrom-Json -InputObject $out[0]).error.code | Should -Be 'tool_failed'
     }
 }
 
@@ -74,12 +90,12 @@ Describe 'hkz-ui.ps1 delegation' {
     BeforeAll {
         $fake = Join-Path $TestDrive 'fake-ui.ps1'
         Set-Content -LiteralPath $fake -Encoding Ascii -Value @'
-param([string]$Command, [string]$Name, [int]$X, [int]$Y, [string]$Path)
+param([string]$Command, [string]$Name, [string]$Panel, [int]$Width, [string]$Path, [string]$Window)
 if ($Name -eq 'missing') {
     [Console]::Out.WriteLine('{"error":{"code":"tool_failed","message":"no such button"}}')
     exit 1
 }
-[Console]::Out.WriteLine((ConvertTo-Json -Compress -InputObject @{ command = $Command; name = $Name; x = $X; y = $Y; path = $Path }))
+[Console]::Out.WriteLine((ConvertTo-Json -Compress -InputObject @{ command = $Command; name = $Name; panel = $Panel; width = $Width; path = $Path; window = $Window }))
 '@
         # Point the module at the fake script through the same path Start-HkzBridge uses.
         & (Get-Module HkzBridge) { param($p) $script:Settings.UiScript = $p } $fake
@@ -95,11 +111,16 @@ if ($Name -eq 'missing') {
         $r.result.name | Should -Be 'OK'
     }
 
-    It 'passes press-at -X -Y' {
-        $r = Invoke-HkzTool 'ui.press_at' (Get-Args '{"x": 10, "y": 20}')
+    It 'passes press-at -Panel -Width' {
+        $r = Invoke-HkzTool 'ui.press_at' (Get-Args '{"panel": "640x480", "width": 120}')
         $r.result.command | Should -Be 'press-at'
-        $r.result.x | Should -Be 10
-        $r.result.y | Should -Be 20
+        $r.result.panel | Should -Be '640x480'
+        $r.result.width | Should -Be 120
+    }
+
+    It 'passes -Window when window is given' {
+        $r = Invoke-HkzTool 'ui.press' (Get-Args '{"name": "OK", "window": "IFC"}')
+        $r.result.window | Should -Be 'IFC'
     }
 
     It 'joins the menu path with >' {
