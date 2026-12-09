@@ -8,8 +8,10 @@ Interface (docs/tools.md "hkz-ui.ps1"):
     hkz-ui.ps1 tabs     [-Window <title substring>]
     hkz-ui.ps1 tab      -Name <tab label> [-Window <title substring>]
     hkz-ui.ps1 press    -Name <button text> [-Window <title substring>]
-    hkz-ui.ps1 press-at -Panel <w>x<h> -Width <n> [-Window <title substring>]
+    hkz-ui.ps1 press-at -Panel <w>x<h> -Width <n> [-Offset <x>,<y>] [-Window <title substring>]
     hkz-ui.ps1 menu     -Path "<menu>><item>[>...]" [-Window <title substring>]
+    hkz-ui.ps1 set-text -Name <label> -Text <text> [-Window <title substring>]
+    hkz-ui.ps1 select   -Name <label> -Item <item> [-Window <title substring>]
 
 Output: exactly one line of JSON on standard output (UTF-8).
     success: the result, exit status 0
@@ -21,13 +23,16 @@ Keep this file UTF-8 with BOM (Windows PowerShell 5.1 reads BOM-less files as AN
 [CmdletBinding()]
 param(
     [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet('read', 'tabs', 'tab', 'press', 'press-at', 'menu')]
+    [ValidateSet('read', 'tabs', 'tab', 'press', 'press-at', 'menu', 'set-text', 'select')]
     [string]$Command,
     [string]$Name,
     [string]$Window,
     [string]$Panel,
     [int]$Width,
-    [string]$Path
+    [string]$Offset,
+    [string]$Path,
+    [string]$Text,
+    [string]$Item
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
@@ -78,6 +83,83 @@ public static class Hkz {
     public static bool AccPress(IntPtr h) { try { var a = Acc(h); if (a == null) return false; a.accDoDefaultAction(0); return true; } catch { return false; } }
     // BM_CLICK posted via SendMessage.
     public static void BmClick(IntPtr h) { SendMessage(h, 0x00F5, IntPtr.Zero, IntPtr.Zero); }
+
+    // Runs an action on another thread and waits at most ms. HomesKZ2 does not
+    // return from a press or a menu command that opens a modal dialog until the
+    // dialog closes, so the caller must not wait for it. Returns true if the
+    // action finished; rethrows its exception if it failed.
+    public static bool Within(Action action, int ms) {
+        Exception err = null;
+        var t = new System.Threading.Thread(() => { try { action(); } catch (Exception e) { err = e; } });
+        t.IsBackground = true;
+        t.SetApartmentState(System.Threading.ApartmentState.STA);
+        t.Start();
+        bool done = t.Join(ms);
+        if (done && err != null) throw err;
+        return done;
+    }
+    // Press: the MSAA default action, or BM_CLICK if MSAA is not available.
+    // method is "msaa" or "bm_click"; returns whether the press finished in ms.
+    public static bool PressWithin(IntPtr h, int ms, out string method) {
+        string m = "msaa";
+        bool done = Within(() => { if (!AccPress(h)) { m = "bm_click"; BmClick(h); } }, ms);
+        method = m;
+        return done;
+    }
+
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);
+    static bool IsEdit(string c) { c = c.ToUpperInvariant(); return c == "EDIT" || c.Contains(".EDIT."); }
+    static bool IsCombo(string c) { return c.ToUpperInvariant().Contains("COMBOBOX"); }
+    static IntPtr FindEdit(IntPtr parent) {
+        foreach (IntPtr h in Children(parent)) { if (IsEdit(Cls(h))) return h; }
+        return IntPtr.Zero;
+    }
+    // The field a label names: among the label's visible siblings that are edit
+    // boxes (combo: false) or combo boxes (combo: true), the nearest one to the
+    // right of the label on the same line or below it. An edit box inside a combo
+    // box (as in the file dialogs) counts as an edit box. Zero if there is none.
+    public static IntPtr FieldNear(IntPtr label, bool combo) {
+        IntPtr parent = GetParent(label); RECT l; GetWindowRect(label, out l);
+        IntPtr best = IntPtr.Zero; long bestScore = long.MaxValue;
+        foreach (IntPtr h in Children(parent)) {
+            if (GetParent(h) != parent || h == label || !IsWindowVisible(h)) continue;
+            string c = Cls(h); IntPtr target = IntPtr.Zero;
+            if (combo) { if (IsCombo(c)) target = h; }
+            else if (IsEdit(c)) target = h;
+            else if (IsCombo(c)) target = FindEdit(h);
+            if (target == IntPtr.Zero) continue;
+            RECT r; GetWindowRect(h, out r);
+            long score;
+            if (r.T < l.B && r.B > l.T && r.L >= l.R - 4) score = r.L - l.R;                 // same line, to the right
+            else if (r.T >= l.T + 2) score = 10000 + (r.T - l.B) * 4 + Math.Abs(r.L - l.L);   // below
+            else continue;
+            if (score < bestScore) { bestScore = score; best = target; }
+        }
+        return best;
+    }
+    public static void SetText(IntPtr h, string text) { SendMessage(h, 0x000C, IntPtr.Zero, text); } // WM_SETTEXT
+
+    // Combo box items, and selection with the notification the owner listens to.
+    public static string[] ComboItems(IntPtr h) {
+        int n = (int)SendMessage(h, 0x0146, IntPtr.Zero, IntPtr.Zero); // CB_GETCOUNT
+        var r = new string[Math.Max(n, 0)];
+        for (int i = 0; i < n; i++) {
+            int len = (int)SendMessage(h, 0x0149, (IntPtr)i, IntPtr.Zero); // CB_GETLBTEXTLEN
+            var s = new StringBuilder(Math.Max(len, 0) + 1); SendMessage(h, 0x0148, (IntPtr)i, s); r[i] = s.ToString(); // CB_GETLBTEXT
+        }
+        return r;
+    }
+    public static bool ComboSelectWithin(IntPtr h, int i, int ms) { return Within(() => ComboSelect(h, i), ms); }
+    public static int ComboCur(IntPtr h) { return (int)SendMessage(h, 0x0147, IntPtr.Zero, IntPtr.Zero); } // CB_GETCURSEL
+    public static void ComboSelect(IntPtr h, int i) {
+        SendMessage(h, 0x014E, (IntPtr)i, IntPtr.Zero); // CB_SETCURSEL
+        int id = GetDlgCtrlID(h);
+        // As a selection by the user: CBN_SELCHANGE (SelectedIndexChanged in WinForms),
+        // then CBN_SELENDOK (SelectionChangeCommitted in WinForms).
+        SendMessage(GetParent(h), 0x0111, (IntPtr)((1 << 16) | (id & 0xFFFF)), h); // WM_COMMAND, CBN_SELCHANGE
+        SendMessage(GetParent(h), 0x0111, (IntPtr)((9 << 16) | (id & 0xFFFF)), h); // WM_COMMAND, CBN_SELENDOK
+    }
 
     // --- SysTabControl32 (x64 target) ---
     const uint TCM_GETITEMCOUNT = 0x1304, TCM_GETCURSEL = 0x130B, TCM_SETCURSEL = 0x130C, TCM_SETCURFOCUS = 0x1330, TCM_GETITEMW = 0x133C;
@@ -154,9 +236,23 @@ function Get-VisiblePageSig($kids) {
     # signature of visible buttons' texts: used to detect whether the tab panel really changed
     (($kids | Where-Object { $_.Visible -and $_.Class -like '*BUTTON*' -and $_.Text } | ForEach-Object Text) -join '|')
 }
+# The one visible label whose text is exactly $Text (fails otherwise).
+function Get-Label([string]$Text) {
+    $labels = @(Get-ChildWindow $win.Hwnd | Where-Object { $_.Visible -and $_.Class -like '*STATIC*' -and $_.Text -ceq $Text })
+    if ($labels.Count -eq 0) { Fail "no visible label '$Text'" }
+    if ($labels.Count -gt 1) { Fail "ambiguous: $($labels.Count) labels '$Text'" }
+    return $labels[0].Hwnd
+}
+
+# How long a press or a menu command is waited for. One that opens a modal
+# dialog does not return until the dialog closes; it is reported with
+# completed = false and keeps running in HomesKZ2.
+$script:ActionWaitMs = 2000
+
 function Press($hwnd) {
-    if ([Hkz]::AccPress($hwnd)) { return 'msaa' }
-    [Hkz]::BmClick($hwnd); return 'bm_click'
+    $method = ''
+    $done = [Hkz]::PressWithin($hwnd, $script:ActionWaitMs, [ref]$method)
+    return [pscustomobject]@{ Method = $method; Completed = $done }
 }
 
 switch ($Command) {
@@ -164,7 +260,8 @@ switch ($Command) {
         $kids = @(Get-ChildWindow $win.Hwnd)
         Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
         $AE = [System.Windows.Automation.AutomationElement]
-        $sbar = $AE::FromHandle($win.Hwnd).FindFirst('Descendants', (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::StatusBar)))
+        # Children only: searching the descendants of a file dialog walks the shell view and can take minutes.
+        $sbar = $AE::FromHandle($win.Hwnd).FindFirst('Children', (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::StatusBar)))
         $status = @(); if ($sbar) { $c = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetFirstChild($sbar); while ($c) { if ($c.Current.Name) { $status += $c.Current.Name }; $c = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetNextSibling($c) } }
         Out-Json ([ordered]@{
                 command = 'read'; hwnd = [int64]$win.Hwnd; title = $win.Title
@@ -199,7 +296,7 @@ switch ($Command) {
         if ($m.Count -gt 1) { Fail "ambiguous: $($m.Count) visible buttons with text '$Name'" }
         if (-not $m[0].Enabled) { Fail "button '$Name' is disabled" }
         $how = Press $m[0].Hwnd
-        Out-Json ([ordered]@{ command = 'press'; name = $Name; hwnd = [int64]$m[0].Hwnd; method = $how; window = $win.Title })
+        Out-Json ([ordered]@{ command = 'press'; name = $Name; hwnd = [int64]$m[0].Hwnd; method = $how.Method; completed = $how.Completed; window = $win.Title })
     }
     'press-at' {
         if ($Panel -notmatch '^(\d+)x(\d+)$' -or -not $Width) { Fail 'usage: press-at -Panel <w>x<h> -Width <n>' 'invalid_args' }
@@ -207,10 +304,19 @@ switch ($Command) {
         $kids = @(Get-ChildWindow $win.Hwnd)
         $panels = @($kids | Where-Object { $_.Visible -and $_.Rect[2] -eq $pw -and $_.Rect[3] -eq $ph })
         if ($panels.Count -ne 1) { Fail "expected 1 panel ${pw}x${ph}, found $($panels.Count)" }
+        $pr = $panels[0].Rect
         $m = @($kids | Where-Object { $_.Class -like '*BUTTON*' -and $_.Visible -and $_.Parent -eq $panels[0].Hwnd -and $_.Rect[2] -eq $Width })
-        if ($m.Count -ne 1) { Fail "expected 1 button width $Width in panel, found $($m.Count)" }
+        if ($Offset) {
+            if ($Offset -notmatch '^(\d+),(\d+)$') { Fail 'usage: -Offset <x>,<y>' 'invalid_args' }
+            $ox = [int]$matches[1]; $oy = [int]$matches[2]
+            $m = @($m | Where-Object { ($_.Rect[0] - $pr[0]) -eq $ox -and ($_.Rect[1] - $pr[1]) -eq $oy })
+        }
+        if ($m.Count -ne 1) {
+            $at = ($m | ForEach-Object { '{0},{1}' -f ($_.Rect[0] - $pr[0]), ($_.Rect[1] - $pr[1]) }) -join ' '
+            Fail "expected 1 button width $Width in panel, found $($m.Count) (offsets: $at)"
+        }
         $how = Press $m[0].Hwnd
-        Out-Json ([ordered]@{ command = 'press-at'; panel = $Panel; width = $Width; hwnd = [int64]$m[0].Hwnd; method = $how; window = $win.Title })
+        Out-Json ([ordered]@{ command = 'press-at'; panel = $Panel; width = $Width; offset = ('{0},{1}' -f ($m[0].Rect[0] - $pr[0]), ($m[0].Rect[1] - $pr[1])); hwnd = [int64]$m[0].Hwnd; method = $how.Method; completed = $how.Completed; window = $win.Title })
     }
     'menu' {
         if (-not $Path) { Fail '-Path is required' 'invalid_args' }
@@ -229,9 +335,48 @@ switch ($Command) {
             if ($i -lt $parts.Count - 1) {
                 $e = $found.GetCurrentPattern($ECP); $e.Expand(); $opened += $e; Start-Sleep -Milliseconds 500; $cur = $found
             } else {
-                $p = $found.GetCurrentPattern($IP); $p.Invoke()
+                $p = $found.GetCurrentPattern($IP)
+                Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase -TypeDefinition @"
+public static class HkzUia {
+    // Hkz.Within for a UI Automation Invoke (see there).
+    public static bool InvokeWithin(System.Windows.Automation.InvokePattern p, int ms) {
+        System.Exception err = null;
+        var t = new System.Threading.Thread(() => { try { p.Invoke(); } catch (System.Exception e) { err = e; } });
+        t.IsBackground = true;
+        t.Start();
+        bool done = t.Join(ms);
+        if (done && err != null) throw err;
+        return done;
+    }
+}
+"@
+                $done = [HkzUia]::InvokeWithin($p, $script:ActionWaitMs)
             }
         }
-        Out-Json ([ordered]@{ command = 'menu'; path = $Path; window = $win.Title })
+        Out-Json ([ordered]@{ command = 'menu'; path = $Path; completed = $done; window = $win.Title })
+    }
+    'set-text' {
+        if (-not $Name) { Fail '-Name is required' 'invalid_args' }
+        if ($null -eq $Text) { $Text = '' }
+        $target = [Hkz]::FieldNear((Get-Label $Name), $false)
+        if ($target -eq [IntPtr]::Zero) { Fail "no edit box next to the label '$Name'" }
+        if (-not [Hkz]::IsWindowEnabled($target)) { Fail "edit box after '$Name' is disabled" }
+        [Hkz]::SetText($target, $Text)
+        Out-Json ([ordered]@{ command = 'set-text'; name = $Name; hwnd = [int64]$target; text = [Hkz]::Text($target); window = $win.Title })
+    }
+    'select' {
+        if (-not $Name) { Fail '-Name is required' 'invalid_args' }
+        if (-not $Item) { Fail '-Item is required' 'invalid_args' }
+        $target = [Hkz]::FieldNear((Get-Label $Name), $true)
+        if ($target -eq [IntPtr]::Zero) { Fail "no combo box next to the label '$Name'" }
+        if (-not [Hkz]::IsWindowEnabled($target)) { Fail "combo box next to '$Name' is disabled" }
+        $items = @([Hkz]::ComboItems($target))
+        $idx = [array]::IndexOf($items, $Item)
+        if ($idx -lt 0) { Fail "item '$Item' not found; items: $($items -join ', ')" }
+        # The owner may answer the selection with a modal message box: do not wait for it.
+        $done = [Hkz]::ComboSelectWithin($target, $idx, $script:ActionWaitMs)
+        $cur = [Hkz]::ComboCur($target)
+        if ($cur -ne $idx) { Fail "item '$Item' (index $idx) was not selected; current is $cur" }
+        Out-Json ([ordered]@{ command = 'select'; name = $Name; item = $Item; index = $idx; items = $items; completed = $done; hwnd = [int64]$target; window = $win.Title })
     }
 }

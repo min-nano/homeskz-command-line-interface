@@ -65,6 +65,9 @@ Describe 'Invoke-HkzTool' {
         @{ tool = 'ui.menu'; json = '{"path": []}' }
         @{ tool = 'ui.menu'; json = '{"path": ["a>b"]}' }
         @{ tool = 'ui.read'; json = '{"window": ""}' }
+        @{ tool = 'ui.press_at'; json = '{"panel": "10x20", "width": 1, "offset": "1;2"}' }
+        @{ tool = 'ui.set_text'; json = '{"name": "a"}' }
+        @{ tool = 'ui.select'; json = '{"name": "a", "item": ""}' }
     ) {
         (Invoke-HkzTool $tool (Get-Args $json)).error.code | Should -Be 'invalid_args'
     }
@@ -73,6 +76,14 @@ Describe 'Invoke-HkzTool' {
         $r = Invoke-HkzTool 'ui.read' (Get-Args '{"window": "hkz-test-no-such-window"}')
         $r.ok | Should -BeFalse
         $r.error.code | Should -Be 'tool_failed'
+    }
+}
+
+Describe 'app.open command line' {
+    It 'is exactly "<exe>" "<path>" with no trailing space' {
+        $si = & (Get-Module HkzBridge) { New-HkzStartInfo 'C:\HomesKZ\HomesKZ2.exe' 'C:\work\a b.HK5' }
+        $si.FileName | Should -Be 'C:\HomesKZ\HomesKZ2.exe'
+        $si.Arguments | Should -BeExactly '"C:\work\a b.HK5"'
     }
 }
 
@@ -90,12 +101,14 @@ Describe 'hkz-ui.ps1 delegation' {
     BeforeAll {
         $fake = Join-Path $TestDrive 'fake-ui.ps1'
         Set-Content -LiteralPath $fake -Encoding Ascii -Value @'
-param([string]$Command, [string]$Name, [string]$Panel, [int]$Width, [string]$Path, [string]$Window)
+param([string]$Command, [string]$Name, [string]$Panel, [int]$Width, [string]$Offset, [string]$Path, [string]$Text, [string]$Item, [string]$Window)
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 if ($Name -eq 'missing') {
     [Console]::Out.WriteLine('{"error":{"code":"tool_failed","message":"no such button"}}')
     exit 1
 }
-[Console]::Out.WriteLine((ConvertTo-Json -Compress -InputObject @{ command = $Command; name = $Name; panel = $Panel; width = $Width; path = $Path; window = $Window }))
+if ($Name -eq 'hang') { Start-Sleep -Seconds 30 }
+[Console]::Out.WriteLine((ConvertTo-Json -Compress -InputObject @{ command = $Command; name = $Name; panel = $Panel; width = $Width; offset = $Offset; path = $Path; text = $Text; item = $Item; window = $Window }))
 '@
         # Point the module at the fake script through the same path Start-HkzBridge uses.
         & (Get-Module HkzBridge) { param($p) $script:Settings.UiScript = $p } $fake
@@ -116,6 +129,38 @@ if ($Name -eq 'missing') {
         $r.result.command | Should -Be 'press-at'
         $r.result.panel | Should -Be '640x480'
         $r.result.width | Should -Be 120
+    }
+
+    It 'passes press-at -Offset' {
+        (Invoke-HkzTool 'ui.press_at' (Get-Args '{"panel": "640x480", "width": 110, "offset": "12,34"}')).result.offset | Should -Be '12,34'
+    }
+
+    It 'passes set-text -Text unchanged: <text>' -ForEach @(
+        @{ text = 'C:\hkz-work\box.ifc' }
+        @{ text = 'a b' }
+        @{ text = '' }
+        @{ text = 'say "hi"\' }
+        @{ text = "$([char]0x65E5)$([char]0x672C) \\server\share\" }
+    ) {
+        $json = ConvertTo-Json -Compress -InputObject @{ name = 'File'; text = $text }
+        $r = Invoke-HkzTool 'ui.set_text' (Get-Args $json)
+        $r.ok | Should -BeTrue
+        $r.result.text | Should -BeExactly $text
+    }
+
+    It 'passes select -Item' {
+        (Invoke-HkzTool 'ui.select' (Get-Args '{"name": "Level", "item": "RF"}')).result.item | Should -Be 'RF'
+    }
+
+    It 'stops hkz-ui.ps1 when it does not finish in time' {
+        & (Get-Module HkzBridge) { $script:Settings.UiTimeoutSeconds = 2 }
+        try {
+            $r = Invoke-HkzTool 'ui.press' (Get-Args '{"name": "hang"}')
+            $r.error.code | Should -Be 'tool_failed'
+            $r.error.message | Should -Match 'did not finish'
+        } finally {
+            & (Get-Module HkzBridge) { $script:Settings.UiTimeoutSeconds = 45 }
+        }
     }
 
     It 'passes -Window when window is given' {

@@ -17,6 +17,25 @@ $script:Utf8NoBom = New-Object System.Text.UTF8Encoding $false
 $script:Settings = @{
     HomesKZExe = 'C:\HomesKZ\HomesKZ2.exe'
     UiScript   = (Join-Path $PSScriptRoot 'hkz-ui.ps1')
+    # hkz-ui.ps1 is stopped after this long. Below hkz's default --timeout (60s).
+    UiTimeoutSeconds = 45
+}
+
+# Quotes one argument for a Windows command line (CommandLineToArgvW rules).
+function ConvertTo-HkzCommandLineArg([string]$Value) {
+    if ($Value -ne '' -and $Value -notmatch '[\s"]') { return $Value }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    $slashes = 0
+    foreach ($ch in $Value.ToCharArray()) {
+        if ($ch -eq '\') { $slashes++; continue }
+        if ($ch -eq '"') { [void]$sb.Append('\', 2 * $slashes + 1); [void]$sb.Append('"') }
+        else { if ($slashes) { [void]$sb.Append('\', $slashes) }; [void]$sb.Append($ch) }
+        $slashes = 0
+    }
+    if ($slashes) { [void]$sb.Append('\', 2 * $slashes) }
+    [void]$sb.Append('"')
+    return $sb.ToString()
 }
 
 function Get-HkzDefaultSpool {
@@ -61,15 +80,30 @@ function Invoke-HkzUi([string[]]$UiArgs) {
     if (-not (Test-Path -LiteralPath $script)) {
         return (New-HkzError 'tool_failed' "hkz-ui.ps1 not found: $script")
     }
-    $exe = (Get-Process -Id $PID).Path
-    # hkz-ui.ps1 writes UTF-8; decode its output as such whatever the code page is.
-    $saved = [Console]::OutputEncoding
+    $si = New-Object System.Diagnostics.ProcessStartInfo
+    $si.FileName = (Get-Process -Id $PID).Path
+    $si.Arguments = (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script) + $UiArgs |
+        ForEach-Object { ConvertTo-HkzCommandLineArg $_ }) -join ' '
+    $si.UseShellExecute = $false
+    $si.CreateNoWindow = $true
+    $si.RedirectStandardOutput = $true
+    $si.RedirectStandardError = $true
+    # hkz-ui.ps1 writes UTF-8.
+    $si.StandardOutputEncoding = $script:Utf8NoBom
+    $p = [System.Diagnostics.Process]::Start($si)
     try {
-        if ($saved.CodePage -ne 65001) { [Console]::OutputEncoding = $script:Utf8NoBom }
-        $lines = & $exe -NoProfile -ExecutionPolicy Bypass -File $script @UiArgs 2>$null
-        $code = $LASTEXITCODE
+        $out = $p.StandardOutput.ReadToEndAsync()
+        $null = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit($script:Settings.UiTimeoutSeconds * 1000)) {
+            # A stuck operation must not hold up every later request.
+            try { $p.Kill() } catch { Write-Verbose $_ }
+            return (New-HkzError 'tool_failed' ("hkz-ui.ps1 did not finish in {0} s and was stopped; HomesKZ2 may be showing a dialog" -f $script:Settings.UiTimeoutSeconds))
+        }
+        $p.WaitForExit()
+        $code = $p.ExitCode
+        $lines = $out.Result -split "`r?`n"
     } finally {
-        if ($saved.CodePage -ne 65001) { [Console]::OutputEncoding = $saved }
+        $p.Dispose()
     }
     $last = @($lines | Where-Object { "$_".Trim() -ne '' }) | Select-Object -Last 1
     if ($null -eq $last) {
@@ -98,6 +132,17 @@ function Get-HkzWindowArg($Arguments) {
     if ($null -eq $window) { return @() }
     Assert-HkzArg ($window -is [string] -and $window -ne '') 'window must be a non-empty string'
     return @('-Window', $window)
+}
+
+# The start information of HomesKZ2.exe opening one project file. The command
+# line must be exactly "<exe>" "<path>": a trailing space breaks HomesKZ2.
+function New-HkzStartInfo([string]$Exe, [string]$Path) {
+    $si = New-Object System.Diagnostics.ProcessStartInfo
+    $si.FileName = $Exe
+    $si.Arguments = '"' + $Path + '"'
+    $si.UseShellExecute = $false
+    $si.WorkingDirectory = [System.IO.Path]::GetDirectoryName($Exe)
+    return $si
 }
 
 function New-HkzTodo([string]$What) {
@@ -154,7 +199,9 @@ $script:Tools = [ordered]@{
             if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
                 return (New-HkzError 'tool_failed' "HomesKZ2.exe not found: $exe")
             }
-            $p = Start-Process -FilePath $exe -ArgumentList ('"' + $path + '"') -PassThru
+            # Not Start-Process: Windows PowerShell 5.1 appends a space to the
+            # command line, and HomesKZ2 then fails with "invalid characters in path".
+            $p = [System.Diagnostics.Process]::Start((New-HkzStartInfo $exe $path))
             New-HkzResult ([ordered]@{ pid = $p.Id; path = $path })
         }
     }
@@ -190,14 +237,20 @@ $script:Tools = [ordered]@{
     }
     'ui.press_at' = @{
         kind = 'ui'; status = 'available'
-        description = 'Press a button without text by the size of its panel and its own width. Args: {"panel": "<w>x<h>", "width": <int>, "window": "<title part>"} (hkz-ui.ps1 press-at).'
+        description = 'Press a button without text by the size of its panel, its own width and, if needed, its offset in the panel. Args: {"panel": "<w>x<h>", "width": <int>, "offset": "<x>,<y>", "window": "<title part>"} (hkz-ui.ps1 press-at).'
         handler = {
             param($a)
             $panel = Get-HkzArg $a 'panel'
             $width = Get-HkzArg $a 'width'
+            $offset = Get-HkzArg $a 'offset'
             Assert-HkzArg ($panel -is [string] -and $panel -match '^\d+x\d+$') 'panel must be "<width>x<height>"'
             Assert-HkzArg (($width -is [int] -or $width -is [long]) -and $width -gt 0) 'width must be a positive integer'
-            Invoke-HkzUi (@('press-at', '-Panel', $panel, '-Width', [string]$width) + (Get-HkzWindowArg $a))
+            $uiArgs = @('press-at', '-Panel', $panel, '-Width', [string]$width)
+            if ($null -ne $offset) {
+                Assert-HkzArg ($offset -is [string] -and $offset -match '^\d+,\d+$') 'offset must be "<x>,<y>"'
+                $uiArgs += @('-Offset', $offset)
+            }
+            Invoke-HkzUi ($uiArgs + (Get-HkzWindowArg $a))
         }
     }
     'ui.menu' = @{
@@ -208,6 +261,30 @@ $script:Tools = [ordered]@{
             $path = @(Get-HkzArg $a 'path')
             Assert-HkzArg ($path.Count -ge 1 -and @($path | Where-Object { $_ -isnot [string] -or $_ -eq '' -or $_.Contains('>') }).Count -eq 0) 'path must be a non-empty array of strings without ">"'
             Invoke-HkzUi (@('menu', '-Path', ($path -join '>')) + (Get-HkzWindowArg $a))
+        }
+    }
+    'ui.set_text' = @{
+        kind = 'ui'; status = 'available'
+        description = 'Set the text of the edit box next to a label. Args: {"name": "<label>", "text": "<text>", "window": "<title part>"} (hkz-ui.ps1 set-text).'
+        handler = {
+            param($a)
+            $name = Get-HkzArg $a 'name'
+            $text = Get-HkzArg $a 'text'
+            Assert-HkzArg ($name -is [string] -and $name -ne '') 'name is required'
+            Assert-HkzArg ($text -is [string]) 'text must be a string'
+            Invoke-HkzUi (@('set-text', '-Name', $name, '-Text', $text) + (Get-HkzWindowArg $a))
+        }
+    }
+    'ui.select' = @{
+        kind = 'ui'; status = 'available'
+        description = 'Choose an item of the combo box next to a label. Args: {"name": "<label>", "item": "<item>", "window": "<title part>"} (hkz-ui.ps1 select).'
+        handler = {
+            param($a)
+            $name = Get-HkzArg $a 'name'
+            $item = Get-HkzArg $a 'item'
+            Assert-HkzArg ($name -is [string] -and $name -ne '') 'name is required'
+            Assert-HkzArg ($item -is [string] -and $item -ne '') 'item is required'
+            Invoke-HkzUi (@('select', '-Name', $name, '-Item', $item) + (Get-HkzWindowArg $a))
         }
     }
     'ifc.import' = @{
