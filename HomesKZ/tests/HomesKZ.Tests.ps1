@@ -1,0 +1,122 @@
+﻿# Pester 5 tests of the HomesKZ module. Run in Windows PowerShell 5.1:
+#   Invoke-Pester -Path HomesKZ/tests
+# They never operate HomesKZ2: Open-HkzProject only gets arguments it rejects,
+# and the screen operations are tried on a form of the test itself.
+
+BeforeAll {
+    $root = Join-Path $PSScriptRoot '..'
+    Import-Module (Join-Path $root 'HomesKZ.psd1') -Force
+    $script:Module = Get-Module HomesKZ
+}
+
+Describe 'module' {
+    It 'exports the task commands only' {
+        @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
+            Should -Be @('Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzCalc', 'Open-HkzProject')
+    }
+
+    It 'has a valid manifest' {
+        { Test-ModuleManifest (Join-Path $PSScriptRoot '..\HomesKZ.psd1') -ErrorAction Stop } | Should -Not -Throw
+    }
+
+    It 'keeps <_> UTF-8 with BOM' -ForEach @('HomesKZ.psm1', 'HomesKZ.psd1', 'Native.cs', 'tests\HomesKZ.Tests.ps1') {
+        $bytes = [System.IO.File]::ReadAllBytes((Join-Path (Join-Path $PSScriptRoot '..') $_))
+        $bytes[0..2] | Should -Be @(0xEF, 0xBB, 0xBF)
+    }
+}
+
+Describe 'commands not confirmed yet' {
+    It '<name> throws NotImplementedException' -ForEach @(
+        @{ name = 'Import-HkzIfc'; params = @{ Path = 'C:\a.ifc' } }
+        @{ name = 'Invoke-HkzCalc'; params = @{} }
+        @{ name = 'Export-HkzReport'; params = @{ Path = 'C:\a.pdf' } }
+    ) {
+        $err = $null
+        try { & $name @params } catch { $err = $_ }
+        $err | Should -Not -BeNullOrEmpty
+        $err.Exception | Should -BeOfType [System.NotImplementedException]
+    }
+}
+
+Describe 'Open-HkzProject' {
+    BeforeAll {
+        # Only its name matters: the argument checks never open it.
+        $script:Existing = Join-Path $TestDrive 'exists.hk5'
+        Set-Content -LiteralPath $script:Existing -Value 'not a project'
+    }
+
+    It 'rejects the path <path>' -ForEach @(
+        @{ path = 'C:\a\b.HK5 ' }
+        @{ path = ' C:\a\b.HK5' }
+        @{ path = 'b.HK5' }
+        @{ path = 'C:\a\b.txt' }
+        @{ path = 'C:\no\such\file.HK5' }
+    ) {
+        { Open-HkzProject -Path $path -Exe 'C:\Windows\notepad.exe' } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'fails when HomesKZ2.exe is not found' {
+        { Open-HkzProject -Path $script:Existing -Exe 'C:\no\such\HomesKZ2.exe' } | Should -Throw '*HomesKZ2.exe not found*'
+    }
+
+    It 'starts HomesKZ2 with exactly "<exe>" "<path>" and no trailing space' {
+        $si = & $script:Module { New-HkzStartInfo 'C:\HomesKZ\HomesKZ2.exe' 'C:\work\a b.HK5' }
+        $si.FileName | Should -Be 'C:\HomesKZ\HomesKZ2.exe'
+        $si.Arguments | Should -BeExactly '"C:\work\a b.HK5"'
+        $si.UseShellExecute | Should -BeFalse
+        $si.WorkingDirectory | Should -Be 'C:\HomesKZ'
+    }
+}
+
+Describe 'window lookup' {
+    It 'finds no window of a process that is not HomesKZ2' {
+        @(& $script:Module { Get-HkzTopWindow -ProcessId $PID }).Count | Should -Be 0
+    }
+
+    It 'gives up after the timeout and says so' {
+        { & $script:Module { Wait-HkzWindow -Title 'no such window' -TimeoutSeconds 1 } } | Should -Throw '*no HomesKZ2 window with title*'
+    }
+}
+
+# The Win32 helpers on a WinForms form of the test (the same kind of windows as
+# HomesKZ2's dialogs): labels and fields are created in reverse order, as there.
+Describe 'Native' {
+    BeforeAll {
+        Add-Type -AssemblyName System.Windows.Forms
+        $script:Form = New-Object System.Windows.Forms.Form
+        $script:Form.ShowInTaskbar = $false
+        $script:Form.Opacity = 0
+        function Add-Control($c, [int]$x, [int]$y, [int]$w) { $c.SetBounds($x, $y, $w, 20); $script:Form.Controls.Add($c); $c }
+        $script:Combo = Add-Control (New-Object System.Windows.Forms.ComboBox) 120 60 120
+        [void]$script:Combo.Items.AddRange(@('FD(GLから400mm)', '1F(GLから450mm)'))
+        $script:Below = Add-Control (New-Object System.Windows.Forms.TextBox) 10 110 120
+        $script:Right = Add-Control (New-Object System.Windows.Forms.TextBox) 120 10 120
+        $script:ComboLabel = Add-Control (New-Object System.Windows.Forms.Label) 10 60 100
+        $script:BelowLabel = Add-Control (New-Object System.Windows.Forms.Label) 10 85 100
+        $script:RightLabel = Add-Control (New-Object System.Windows.Forms.Label) 10 10 100
+        $script:Form.Show()
+        [System.Windows.Forms.Application]::DoEvents()
+    }
+    AfterAll { $script:Form.Close(); $script:Form.Dispose() }
+
+    It 'finds the edit box to the right of a label' {
+        [HomesKZ.Native]::FieldNear($script:RightLabel.Handle, $false) | Should -Be $script:Right.Handle
+    }
+
+    It 'finds the edit box below a label' {
+        [HomesKZ.Native]::FieldNear($script:BelowLabel.Handle, $false) | Should -Be $script:Below.Handle
+    }
+
+    It 'finds the combo box next to a label' {
+        [HomesKZ.Native]::FieldNear($script:ComboLabel.Handle, $true) | Should -Be $script:Combo.Handle
+    }
+
+    It 'reads the items of a combo box' {
+        [HomesKZ.Native]::ComboItems($script:Combo.Handle) | Should -Be @('FD(GLから400mm)', '1F(GLから450mm)')
+    }
+
+    It 'sets and reads the text of an edit box' {
+        [HomesKZ.Native]::SetText($script:Right.Handle, 'C:\hkz-work\箱.ifc')
+        [HomesKZ.Native]::Text($script:Right.Handle) | Should -BeExactly 'C:\hkz-work\箱.ifc'
+    }
+}

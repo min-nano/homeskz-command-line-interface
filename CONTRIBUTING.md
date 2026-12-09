@@ -10,41 +10,33 @@ issue・pull request を歓迎します（日本語・英語のどちらでも�
 
 ## 構成
 
-| 場所 | 内容 | 言語 |
-| --- | --- | --- |
-| `cli/` | `hkz` コマンド | Go（標準ライブラリのみ） |
-| `bridge/` | ブリッジ（`Start-HkzBridge.ps1`・`HkzBridge.psm1`）と画面操作（`hkz-ui.ps1`） | PowerShell（5.1 と 7 の両方で動くこと） |
-| `scripts/` | 開発用のスクリプト（`e2e.ps1` など） | PowerShell |
-| `docs/` | 設計・通信規則・ツール・ロードマップ | Markdown |
+| 場所 | 内容 |
+| --- | --- |
+| `HomesKZ/HomesKZ.psm1` | コマンド（`Open-HkzProject` など）と、画面操作の内部の関数 |
+| `HomesKZ/Native.cs` | Win32・MSAA・UI Automation の呼び出し（モジュールが `Add-Type` で読み込む） |
+| `HomesKZ/HomesKZ.psd1` | モジュールのマニフェスト（公開するコマンドの一覧） |
+| `HomesKZ/tests/` | Pester のテスト |
+| `docs/` | 設計・コマンド・ロードマップ |
+
+対象は Windows PowerShell 5.1 のみです（[設計](docs/design.md)）。
 
 ## テスト
 
-```bash
-# CLI（Linux・mac・Windows のいずれでも）
-cd cli && go vet ./... && go test -race ./...
-```
-
 ```powershell
-# ブリッジ（Windows。Pester 5 と PSScriptAnalyzer）
-Invoke-Pester -Path bridge/tests
-'bridge', 'scripts' | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 }
-
-# CLI とブリッジを通しで（HomesKZ は不要）
-cd cli; go build -o ..\dist\hkz.exe .\cmd\hkz; cd ..
-./scripts/e2e.ps1 -Hkz dist/hkz.exe
+# Windows PowerShell 5.1 で（Pester 5 と PSScriptAnalyzer。HomesKZ は不要）
+Invoke-Pester -Path HomesKZ/tests
+Invoke-ScriptAnalyzer -Path HomesKZ -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
 ```
 
-CI（`.github/workflows/ci.yml`）は上の全てを実行します。HomesKZ を使う確認は CI ではできないので、手元で確認した手順と結果を pull request に記載してください。
+CI（`.github/workflows/ci.yml`）は上の両方を実行します。HomesKZ を使う確認は CI ではできないので、手元で確認した手順と結果を pull request に記載してください。
 
 ## 規約
 
-- **CLI はプリミティブに保ちます。** 1 回の呼び出しで 1 つのことだけを行い、再試行・待機・ツールごとの解釈を持ちません（[設計](docs/design.md)）。
-- **CLI の使い方（コマンド・指定・出力・終了コード）の正は `cli/cmd/hkz/main.go` の `usage` です。** README などには例のみを記載します。
-- 指定（フラグ）には、同じ値を与える環境変数（`HKZ_<名前>`）を用意します。両方ある場合はフラグが優先されます。
-- **通信規則を変更する場合は、[docs/protocol.md](docs/protocol.md)・`cli/internal/spool`・`bridge/HkzBridge.psm1` の 3 つを同時に修正します。**
-- **ツールを追加・変更する場合は、`bridge/HkzBridge.psm1` の表と [docs/tools.md](docs/tools.md) を同時に修正します。**
-- Go の外部依存は追加しない方針です。必要な場合は issue で相談してください。
-- PowerShell のファイルは UTF-8（BOM 付き）で保存します。Windows PowerShell 5.1 は BOM の無いファイルを ANSI として読み、日本語のメニュー名などが化けるためです（`.editorconfig`）。
+- **コマンドは製品の 1 つの機能を 1 回行うだけにします。** 再試行や、複数の機能をまとめた操作は持ちません（[設計](docs/design.md)）。
+- **コマンドの説明の正は、各コマンドのコメントのヘルプ（`Get-Help`）です。** README などには例のみを記載します。
+- **コマンドを追加・変更する場合は、`HomesKZ.psd1` の `FunctionsToExport`・`HomesKZ.psm1` の `Export-ModuleMember`・[docs/tools.md](docs/tools.md) を同時に修正します。**
+- 実機で手順を確認していないコマンドは、`NotImplementedException` を投げるだけにし、[docs/roadmap.md](docs/roadmap.md) に残します。
+- PowerShell のファイルと `Native.cs` は UTF-8（BOM 付き）で保存します。Windows PowerShell 5.1 は BOM の無いファイルを ANSI として読み、日本語のメニュー名などが化けるためです（`.editorconfig`）。
 - PowerShell 7 の構文（`??`・三項演算子・`ConvertFrom-Json -AsHashtable` など）は使いません（5.1 で動かないため）。
 - コミットメッセージ・pull request は日本語・英語のどちらでも構いません。
 

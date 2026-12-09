@@ -9,51 +9,16 @@ permissions:
   contents: read
 
 jobs:
-  # The CLI (cli/). The bridge only runs on Windows, but the CLI is tested on
-  # Linux too so that contributors without Windows can run the same tests.
-  go:
-    name: go (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: cli
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: cli/go.mod
-          # No go.sum: the CLI has no dependencies.
-          cache: false
-      - name: gofmt
-        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
-      - run: go vet ./...
-      - run: go test -race ./...
-
-  # The bridge (bridge/) on both PowerShell editions, and an end-to-end run of
-  # hkz.exe against it. HomesKZ is not installed on the runner; the tests cover
-  # the protocol, the tool table and argument checks only.
-  bridge:
-    name: bridge (${{ matrix.shell }})
-    strategy:
-      fail-fast: false
-      matrix:
-        shell: [powershell, pwsh]
+  # The HomesKZ module (HomesKZ/) on Windows PowerShell 5.1. HomesKZ is not
+  # installed on the runner; the tests cover the argument checks and the
+  # screen helpers on a form of the test itself.
+  powershell:
     runs-on: windows-latest
     defaults:
       run:
-        shell: ${{ matrix.shell }}
+        shell: powershell
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: cli/go.mod
-          # No go.sum: the CLI has no dependencies.
-          cache: false
       - name: Install Pester and PSScriptAnalyzer
         run: |
           Set-PSRepository PSGallery -InstallationPolicy Trusted
@@ -61,8 +26,7 @@ jobs:
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
       - name: PSScriptAnalyzer
         run: |
-          $issues = @('bridge', 'scripts') |
-            ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 } |
+          $issues = Invoke-ScriptAnalyzer -Path HomesKZ -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 |
             Where-Object { $_.ScriptPath -notlike '*\tests\*' }
           $issues | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
           if ($issues) { exit 1 }
@@ -70,12 +34,7 @@ jobs:
         run: |
           Import-Module Pester -MinimumVersion 5.5.0
           $config = New-PesterConfiguration
-          $config.Run.Path = 'bridge/tests'
+          $config.Run.Path = 'HomesKZ/tests'
           $config.Run.Exit = $true
           $config.Output.Verbosity = 'Detailed'
           Invoke-Pester -Configuration $config
-      - name: Build hkz.exe
-        working-directory: cli
-        run: go build -o ../dist/hkz.exe ./cmd/hkz
-      - name: End-to-end
-        run: ./scripts/e2e.ps1 -Hkz dist/hkz.exe

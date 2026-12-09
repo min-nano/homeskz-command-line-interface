@@ -1,0 +1,14 @@
+﻿# Module manifest of HomesKZ (unofficial). See README.md.
+@{
+    RootModule        = 'HomesKZ.psm1'
+    ModuleVersion     = '0.0.0'
+    GUID              = '6fb40182-196a-4edd-9bb8-0b0a87b60015'
+    Author            = 'min-nano'
+    Description       = 'Operate HomesKZ2 (ホームズ君「構造EX」) from Windows PowerShell (unofficial).'
+    PowerShellVersion = '5.1'
+    CompatiblePSEditions = @('Desktop')
+    FunctionsToExport = @('Open-HkzProject', 'Import-HkzIfc', 'Invoke-HkzCalc', 'Export-HkzReport')
+    CmdletsToExport   = @()
+    VariablesToExport = @()
+    AliasesToExport   = @()
+}

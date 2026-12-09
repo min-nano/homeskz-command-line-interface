@@ -1,0 +1,182 @@
+﻿// Win32 / MSAA / UI Automation helpers of the HomesKZ module (HomesKZ.psm1
+// compiles this file with Add-Type). Every function takes a window handle the
+// module has already checked to belong to a HomesKZ2 process.
+using System;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using Accessibility;
+
+namespace HomesKZ {
+public static class Native {
+    public delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr p, EnumProc f, IntPtr l);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, StringBuilder l);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, StringBuilder l, uint flags, uint ms, out IntPtr result);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
+    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, uint pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern IntPtr VirtualAllocEx(IntPtr p, IntPtr a, UIntPtr s, uint t, uint pr);
+    [DllImport("kernel32.dll")] static extern bool VirtualFreeEx(IntPtr p, IntPtr a, UIntPtr s, uint t);
+    [DllImport("kernel32.dll")] static extern bool WriteProcessMemory(IntPtr p, IntPtr a, byte[] b, UIntPtr s, out UIntPtr w);
+    [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr p, IntPtr a, byte[] b, UIntPtr s, out UIntPtr r);
+    [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr h, uint id, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+
+    public static uint Pid(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
+    public static string Cls(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+    // WM_GETTEXT, given up after 2 s (SMTO_ABORTIFHUNG) so a hung window cannot hang the caller.
+    public static string Text(IntPtr h) {
+        var s = new StringBuilder(2048); IntPtr r;
+        if (SendMessageTimeout(h, 0x000D, (IntPtr)2048, s, 0x0002, 2000, out r) == IntPtr.Zero) return "";
+        return s.ToString();
+    }
+    public static List<IntPtr> TopWindows(uint pid) { var r = new List<IntPtr>(); EnumWindows((h, l) => { if (Pid(h) == pid && IsWindowVisible(h)) r.Add(h); return true; }, IntPtr.Zero); return r; }
+    public static List<IntPtr> Children(IntPtr parent) { var r = new List<IntPtr>(); EnumChildWindows(parent, (h, l) => { r.Add(h); return true; }, IntPtr.Zero); return r; }
+    public static int[] Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); return new int[] { r.L, r.T, r.R - r.L, r.B - r.T }; }
+    static IAccessible Acc(IntPtr h) { Guid g = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71"); object o; return AccessibleObjectFromWindow(h, 0xFFFFFFFC, ref g, out o) == 0 ? (IAccessible)o : null; }
+
+    // MSAA default action ("押す"); returns true if called without error.
+    static bool AccPress(IntPtr h) { try { var a = Acc(h); if (a == null) return false; a.accDoDefaultAction(0); return true; } catch { return false; } }
+    static void BmClick(IntPtr h) { SendMessage(h, 0x00F5, IntPtr.Zero, IntPtr.Zero); } // BM_CLICK
+
+    // Runs an action on another thread and waits at most ms. HomesKZ2 does not
+    // return from a press or a menu command that opens a modal dialog until the
+    // dialog closes, so the caller must not wait for it. Returns true if the
+    // action finished; rethrows its exception if it failed.
+    public static bool Within(Action action, int ms) {
+        Exception err = null;
+        var t = new System.Threading.Thread(() => { try { action(); } catch (Exception e) { err = e; } });
+        t.IsBackground = true;
+        t.SetApartmentState(System.Threading.ApartmentState.STA);
+        t.Start();
+        bool done = t.Join(ms);
+        if (done && err != null) throw err;
+        return done;
+    }
+    // Press: the MSAA default action, or BM_CLICK if MSAA is not available.
+    // method is "msaa" or "bm_click"; returns whether the press finished in ms.
+    public static bool PressWithin(IntPtr h, int ms, out string method) {
+        string m = "msaa";
+        bool done = Within(() => { if (!AccPress(h)) { m = "bm_click"; BmClick(h); } }, ms);
+        method = m;
+        return done;
+    }
+    // A UI Automation Invoke (a menu item), waited for at most ms as in Within.
+    public static bool InvokeWithin(System.Windows.Automation.InvokePattern p, int ms) {
+        return Within(() => p.Invoke(), ms);
+    }
+
+    static bool IsEdit(string c) { c = c.ToUpperInvariant(); return c == "EDIT" || c.Contains(".EDIT."); }
+    static bool IsCombo(string c) { return c.ToUpperInvariant().Contains("COMBOBOX"); }
+    static IntPtr FindEdit(IntPtr parent) {
+        foreach (IntPtr h in Children(parent)) { if (IsEdit(Cls(h))) return h; }
+        return IntPtr.Zero;
+    }
+    // The field a label names: among the label's visible siblings that are edit
+    // boxes (combo: false) or combo boxes (combo: true), the nearest one to the
+    // right of the label on the same line or below it. An edit box inside a combo
+    // box (as in the file dialogs) counts as an edit box. Zero if there is none.
+    // (WinForms creates labels and fields in reverse order, so the order of the
+    // windows does not tell which field a label belongs to.)
+    public static IntPtr FieldNear(IntPtr label, bool combo) {
+        IntPtr parent = GetParent(label); RECT l; GetWindowRect(label, out l);
+        IntPtr best = IntPtr.Zero; long bestScore = long.MaxValue;
+        foreach (IntPtr h in Children(parent)) {
+            if (GetParent(h) != parent || h == label || !IsWindowVisible(h)) continue;
+            string c = Cls(h); IntPtr target = IntPtr.Zero;
+            if (combo) { if (IsCombo(c)) target = h; }
+            else if (IsEdit(c)) target = h;
+            else if (IsCombo(c)) target = FindEdit(h);
+            if (target == IntPtr.Zero) continue;
+            RECT r; GetWindowRect(h, out r);
+            long score;
+            if (r.T < l.B && r.B > l.T && r.L >= l.R - 4) score = r.L - l.R;                 // same line, to the right
+            else if (r.T >= l.T + 2) score = 10000 + (r.T - l.B) * 4 + Math.Abs(r.L - l.L);   // below
+            else continue;
+            if (score < bestScore) { bestScore = score; best = target; }
+        }
+        return best;
+    }
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    // WM_CLOSE, posted: what the close box of the window does, without waiting for it.
+    public static bool PostClose(IntPtr h) { return PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); }
+    public static void SetText(IntPtr h, string text) { SendMessage(h, 0x000C, IntPtr.Zero, text); } // WM_SETTEXT
+
+    // Combo box items, and selection with the notifications the owner listens to.
+    public static string[] ComboItems(IntPtr h) {
+        int n = (int)SendMessage(h, 0x0146, IntPtr.Zero, IntPtr.Zero); // CB_GETCOUNT
+        var r = new string[Math.Max(n, 0)];
+        for (int i = 0; i < n; i++) {
+            int len = (int)SendMessage(h, 0x0149, (IntPtr)i, IntPtr.Zero); // CB_GETLBTEXTLEN
+            var s = new StringBuilder(Math.Max(len, 0) + 1); SendMessage(h, 0x0148, (IntPtr)i, s); r[i] = s.ToString(); // CB_GETLBTEXT
+        }
+        return r;
+    }
+    public static int ComboCur(IntPtr h) { return (int)SendMessage(h, 0x0147, IntPtr.Zero, IntPtr.Zero); } // CB_GETCURSEL
+    // The owner may answer a selection with a modal message box: wait at most ms.
+    public static bool ComboSelectWithin(IntPtr h, int i, int ms) { return Within(() => ComboSelect(h, i), ms); }
+    static void ComboSelect(IntPtr h, int i) {
+        SendMessage(h, 0x014E, (IntPtr)i, IntPtr.Zero); // CB_SETCURSEL
+        int id = GetDlgCtrlID(h);
+        // As a selection by the user: CBN_SELCHANGE (SelectedIndexChanged in WinForms),
+        // then CBN_SELENDOK (SelectionChangeCommitted in WinForms).
+        SendMessage(GetParent(h), 0x0111, (IntPtr)((1 << 16) | (id & 0xFFFF)), h); // WM_COMMAND, CBN_SELCHANGE
+        SendMessage(GetParent(h), 0x0111, (IntPtr)((9 << 16) | (id & 0xFFFF)), h); // WM_COMMAND, CBN_SELENDOK
+    }
+
+    // --- SysTabControl32 (64-bit target) ---
+    const uint TCM_GETITEMCOUNT = 0x1304, TCM_GETCURSEL = 0x130B, TCM_SETCURSEL = 0x130C, TCM_SETCURFOCUS = 0x1330, TCM_GETITEMW = 0x133C;
+    public static int TabCount(IntPtr tab) { return (int)SendMessage(tab, TCM_GETITEMCOUNT, IntPtr.Zero, IntPtr.Zero); }
+    public static int TabCur(IntPtr tab) { return (int)SendMessage(tab, TCM_GETCURSEL, IntPtr.Zero, IntPtr.Zero); }
+    // The tab headings, read through a TCITEM placed in the target process.
+    public static string[] TabLabels(IntPtr tab) {
+        int n = TabCount(tab); var res = new string[n];
+        IntPtr hp = OpenProcess(0x0008 | 0x0010 | 0x0020 | 0x0400, false, Pid(tab)); // VM_OPERATION|VM_READ|VM_WRITE|QUERY_INFORMATION
+        if (hp == IntPtr.Zero) throw new Exception("OpenProcess failed");
+        const int STRUCT = 40, TEXTOFF = 64, CCH = 260, SIZE = TEXTOFF + CCH * 2;
+        IntPtr mem = VirtualAllocEx(hp, IntPtr.Zero, (UIntPtr)SIZE, 0x3000, 0x04);
+        try {
+            for (int i = 0; i < n; i++) {
+                var b = new byte[STRUCT];
+                BitConverter.GetBytes((uint)0x0001).CopyTo(b, 0);                    // mask = TCIF_TEXT
+                BitConverter.GetBytes((long)mem + TEXTOFF).CopyTo(b, 16);            // pszText
+                BitConverter.GetBytes(CCH).CopyTo(b, 24);                            // cchTextMax
+                UIntPtr w; WriteProcessMemory(hp, mem, b, (UIntPtr)STRUCT, out w);
+                WriteProcessMemory(hp, mem + TEXTOFF, new byte[CCH * 2], (UIntPtr)(CCH * 2), out w);
+                SendMessage(tab, TCM_GETITEMW, (IntPtr)i, mem);
+                var t = new byte[CCH * 2]; UIntPtr r; ReadProcessMemory(hp, mem + TEXTOFF, t, (UIntPtr)t.Length, out r);
+                var s = Encoding.Unicode.GetString(t); int z = s.IndexOf('\0'); res[i] = z >= 0 ? s.Substring(0, z) : s;
+            }
+        } finally { VirtualFreeEx(hp, mem, UIntPtr.Zero, 0x8000); CloseHandle(hp); }
+        return res;
+    }
+    public static void TabFocus(IntPtr tab, int i) { SendMessage(tab, TCM_SETCURFOCUS, (IntPtr)i, IntPtr.Zero); }
+    // Fallback: TCM_SETCURSEL + WM_NOTIFY(TCN_SELCHANGING, TCN_SELCHANGE) to the parent, NMHDR placed in the target process.
+    public static void TabSelNotify(IntPtr tab, int i) {
+        IntPtr parent = GetParent(tab); int id = GetDlgCtrlID(tab);
+        IntPtr hp = OpenProcess(0x0008 | 0x0010 | 0x0020 | 0x0400, false, Pid(tab));
+        if (hp == IntPtr.Zero) throw new Exception("OpenProcess failed");
+        IntPtr mem = VirtualAllocEx(hp, IntPtr.Zero, (UIntPtr)24, 0x3000, 0x04);
+        try {
+            foreach (int code in new int[] { -552, -551 }) { // TCN_SELCHANGING, TCN_SELCHANGE
+                if (code == -551) SendMessage(tab, TCM_SETCURSEL, (IntPtr)i, IntPtr.Zero);
+                var b = new byte[24];
+                BitConverter.GetBytes((long)tab).CopyTo(b, 0); BitConverter.GetBytes((long)id).CopyTo(b, 8); BitConverter.GetBytes(code).CopyTo(b, 16);
+                UIntPtr w; WriteProcessMemory(hp, mem, b, (UIntPtr)24, out w);
+                SendMessage(parent, 0x004E, (IntPtr)id, mem);
+            }
+        } finally { VirtualFreeEx(hp, mem, UIntPtr.Zero, 0x8000); CloseHandle(hp); }
+    }
+}
+}

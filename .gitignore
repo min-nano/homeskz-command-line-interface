@@ -1,5 +1,1 @@
 /dist/
-/cli/hkz
-/cli/hkz.exe
-*.test
-coverage.out

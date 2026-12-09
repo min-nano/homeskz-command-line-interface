@@ -1,14 +1,13 @@
 ﻿# PSScriptAnalyzer settings used by CI (.github/workflows/ci.yml).
-# Default rules, minus the ones that do not fit console scripts and the
-# tool table of HkzBridge.psm1.
+# Default rules, minus the ones that do not fit the HomesKZ module.
 @{
     Severity     = @('Error', 'Warning')
     ExcludeRules = @(
-        # Start-HkzBridge.ps1 and scripts/e2e.ps1 talk to a person at a console.
-        'PSAvoidUsingWriteHost',
-        # New-HkzResult / New-HkzError build values; they change no state.
+        # New-HkzError / New-HkzStartInfo build values, and the internal
+        # Set-HkzFieldText is one step of a command: none of them is run by a
+        # person who would want -WhatIf.
         'PSUseShouldProcessForStateChangingFunctions',
-        # Every tool handler takes the arguments object, used or not.
+        # The commands that are not implemented yet already take their parameters.
         'PSReviewUnusedParameter'
     )
 }
