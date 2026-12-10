@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The ruleset of main merges through a merge queue, which needs the required
+  # check (powershell) on the queued commit.
+  merge_group:
 
 permissions:
   contents: read
