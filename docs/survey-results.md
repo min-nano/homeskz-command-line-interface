@@ -312,3 +312,34 @@ ok    Close-HkzProject (1 s)
 ## 完了のメッセージの窓のタイトル
 
 保存（「データを保存しました。」）、IFC 出力（「IFCファイルの出力が完了しました。」）とも「ホームズ君「構造EX」」でした（「ホームズ君」ではない）。
+
+# 修正の確認（bea0d69）
+
+コミット bea0d69（IFC 出力のメッセージの改行・保存の後のタイトルの待ち・IfcGrid の行の数え方）を、同じ実機（Ver.5.16A、100 %）で確かめました。
+
+## e2e（`scripts/e2e-vm.ps1`）
+
+サンプルの新しい複製（`C:\hkz-work\e2e3.HK5`）で、出力先を 25 文字を超えるフォルダ（`-OutDir C:\hkz-work\e2e3-long-output-folder`）にして実行。14 手順すべて ok（終了コード 0）。
+
+```
+ok    Open-HkzProject (28 s)
+ok    Invoke-HkzCalc (17 s)
+ok    Export-HkzReport (48 s)
+ok    Invoke-HkzCalc 偏心率 (4 s)
+ok    Export-HkzReport 偏心率 (15 s)
+ok    Export-HkzIfc (13 s) C:\hkz-work\e2e3-long-output-folder\model.ifc 1919572
+ok    Save-HkzProject (4 s) Title …[e2e3.HK5]
+ok    Save-HkzProject -Path (4 s) C:\hkz-work\hkz-e2e-save.HK5 Title …[hkz-e2e-save.HK5]
+ok    Import-HkzIfc (26 s)
+ok    Close-HkzProject keeps unsaved data (3 s) still open
+ok    Import-HkzIfc 2 storeys (68 s)
+ok    Import-HkzIfc 3 storeys (104 s)
+ok    Import-HkzIfc 3 storeys, many rows (138 s)
+ok    Close-HkzProject (1 s)
+```
+
+## 3 つの修正
+
+- `Export-HkzIfc`: 48 文字のパス（メッセージでは 25 文字ごとに折り返される）で成功した。
+- `Save-HkzProject -Path`（別名）: 戻り値の `Title` が新しい名前（`[hkz-e2e-save.HK5]`）になった。
+- box3（`Import-HkzIfc -Storeys 3 -Verbose`）: 「IfcGrid rows set to 通り芯: 1」。IfcGrid の数（1）と一致した。読み込みも成功した。
