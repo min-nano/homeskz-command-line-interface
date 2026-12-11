@@ -248,3 +248,67 @@ box.ifc（平屋）を読み込んだデータで［計算実行］→「入力�
 - 偏心率の「両方」での帳票
 - 柱の負担面積そのものを表示・出力する画面
 - 許容応力度計算で「設計者にて注意項目を確認済」がオフのときの［再計算］の動き、計算書の PDF の出力
+
+# 実装の確認（2026-12-11）
+
+PR 18 の実装（コミット 75e0530: 保存・IFC 出力・2〜3 階建ての IFC 読込・表のスクロール・偏心率）を、同じ実機（Ver.5.16A、100 %）で確かめた結果です。物件はサンプルの新しい複製を `C:\hkz-work` に置いて使いました。
+
+## e2e（`scripts/e2e-vm.ps1`）
+
+14 手順のうち 13 が ok、`Export-HkzIfc` だけが失敗しました（終了コード 1）。
+
+```
+ok    Open-HkzProject (29 s)
+ok    Invoke-HkzCalc (17 s)
+ok    Export-HkzReport (49 s)
+ok    Invoke-HkzCalc 偏心率 (4 s)  Table = 壁の配置判定表
+ok    Export-HkzReport 偏心率 (15 s)
+FAIL  Export-HkzIfc (13 s) HomesKZ2 wrote another file: IFCファイルの出力が完了しました。
+
+C:\hkz-work\e2e2-out\mode
+l.ifc
+ok    Save-HkzProject (4 s)
+ok    Save-HkzProject -Path (3 s)
+ok    Import-HkzIfc (26 s)
+ok    Close-HkzProject keeps unsaved data (3 s) still open
+ok    Import-HkzIfc 2 storeys (69 s)
+ok    Import-HkzIfc 3 storeys (105 s)
+ok    Import-HkzIfc 3 storeys, many rows (139 s)
+ok    Close-HkzProject (1 s)
+```
+
+## Export-HkzIfc
+
+- ファイルは正しく書かれていた（`model.ifc`、`ISO-10303-21;` で始まり `END-ISO-10303-21;` で終わる）。失敗したのは完了のメッセージのパスの照合だけです。
+- 原因: 完了のメッセージの本文は、パスを **25 文字ごとに `\r\n` で折り返して**いる。ラベルの文字列をそのまま読むと次のとおり（長いパスで確認）。
+
+  ```
+  IFCファイルの出力が完了しました。\r\n\r\nC:\hkz-work\long-folder-n\r\name-for-wrap-test\abcdefg\r\nhijklmnopqrstuvwxyz012345\r\n6789.ifc\r\n
+  ```
+
+  25 文字以下のパス（`C:\hkz-work\m.ifc`）では折り返さず、`Export-HkzIfc` は成功した（1919543 バイト）。パスと照合するときは、本文の 1 行目（「IFCファイルの出力が完了しました。」）より後の改行を取り除いてつなげる必要があります。
+- メッセージの窓のタイトルは「ホームズ君「構造EX」」。
+
+## Save-HkzProject
+
+- 上書き（`Save-HkzProject`）・同じフォルダへの別名（`-Path C:\hkz-work\t1b.HK5`）・既存のファイルへの別名（`-Path C:\hkz-work\e2e.HK5`）とも動いた。
+  - 既存のファイルへの別名で `-Force` が無いと「The file exists: C:\hkz-work\e2e.HK5 (give -Force to replace it)」で止まり、`-Force` で上書きした（ファイルの更新日時が変わった）。
+  - 別のフォルダ（`-Path C:\hkz-work\sub\x.HK5`）は「HomesKZ2 saves into C:\hkz-work\; saving into another folder is not supported: C:\hkz-work\sub\x.HK5」で止まった。
+  - データフォルダのラベル（`C:\hkz-work\`）と「ファイル名」の欄は正しく読めていた。
+- IFC から読み込んだ「新規1」では、`Save-HkzProject` が「The data has no project file yet ('ホームズ君「構造EX」 Ver5.16A - [新規1]'): give -Path.」、`-Path C:\hkz-work\n1.HK5` が「HomesKZ2 saves into C:\HomesKZ\Data\; saving into another folder is not supported」で止まった。新規データの保存先は `C:\HomesKZ\Data\` に固定で、今の実装では他のフォルダに保存できない。
+- 戻り値の `Title` が古い: 別名で保存した直後の `Title` は、前のファイル名のままだった（e2e の `Save-HkzProject -Path` は `[e2e2.HK5]`、`-Path C:\hkz-work\t1b.HK5` は `[abcdefghijklmnopqrstuvwxyz0123456789.HK5]`）。メインの窓のタイトルは、「データを保存しました。」の［OK］から 1〜2 秒後に新しい名前に変わる。
+- 完了のメッセージの窓のタイトルは「ホームズ君「構造EX」」。本文はファイル名だけ（`データを保存しました。\n\n■ファイル :\n<名前>.HK5`）で、36 文字の名前でも折り返さなかった。
+
+## IFC 読込（box2・box3・many3）
+
+- e2e で 3 つとも ok。
+- box3（`-Storeys 3`）を `-Verbose` で見ると、高さは 土台天端・2階床梁天端・3階床梁天端・3階床・3階小屋梁天端 の順に選ばれ、最後の確認で値が揃っていた。表は 40 ノッチ スクロールし、IfcGrid の行を「通り芯」にした。
+- 「IfcGrid rows set to 通り芯: 4」と表示されたが、box3 の IfcGrid は 1 つだけ。スクロールの前後で同じ行を何度も数えている。読み込みそのものは成功した。
+
+## 偏心率
+
+`Invoke-HkzCalc -Calculation 偏心率`（「壁の配置判定表」を開いて閉じる）と `Export-HkzReport -Calculation 偏心率`（916177 バイトの PDF）とも ok。
+
+## 完了のメッセージの窓のタイトル
+
+保存（「データを保存しました。」）、IFC 出力（「IFCファイルの出力が完了しました。」）とも「ホームズ君「構造EX」」でした（「ホームズ君」ではない）。
