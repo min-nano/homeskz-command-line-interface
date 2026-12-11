@@ -60,6 +60,9 @@ Export-HkzReport C:\work\out\report.pdf
 # IFC2x3（平屋）を新しいデータに読み込む
 Import-HkzIfc C:\work\box.ifc
 
+# 保存せずに HomesKZ2 を終了する
+Close-HkzProject -DiscardChanges
+
 # 一覧と説明
 Get-Command -Module HomesKZ
 Get-Help Import-HkzIfc -Full
@@ -74,6 +77,7 @@ Get-Help Import-HkzIfc -Full
 | [docs/design.md](docs/design.md) | 目的・方針・構成と、その理由 |
 | [docs/tools.md](docs/tools.md) | コマンドの一覧と、実機で確認した画面の手順 |
 | [docs/roadmap.md](docs/roadmap.md) | 未実装・未確認の項目 |
+| [docs/survey.md](docs/survey.md) | 実機で画面の手順を調べる方法 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 開発への参加方法 |
 
 ## ライセンス

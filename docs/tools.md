@@ -1,6 +1,6 @@
 # コマンド
 
-`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。全て Ver.5.16A で確認しました（`scripts/e2e-vm.ps1`）。
+`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。`Open-HkzProject`・`Import-HkzIfc`・`Invoke-HkzCalc`・`Export-HkzReport` は Ver.5.16A で確認しました（`scripts/e2e-vm.ps1`）。`Close-HkzProject` は、これまで `scripts/e2e-vm.ps1` が内部の関数で行っていた手順をコマンドにしたもので、保存していないデータで止まる手順は未確認です。`Save-HkzProject`・`Export-HkzIfc` は未実装です（`NotImplementedException` を投げる。[ロードマップ](roadmap.md)）。
 
 | コマンド | 引数 | 結果 |
 | --- | --- | --- |
@@ -8,6 +8,9 @@
 | `Import-HkzIfc` | `-Path`: .ifc の絶対パス、`-Levels`: 高さごとの階の名前（既定 `@{ '土台天端'='FD'; '1階床'='1F'; '1階小屋梁天端'='RF' }`）、`-DiscardChanges`、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `Path`・`Title` |
 | `Invoke-HkzCalc` | `-ProcessId`、`-TimeoutSeconds`（既定 120） | `Calculation`（`建築基準法 壁量計算`）・`Table`・`Title` |
 | `Export-HkzReport` | `-Path`: .pdf の絶対パス（フォルダは既存）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Path`・`Length` |
+| `Close-HkzProject` | `-DiscardChanges`、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `ProcessId` |
+| `Save-HkzProject`（未実装） | `-Path`: 名前を付けて保存するときの .HK5 の絶対パス（省略すると上書き保存）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 120） | — |
+| `Export-HkzIfc`（未実装） | `-Path`: .ifc の絶対パス、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | — |
 
 `-ProcessId` は、HomesKZ2 が複数動いているときに使うものを指定します。コマンドの一覧は `HomesKZ.psd1` の `FunctionsToExport` と対応しており、変更する場合は両方を直します。
 
@@ -16,7 +19,17 @@ Open-HkzProject C:\work\sample.HK5                  # 約 30 秒
 Invoke-HkzCalc                                      # 約 20 秒
 Export-HkzReport C:\work\out\report.pdf             # 約 45 秒
 Import-HkzIfc C:\work\box.ifc -DiscardChanges       # 約 25 秒。新しいデータに読み込む
+Close-HkzProject -DiscardChanges                    # 保存せずに HomesKZ2 を終了する
 ```
+
+## 占有
+
+HomesKZ2 は 1 つの画面しか持たないため、2 つのコマンドが同時に操作すると手順が混ざります。そのため、HomesKZ2 を操作するコマンドは、操作している間、名前付きミューテックス `Local\HomesKZ.Module.Operation`（ログオンのセッションごと）を持ちます。
+
+- 取れないとき（別の PowerShell などで、他のコマンドが HomesKZ2 を操作しているとき）は、待たずに例外（「HomesKZ2 is being operated by another HomesKZ command」）を投げます。HomesKZ2 には触りません。再試行するかは呼び出し元が決めます（[設計](design.md#コマンドのプリミティブ性)）。
+- 引数の確認は、ロックを取る前に行います。
+- ロックはコマンド 1 つの間だけです。物件を開いてから閉じるまでの一連の操作をまとめて占有するには、呼び出し元が順に実行してください。
+- ロックを持ったプロセスが異常終了したときは、次のコマンドがそのまま取ります。
 
 ## `Open-HkzProject`
 
@@ -83,6 +96,16 @@ IFC に求められること:
 - 同じ名前のファイルがあるときは、`-Force` が無ければ `ArgumentException`。あれば、まず置き換えられるか（他のアプリが開いていないか）を確かめ、だめなら HomesKZ2 を操作せずに `ArgumentException`。削除は保存の画面が出た後（HomesKZ2 が書く直前）に行い、それより前に失敗したときは元のファイルが残る。削除に失敗したときは保存の画面を［キャンセル］で閉じる（「印刷選択」も閉じる）。返す前に確かめるファイルは必ず今回出力したもの。
 - 「PDFファイルを出力しました。」の出力先が `-Path` と同じパスか（大文字と小文字・`..` の違いは同じとみなす）、ファイルが `%PDF-` で始まり `%%EOF` で終わる（書き終わっている）かを確かめる。中身（判定の結果）は確かめない。
 - PDF は製品の出力なので、リポジトリ・issue・pull request に含めないでください。
+
+## `Close-HkzProject`
+
+1. メインの窓を閉じる（`WM_CLOSE`。閉じるボタンと同じ）。
+2. 「ホームズ君 構造EXを終了します。よろしいですか？」の［はい(&Y)］を押す。
+3. 保存していない変更があると「「…」を保存しますか？」が出る。`-DiscardChanges` があれば［いいえ(&N)］、なければ［キャンセル］を押して例外を投げる（HomesKZ2 は開いたまま）。
+4. プロセスが終わるまで待つ。
+
+- 上の 2 つのメッセージ以外が出たときは、閉じて例外を投げます。
+- 保存していない変更を残すには、先に保存してください（`Save-HkzProject` は未実装。#10）。
 ## 手順を調べる
 
 画面の操作は、モジュールの内部の関数で行います（[設計](design.md#画面の操作内部の関数)）。新しいコマンドの手順を調べるときは、モジュールの中で直接呼び出せます。
@@ -91,6 +114,8 @@ IFC に求められること:
 Import-Module .\HomesKZ -Force
 & (Get-Module HomesKZ) { Get-HkzTopWindow | ForEach-Object { Read-HkzWindow $_ } }
 ```
+
+窓の部品とメニューの木をまとめて JSON に書くには `scripts/inspect-vm.ps1` を使います（押す・選ぶ操作はしない）。調べる項目と報告の書き方は [docs/survey.md](survey.md) にあります。
 
 | 関数 | 動作 | 結果 |
 | --- | --- | --- |

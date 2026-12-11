@@ -7,7 +7,7 @@
     Description       = 'Operate HomesKZ2 (ホームズ君「構造EX」) from Windows PowerShell (unofficial).'
     PowerShellVersion = '5.1'
     CompatiblePSEditions = @('Desktop')
-    FunctionsToExport = @('Open-HkzProject', 'Import-HkzIfc', 'Invoke-HkzCalc', 'Export-HkzReport')
+    FunctionsToExport = @('Open-HkzProject', 'Import-HkzIfc', 'Invoke-HkzCalc', 'Export-HkzReport', 'Close-HkzProject', 'Save-HkzProject', 'Export-HkzIfc')
     CmdletsToExport   = @()
     VariablesToExport = @()
     AliasesToExport   = @()

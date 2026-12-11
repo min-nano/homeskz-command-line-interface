@@ -435,6 +435,41 @@ function Enter-HkzWallScreen($Main, [int]$TimeoutSeconds) {
 }
 
 
+# ---------------------------------------------------------------- lock (#11)
+
+# HomesKZ2 shows one screen at a time, so two commands operating it at once
+# would mix their steps. Each command holds this named mutex while it operates
+# HomesKZ2 (after its argument checks); a command that cannot take it at once
+# fails without touching HomesKZ2. Local\ is per logon session, which is where
+# the windows of HomesKZ2 can be operated from. A sequence of commands (open,
+# import, calculate, …) is not locked as a whole: the caller runs it.
+$script:LockName = 'Local\HomesKZ.Module.Operation'
+
+# Takes the lock or throws. Returns the mutex for Exit-HkzLock.
+function Enter-HkzLock {
+    $m = New-Object System.Threading.Mutex($false, $script:LockName)
+    $taken = $false
+    try { $taken = $m.WaitOne(0) }
+    catch {
+        # Its holder exited without releasing it: this thread has it now.
+        $ex = $_.Exception
+        if ($ex -is [System.Management.Automation.MethodInvocationException]) { $ex = $ex.InnerException }
+        if ($ex -isnot [System.Threading.AbandonedMutexException]) { $m.Dispose(); throw }
+        $taken = $true
+    }
+    if (-not $taken) {
+        $m.Dispose()
+        throw (New-HkzError 'HomesKZ2 is being operated by another HomesKZ command (in this or another PowerShell); try again when it has finished')
+    }
+    return $m
+}
+
+function Exit-HkzLock($Mutex) {
+    if (-not $Mutex) { return }
+    try { $Mutex.ReleaseMutex() } finally { $Mutex.Dispose() }
+}
+
+
 # ================================================================ commands
 
 <#
@@ -473,23 +508,26 @@ function Open-HkzProject {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-Object System.ArgumentException "No such file: $Path") }
     if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw (New-HkzError "HomesKZ2.exe not found: $Exe") }
 
-    $p = [System.Diagnostics.Process]::Start((New-HkzStartInfo $Exe $Path))
-    Write-Verbose "started HomesKZ2 (process $($p.Id))"
+    $lock = Enter-HkzLock
+    try {
+        $p = [System.Diagnostics.Process]::Start((New-HkzStartInfo $Exe $Path))
+        Write-Verbose "started HomesKZ2 (process $($p.Id))"
 
-    # The start screen: ［起動］ is an image button without text (docs/tools.md).
-    $welcome = Wait-HkzWindow -Title 'ようこそ' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds
-    $null = Invoke-HkzButtonAt $welcome -PanelWidth 974 -PanelHeight 83 -Width 190
-    Write-Verbose 'pressed ［起動］'
+        # The start screen: ［起動］ is an image button without text (docs/tools.md).
+        $welcome = Wait-HkzWindow -Title 'ようこそ' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds
+        $null = Invoke-HkzButtonAt $welcome -PanelWidth 974 -PanelHeight 83 -Width 190
+        Write-Verbose 'pressed ［起動］'
 
-    $done = Wait-HkzWindow -Label 'データを開きました。' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds
-    $null = Invoke-HkzButton $done 'OK'
-    Write-Verbose 'closed 「データを開きました。」'
+        $done = Wait-HkzWindow -Label 'データを開きました。' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds
+        $null = Invoke-HkzButton $done 'OK'
+        Write-Verbose 'closed 「データを開きました。」'
 
-    [pscustomobject]@{
-        ProcessId = $p.Id
-        Path      = $Path
-        Title     = (Find-HkzRetry { Get-HkzMainWindow $p.Id }).Title
-    }
+        [pscustomobject]@{
+            ProcessId = $p.Id
+            Path      = $Path
+            Title     = (Find-HkzRetry { Get-HkzMainWindow $p.Id }).Title
+        }
+    } finally { Exit-HkzLock $lock }
 }
 
 <#
@@ -544,57 +582,60 @@ function Import-HkzIfc {
         if (-not $Levels.ContainsKey($k)) { throw (New-Object System.ArgumentException "Levels must give '$k'.") }
     }
 
-    $main = Enter-HkzMenuScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
-    $procId = $main.ProcessId
-    if (-not (Invoke-HkzMenu $main 'ファイル(F)', 'IFCファイル読込')) { Write-Verbose 'IFCファイル読込 opened a dialog' }
-    $about = Wait-HkzWindow -Title 'IFC読込について' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
-    $null = Invoke-HkzButton $about 'OK'
-    $open = Wait-HkzWindow -Title 'IFCファイル読込' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
-    Set-HkzFileName $open $Path
-    $null = Invoke-HkzButton $open '開く(&O)'
-    Write-Verbose "opened $Path"
+    $lock = Enter-HkzLock
+    try {
+        $main = Enter-HkzMenuScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
+        $procId = $main.ProcessId
+        if (-not (Invoke-HkzMenu $main 'ファイル(F)', 'IFCファイル読込')) { Write-Verbose 'IFCファイル読込 opened a dialog' }
+        $about = Wait-HkzWindow -Title 'IFC読込について' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        $null = Invoke-HkzButton $about 'OK'
+        $open = Wait-HkzWindow -Title 'IFCファイル読込' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        Set-HkzFileName $open $Path
+        $null = Invoke-HkzButton $open '開く(&O)'
+        Write-Verbose "opened $Path"
 
-    $set = Wait-HkzWindow -Title 'IFC読込設定' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
-    $null = Invoke-HkzButton $set '平屋'
-    Select-HkzTab $set '天端の基準を選択'
-    foreach ($k in @('土台天端', '1階床', '1階小屋梁天端')) {
-        $name = [string]$Levels[$k]
-        $combo = [HomesKZ.Native]::FieldNear((Get-HkzLabel $set $k), $true)
-        $item = @([HomesKZ.Native]::ComboItems($combo) | Where-Object { $_.StartsWith($name + '(', [StringComparison]::Ordinal) })
-        if ($item.Count -ne 1) { throw (New-HkzError "expected 1 storey '$name' for '$k', found $($item.Count); items: $([HomesKZ.Native]::ComboItems($combo) -join ', ')") }
-        $null = Select-HkzFieldItem $set $k $item[0]
-        Write-Verbose "$k = $($item[0])"
-    }
-    $grids = Set-HkzTableChoice $set 'エンティティごとの読込先設定' '通り芯'
-    if ($grids -lt 1) { throw (New-HkzError 'no IfcGrid row in the entity table') }
-    Write-Verbose "IfcGrid rows set to 通り芯: $grids"
-    $null = Invoke-HkzButton $set 'OK'
-
-    # After OK: 「建物概要」, then the message 「IFCファイルを読み込みました。」. Any
-    # other message is a failure (such as a height that is not accepted).
-    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-    while ($true) {
-        if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the IFC was not read within $TimeoutSeconds s") }
-        Start-Sleep -Milliseconds 500
-        $summary = @(Get-HkzTopWindow -ProcessId $procId | Where-Object { $_.Title.StartsWith('建物概要') })
-        if ($summary.Count -gt 0) { $null = Invoke-HkzButton $summary[0] 'OK'; Write-Verbose 'closed 建物概要'; continue }
-        $messages = @(Get-HkzMessage $procId)
-        if ($messages.Count -eq 0) { continue }
-        $text = $messages[0].Text
-        if ($text.StartsWith('IFCファイルを読み込みました。')) { $null = Invoke-HkzButton $messages[0] 'OK'; break }
-        if ($text.EndsWith('を保存しますか？')) {
-            # The data open now has changes that are not saved.
-            if ($DiscardChanges) { $null = Invoke-HkzButton $messages[0] 'いいえ(&N)'; Write-Verbose "discarded: $text"; continue }
-            Close-HkzMessage $messages[0]
-            throw (New-HkzError "HomesKZ2 asks: $text Save the data first, or give -DiscardChanges.")
+        $set = Wait-HkzWindow -Title 'IFC読込設定' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        $null = Invoke-HkzButton $set '平屋'
+        Select-HkzTab $set '天端の基準を選択'
+        foreach ($k in @('土台天端', '1階床', '1階小屋梁天端')) {
+            $name = [string]$Levels[$k]
+            $combo = [HomesKZ.Native]::FieldNear((Get-HkzLabel $set $k), $true)
+            $item = @([HomesKZ.Native]::ComboItems($combo) | Where-Object { $_.StartsWith($name + '(', [StringComparison]::Ordinal) })
+            if ($item.Count -ne 1) { throw (New-HkzError "expected 1 storey '$name' for '$k', found $($item.Count); items: $([HomesKZ.Native]::ComboItems($combo) -join ', ')") }
+            $null = Select-HkzFieldItem $set $k $item[0]
+            Write-Verbose "$k = $($item[0])"
         }
-        Close-HkzMessage $messages[0]
-        throw (New-HkzError "HomesKZ2 says: $text")
-    }
-    [pscustomobject]@{
-        Path  = $Path
-        Title = (Get-HkzMainWindow $procId).Title
-    }
+        $grids = Set-HkzTableChoice $set 'エンティティごとの読込先設定' '通り芯'
+        if ($grids -lt 1) { throw (New-HkzError 'no IfcGrid row in the entity table') }
+        Write-Verbose "IfcGrid rows set to 通り芯: $grids"
+        $null = Invoke-HkzButton $set 'OK'
+
+        # After OK: 「建物概要」, then the message 「IFCファイルを読み込みました。」. Any
+        # other message is a failure (such as a height that is not accepted).
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        while ($true) {
+            if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the IFC was not read within $TimeoutSeconds s") }
+            Start-Sleep -Milliseconds 500
+            $summary = @(Get-HkzTopWindow -ProcessId $procId | Where-Object { $_.Title.StartsWith('建物概要') })
+            if ($summary.Count -gt 0) { $null = Invoke-HkzButton $summary[0] 'OK'; Write-Verbose 'closed 建物概要'; continue }
+            $messages = @(Get-HkzMessage $procId)
+            if ($messages.Count -eq 0) { continue }
+            $text = $messages[0].Text
+            if ($text.StartsWith('IFCファイルを読み込みました。')) { $null = Invoke-HkzButton $messages[0] 'OK'; break }
+            if ($text.EndsWith('を保存しますか？')) {
+                # The data open now has changes that are not saved.
+                if ($DiscardChanges) { $null = Invoke-HkzButton $messages[0] 'いいえ(&N)'; Write-Verbose "discarded: $text"; continue }
+                Close-HkzMessage $messages[0]
+                throw (New-HkzError "HomesKZ2 asks: $text Save the data first, or give -DiscardChanges.")
+            }
+            Close-HkzMessage $messages[0]
+            throw (New-HkzError "HomesKZ2 says: $text")
+        }
+        [pscustomobject]@{
+            Path  = $Path
+            Title = (Get-HkzMainWindow $procId).Title
+        }
+    } finally { Exit-HkzLock $lock }
 }
 
 <#
@@ -624,16 +665,19 @@ function Invoke-HkzCalc {
         [int]$TimeoutSeconds = 120
     )
     $ErrorActionPreference = 'Stop'
-    $main = Enter-HkzWallScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
-    $null = Invoke-HkzButton $main '判定'
-    $table = Wait-HkzWindow -Title '判定表' -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds
-    $title = $table.Title
-    $null = Invoke-HkzButton $table '閉じる'
-    [pscustomobject]@{
-        Calculation = '建築基準法 壁量計算'
-        Table       = $title
-        Title       = $main.Title
-    }
+    $lock = Enter-HkzLock
+    try {
+        $main = Enter-HkzWallScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
+        $null = Invoke-HkzButton $main '判定'
+        $table = Wait-HkzWindow -Title '判定表' -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds
+        $title = $table.Title
+        $null = Invoke-HkzButton $table '閉じる'
+        [pscustomobject]@{
+            Calculation = '建築基準法 壁量計算'
+            Table       = $title
+            Title       = $main.Title
+        }
+    } finally { Exit-HkzLock $lock }
 }
 
 <#
@@ -681,52 +725,182 @@ function Export-HkzReport {
         catch { throw (New-Object System.ArgumentException "The file cannot be replaced: $Path ($($_.Exception.InnerException.Message))") }
     }
 
-    $main = Enter-HkzWallScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
-    $procId = $main.ProcessId
-    $null = Invoke-HkzButton $main '印刷'
-    $select = Wait-HkzWindow -Title '印刷選択' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
-    $null = Invoke-HkzButton $select 'PDF出力'
-    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
-    # Only now that HomesKZ2 is about to write it: an earlier failure keeps the old file.
-    if (Test-Path -LiteralPath $Path) {
-        try { Remove-Item -LiteralPath $Path; Write-Verbose "removed the old $Path" }
-        catch {
-            # Leave HomesKZ2 as it was: ［キャンセル］ of the save dialog also closes 「印刷選択」 (Ver.5.16A).
-            $err = $_
-            try { $null = Invoke-HkzButton $save 'キャンセル' } catch { Write-Verbose "could not cancel the save dialog: $_" }
-            throw $err
+    $lock = Enter-HkzLock
+    try {
+        $main = Enter-HkzWallScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
+        $procId = $main.ProcessId
+        $null = Invoke-HkzButton $main '印刷'
+        $select = Wait-HkzWindow -Title '印刷選択' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        $null = Invoke-HkzButton $select 'PDF出力'
+        $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        # Only now that HomesKZ2 is about to write it: an earlier failure keeps the old file.
+        if (Test-Path -LiteralPath $Path) {
+            try { Remove-Item -LiteralPath $Path; Write-Verbose "removed the old $Path" }
+            catch {
+                # Leave HomesKZ2 as it was: ［キャンセル］ of the save dialog also closes 「印刷選択」 (Ver.5.16A).
+                $err = $_
+                try { $null = Invoke-HkzButton $save 'キャンセル' } catch { Write-Verbose "could not cancel the save dialog: $_" }
+                throw $err
+            }
         }
-    }
-    Set-HkzFileName $save $Path
-    $null = Invoke-HkzButton $save '保存(&S)'
-    Write-Verbose "writing $Path"
+        Set-HkzFileName $save $Path
+        $null = Invoke-HkzButton $save '保存(&S)'
+        Write-Verbose "writing $Path"
 
-    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-    while ($true) {
-        if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the PDF was not written within $TimeoutSeconds s") }
-        Start-Sleep -Milliseconds 500
-        $msg = @(Get-HkzMessage $procId)
-        if ($msg.Count -eq 0) { continue }
-        $text = $msg[0].Text
-        Close-HkzMessage $msg[0]
-        if (-not $text.StartsWith('PDFファイルを出力しました。')) { throw (New-HkzError "HomesKZ2 says: $text") }
-        # The path follows 「■出力先ファイル」 on a line of its own; compare it as a path.
-        $written = $text.IndexOf($Path, [StringComparison]::OrdinalIgnoreCase) -ge 0
-        foreach ($line in ($text -split '\r?\n')) {
-            try { if ([System.IO.Path]::IsPathRooted($line.Trim()) -and [string]::Equals([System.IO.Path]::GetFullPath($line.Trim()), $Path, [StringComparison]::OrdinalIgnoreCase)) { $written = $true } } catch { Write-Verbose "not a path: $line" }
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        while ($true) {
+            if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the PDF was not written within $TimeoutSeconds s") }
+            Start-Sleep -Milliseconds 500
+            $msg = @(Get-HkzMessage $procId)
+            if ($msg.Count -eq 0) { continue }
+            $text = $msg[0].Text
+            Close-HkzMessage $msg[0]
+            if (-not $text.StartsWith('PDFファイルを出力しました。')) { throw (New-HkzError "HomesKZ2 says: $text") }
+            # The path follows 「■出力先ファイル」 on a line of its own; compare it as a path.
+            $written = $text.IndexOf($Path, [StringComparison]::OrdinalIgnoreCase) -ge 0
+            foreach ($line in ($text -split '\r?\n')) {
+                try { if ([System.IO.Path]::IsPathRooted($line.Trim()) -and [string]::Equals([System.IO.Path]::GetFullPath($line.Trim()), $Path, [StringComparison]::OrdinalIgnoreCase)) { $written = $true } } catch { Write-Verbose "not a path: $line" }
+            }
+            if (-not $written) { throw (New-HkzError "HomesKZ2 wrote another file: $text") }
+            break
         }
-        if (-not $written) { throw (New-HkzError "HomesKZ2 wrote another file: $text") }
-        break
-    }
-    # The file is a PDF: it starts with "%PDF-" and ends with "%%EOF".
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-HkzError "HomesKZ2 reported the PDF, but there is no file: $Path") }
-    $bytes = [System.IO.File]::ReadAllBytes($Path)
-    $head = [System.Text.Encoding]::ASCII.GetString($bytes, 0, [Math]::Min(5, $bytes.Length))
-    $tail = [System.Text.Encoding]::ASCII.GetString($bytes, [Math]::Max(0, $bytes.Length - 32), [Math]::Min(32, $bytes.Length))
-    if ($head -cne '%PDF-' -or -not $tail.Contains('%%EOF')) { throw (New-HkzError "the file is not a complete PDF: $Path") }
-    [pscustomobject]@{
-        Path   = $Path
-        Length = $bytes.Length
-    }
+        # The file is a PDF: it starts with "%PDF-" and ends with "%%EOF".
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-HkzError "HomesKZ2 reported the PDF, but there is no file: $Path") }
+        $bytes = [System.IO.File]::ReadAllBytes($Path)
+        $head = [System.Text.Encoding]::ASCII.GetString($bytes, 0, [Math]::Min(5, $bytes.Length))
+        $tail = [System.Text.Encoding]::ASCII.GetString($bytes, [Math]::Max(0, $bytes.Length - 32), [Math]::Min(32, $bytes.Length))
+        if ($head -cne '%PDF-' -or -not $tail.Contains('%%EOF')) { throw (New-HkzError "the file is not a complete PDF: $Path") }
+        [pscustomobject]@{
+            Path   = $Path
+            Length = $bytes.Length
+        }
+    } finally { Exit-HkzLock $lock }
 }
-Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport
+
+<#
+.SYNOPSIS
+Closes HomesKZ2 (its main window) and waits until the process has exited.
+
+.DESCRIPTION
+Closes the main window as its close box does. HomesKZ2 asks
+「ホームズ君 構造EXを終了します。よろしいですか？」, answered はい, and, when the
+data has changes that are not saved, 「「…」を保存しますか？」: with
+-DiscardChanges it is answered いいえ (the changes are lost); without it,
+キャンセル, and the command throws with HomesKZ2 left open. Save first with
+Save-HkzProject to keep the changes. Any other message is closed and thrown.
+Returns the process id.
+
+.PARAMETER ProcessId
+The HomesKZ2 to close, when more than one runs.
+
+.PARAMETER DiscardChanges
+Close without saving the changes of the open data.
+
+.PARAMETER TimeoutSeconds
+How long to wait for HomesKZ2 to exit. Default: 60.
+#>
+function Close-HkzProject {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [int]$ProcessId,
+        [switch]$DiscardChanges,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $lock = Enter-HkzLock
+    try {
+        $main = Get-HkzMainWindow $ProcessId
+        $procId = $main.ProcessId
+        $proc = Get-Process -Id $procId
+        $null = [HomesKZ.Native]::PostClose($main.Hwnd)
+        Write-Verbose "closing HomesKZ2 (process $procId)"
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        while (-not $proc.HasExited) {
+            if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "HomesKZ2 (process $procId) did not exit within $TimeoutSeconds s") }
+            Start-Sleep -Milliseconds 500
+            foreach ($m in @(Get-HkzMessage $procId)) {
+                $w = [pscustomobject]@{ Hwnd = $m.Hwnd; Title = $m.Title }
+                if ($m.Text.EndsWith('を保存しますか？')) {
+                    if ($DiscardChanges) { $null = Invoke-HkzButton $w 'いいえ(&N)'; Write-Verbose "discarded: $($m.Text)"; continue }
+                    Close-HkzMessage $m   # キャンセル: HomesKZ2 stays open
+                    throw (New-HkzError "HomesKZ2 asks: $($m.Text) Save the data first (Save-HkzProject), or give -DiscardChanges.")
+                }
+                if ($m.Text.StartsWith('ホームズ君 構造EXを終了します', [StringComparison]::Ordinal)) { $null = Invoke-HkzButton $w 'はい(&Y)'; continue }
+                Close-HkzMessage $m
+                throw (New-HkzError "HomesKZ2 says: $($m.Text)")
+            }
+        }
+        [pscustomobject]@{ ProcessId = $procId }
+    } finally { Exit-HkzLock $lock }
+}
+
+<#
+.SYNOPSIS
+Saves the open data to its project file, or to a new one. NOT IMPLEMENTED YET.
+
+.DESCRIPTION
+Planned (#10). The steps of HomesKZ2 have not been checked yet
+(docs/roadmap.md), so it only throws NotImplementedException.
+
+.PARAMETER Path
+Save as this absolute path of a .HK5 file. Without it, save to the file the
+data was opened from.
+
+.PARAMETER Force
+Replace the file at -Path if it exists.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 120.
+#>
+function Save-HkzProject {
+    [CmdletBinding()]
+    param(
+        [Parameter(Position = 0)]
+        [string]$Path,
+        [switch]$Force,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 120
+    )
+    throw (New-Object System.NotImplementedException 'Save-HkzProject: not checked on HomesKZ2 yet (#10)')
+}
+
+<#
+.SYNOPSIS
+Writes the model of the open data as IFC (BIM図面審査（IFCファイル出力）). NOT IMPLEMENTED YET.
+
+.DESCRIPTION
+Planned (#9). The steps of HomesKZ2 have not been checked yet
+(docs/roadmap.md), so it only throws NotImplementedException.
+
+.PARAMETER Path
+The absolute path of the .ifc file to write. Its folder must exist.
+
+.PARAMETER Force
+Replace the file if it exists.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen and for the file. Default: 300.
+#>
+function Export-HkzIfc {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true, Position = 0)]
+        [string]$Path,
+        [switch]$Force,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 300
+    )
+    throw (New-Object System.NotImplementedException 'Export-HkzIfc: not checked on HomesKZ2 yet (#9)')
+}
+
+Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Close-HkzProject, Save-HkzProject, Export-HkzIfc

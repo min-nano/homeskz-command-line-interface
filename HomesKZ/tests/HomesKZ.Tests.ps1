@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzCalc', 'Open-HkzProject')
+            Should -Be @('Close-HkzProject', 'Export-HkzIfc', 'Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Save-HkzProject')
     }
 
     It 'has a valid manifest' {
@@ -62,7 +62,7 @@ Describe 'commands that need HomesKZ2' {
         $script:NoSuch = 1
     }
 
-    It '<_> fails without a HomesKZ2 main window' -ForEach @('Invoke-HkzCalc', 'Import-HkzIfc') {
+    It '<_> fails without a HomesKZ2 main window' -ForEach @('Invoke-HkzCalc', 'Import-HkzIfc', 'Close-HkzProject') {
         $params = @{ ProcessId = $script:NoSuch }
         if ($_ -eq 'Import-HkzIfc') {
             $ifc = Join-Path $TestDrive 'a.ifc'
@@ -70,6 +70,50 @@ Describe 'commands that need HomesKZ2' {
             $params.Path = $ifc
         }
         { & $_ @params } | Should -Throw '*no main window*'
+    }
+}
+
+Describe 'commands not implemented yet' {
+    It '<_> throws NotImplementedException' -ForEach @('Save-HkzProject', 'Export-HkzIfc') {
+        { & $_ -Path 'C:\work\a.x' } | Should -Throw -ExceptionType ([System.NotImplementedException])
+    }
+}
+
+# Only one command operates HomesKZ2 at a time (#11). Another process holds the lock here.
+Describe 'lock' {
+    BeforeAll {
+        $script:Ready = Join-Path $TestDrive 'held'
+        $script:Holder = Start-Job -ArgumentList (& $script:Module { $script:LockName }), $script:Ready -ScriptBlock {
+            param($name, $ready)
+            $m = New-Object System.Threading.Mutex($true, $name)
+            Set-Content -LiteralPath $ready -Value 'x'
+            Start-Sleep -Seconds 30
+            $m.ReleaseMutex()
+        }
+        for ($i = 0; $i -lt 100 -and -not (Test-Path -LiteralPath $script:Ready); $i++) { Start-Sleep -Milliseconds 200 }
+    }
+    AfterAll { $script:Holder | Stop-Job -PassThru | Remove-Job -Force }
+
+    It 'is held by the other process' {
+        Test-Path -LiteralPath $script:Ready | Should -BeTrue
+    }
+
+    It '<_> fails at once while another command holds it' -ForEach @('Invoke-HkzCalc', 'Close-HkzProject') {
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        { & $_ -ProcessId 1 } | Should -Throw '*another HomesKZ command*'
+        $sw.Elapsed.TotalSeconds | Should -BeLessThan 5
+    }
+
+    It 'checks the arguments before the lock' {
+        { Export-HkzReport -Path 'report.pdf' } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+}
+
+Describe 'lock when free' {
+    It 'is taken and released by a command' {
+        { Invoke-HkzCalc -ProcessId 1 } | Should -Throw '*no main window*'
+        $m = & $script:Module { Enter-HkzLock }
+        & $script:Module { param($x) Exit-HkzLock $x } $m
     }
 }
 
