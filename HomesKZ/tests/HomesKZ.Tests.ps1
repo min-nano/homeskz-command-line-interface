@@ -73,9 +73,51 @@ Describe 'commands that need HomesKZ2' {
     }
 }
 
-Describe 'commands not implemented yet' {
-    It '<_> throws NotImplementedException' -ForEach @('Save-HkzProject', 'Export-HkzIfc') {
-        { & $_ -Path 'C:\work\a.x' } | Should -Throw -ExceptionType ([System.NotImplementedException])
+Describe 'Save-HkzProject' {
+    It 'rejects the path <path>' -ForEach @(
+        @{ path = 'a.HK5' }
+        @{ path = 'C:\a\b.txt' }
+        @{ path = 'C:\no\such\folder\a.HK5' }
+    ) {
+        { Save-HkzProject -Path $path -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'fails without a HomesKZ2 main window' {
+        { Save-HkzProject -Path (Join-Path $TestDrive 'a.HK5') -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+}
+
+Describe 'Export-HkzIfc' {
+    It 'rejects the path <path>' -ForEach @(
+        @{ path = 'out.ifc' }
+        @{ path = 'C:\a\b.pdf' }
+        @{ path = 'C:\no\such\folder\out.ifc' }
+    ) {
+        { Export-HkzIfc -Path $path -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'does not replace a file without -Force' {
+        $ifc = Join-Path $TestDrive 'exists.ifc'
+        Set-Content -LiteralPath $ifc -Value 'x'
+        { Export-HkzIfc -Path $ifc -ProcessId 1 } | Should -Throw '*-Force*'
+        Get-Content -LiteralPath $ifc | Should -Be 'x'
+    }
+
+    It 'keeps the file with -Force when HomesKZ2 cannot write a new one' {
+        $ifc = Join-Path $TestDrive 'keep.ifc'
+        Set-Content -LiteralPath $ifc -Value 'x'
+        { Export-HkzIfc -Path $ifc -Force -ProcessId 1 } | Should -Throw '*no main window*'
+        Get-Content -LiteralPath $ifc | Should -Be 'x'
+    }
+}
+
+Describe 'messages that name a file' {
+    It 'finds the path on a line of its own' {
+        & $script:Module { Test-HkzMessagePath "PDFファイルを出力しました。`r`n`r`n■出力先ファイル`r`nC:\work\out\..\out\a.pdf" 'C:\work\out\a.pdf' } | Should -BeTrue
+    }
+
+    It 'does not take another file' {
+        & $script:Module { Test-HkzMessagePath "IFCファイルの出力が完了しました。`n`nC:\work\b.ifc`n" 'C:\work\a.ifc' } | Should -BeFalse
     }
 }
 
@@ -160,6 +202,21 @@ Describe 'Import-HkzIfc' {
         $ifc = Join-Path $TestDrive 'a.ifc'
         Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
         { Import-HkzIfc -Path $ifc -Levels @{ '土台天端' = 'FD' } } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'needs every height of <storeys> storeys' -ForEach @(
+        @{ storeys = 2; levels = @{ '土台天端' = 'FD'; '1階床' = '1F'; '1階小屋梁天端' = 'RF' } }
+        @{ storeys = 3; levels = @{ '土台天端' = 'FD'; '1階床' = '1F'; '2階床梁天端' = '2B'; '2階床' = '2F'; '2階小屋梁天端' = 'RF' } }
+    ) {
+        $ifc = Join-Path $TestDrive 'a.ifc'
+        Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
+        { Import-HkzIfc -Path $ifc -Storeys $storeys -Levels $levels } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'has default heights for <_> storeys' -ForEach @(1, 2, 3) {
+        $ifc = Join-Path $TestDrive 'a.ifc'
+        Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
+        { Import-HkzIfc -Path $ifc -Storeys $_ -ProcessId 1 } | Should -Throw '*no main window*'
     }
 }
 

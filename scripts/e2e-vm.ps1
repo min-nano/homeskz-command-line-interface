@@ -6,15 +6,20 @@ Runs every command of the HomesKZ module once against a real HomesKZ2 (manual ch
 For the Windows machine where HomesKZ2 is installed and licensed, run in the
 logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
 
-  1. Open-HkzProject  -Project (a copy of a project of yours; it is not saved)
-  2. Invoke-HkzCalc
-  3. Export-HkzReport into -OutDir
-  4. Import-HkzIfc    HomesKZ/tests/fixtures/box.ifc (a self-made IFC2x3), discarding the open data
-  5. Close-HkzProject without -DiscardChanges must refuse (the IFC data is not saved)
-  6. Close-HkzProject -DiscardChanges
+   1. Open-HkzProject  -Project (a copy of a project of yours)
+   2. Invoke-HkzCalc, Export-HkzReport (壁量計算) into -OutDir
+   3. Invoke-HkzCalc, Export-HkzReport -Calculation 偏心率
+   4. Export-HkzIfc into -OutDir
+   5. Save-HkzProject: over the project, then as hkz-e2e-save.HK5 in its
+      folder (the copy is replaced and left there)
+   6. Import-HkzIfc box.ifc (a self-made IFC2x3 of HomesKZ/tests/fixtures)
+   7. Close-HkzProject without -DiscardChanges must refuse (the IFC data is not saved)
+   8. Import-HkzIfc box2.ifc -Storeys 2, box3.ifc -Storeys 3, many3.ifc -Storeys 3
+      (its entity table scrolls), each discarding the data before
+   9. Close-HkzProject -DiscardChanges
 
 HomesKZ2 must not be running when it starts. Prints one line per step and
-exits 1 if a step failed. Do not commit the PDF it writes (CONTRIBUTING.md).
+exits 1 if a step failed. Do not commit the PDF and IFC it writes (CONTRIBUTING.md).
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e-vm.ps1 -Project C:\work\sample.HK5
@@ -46,9 +51,15 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
 
 $opened = Invoke-Step 'Open-HkzProject' { Open-HkzProject -Path $Project }
 if ($opened) {
+    $fixture = { param($Name) Join-Path $root "HomesKZ\tests\fixtures\$Name" }
     $null = Invoke-Step 'Invoke-HkzCalc' { Invoke-HkzCalc }
     $null = Invoke-Step 'Export-HkzReport' { Export-HkzReport -Path (Join-Path $OutDir 'report.pdf') -Force }
-    $imported = Invoke-Step 'Import-HkzIfc' { Import-HkzIfc -Path (Join-Path $root 'HomesKZ\tests\fixtures\box.ifc') -DiscardChanges }
+    $null = Invoke-Step 'Invoke-HkzCalc 偏心率' { Invoke-HkzCalc -Calculation 偏心率 }
+    $null = Invoke-Step 'Export-HkzReport 偏心率' { Export-HkzReport -Calculation 偏心率 -Path (Join-Path $OutDir 'eccentricity.pdf') -Force }
+    $null = Invoke-Step 'Export-HkzIfc' { Export-HkzIfc -Path (Join-Path $OutDir 'model.ifc') -Force }
+    $null = Invoke-Step 'Save-HkzProject' { Save-HkzProject }
+    $null = Invoke-Step 'Save-HkzProject -Path' { Save-HkzProject -Path (Join-Path (Split-Path -Parent $Project) 'hkz-e2e-save.HK5') -Force }
+    $imported = Invoke-Step 'Import-HkzIfc' { Import-HkzIfc -Path (& $fixture 'box.ifc') }
     if ($imported) {
         # The data read from the IFC is not saved: without -DiscardChanges, HomesKZ2 must stay open.
         $null = Invoke-Step 'Close-HkzProject keeps unsaved data' {
@@ -59,6 +70,9 @@ if ($opened) {
             'still open'
         }
     }
+    $null = Invoke-Step 'Import-HkzIfc 2 storeys' { Import-HkzIfc -Path (& $fixture 'box2.ifc') -Storeys 2 -DiscardChanges }
+    $null = Invoke-Step 'Import-HkzIfc 3 storeys' { Import-HkzIfc -Path (& $fixture 'box3.ifc') -Storeys 3 -DiscardChanges }
+    $null = Invoke-Step 'Import-HkzIfc 3 storeys, many rows' { Import-HkzIfc -Path (& $fixture 'many3.ifc') -Storeys 3 -DiscardChanges -TimeoutSeconds 600 }
 }
 # Closing is checked even when a step failed, so that HomesKZ2 is not left running.
 if (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue) {

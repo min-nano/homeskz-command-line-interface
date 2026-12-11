@@ -148,6 +148,13 @@ public static class Native {
         PostMessage(h, 0x0100, (IntPtr)vk, (IntPtr)1);
         PostMessage(h, 0x0101, (IntPtr)vk, (IntPtr)unchecked((int)0xC0000001));
     }
+    // A turn of the mouse wheel on one window (WM_MOUSEWHEEL posted to it):
+    // delta 120 per notch, negative to scroll down; the point is in screen coordinates.
+    public static void PostWheel(IntPtr h, int delta, int screenX, int screenY) {
+        IntPtr wp = (IntPtr)((delta & 0xFFFF) << 16);
+        IntPtr lp = (IntPtr)(((screenY & 0xFFFF) << 16) | (screenX & 0xFFFF));
+        PostMessage(h, 0x020A, wp, lp);
+    }
     // Text typed into one window: WM_CHAR for each character, sent to it.
     public static void SendChars(IntPtr h, string text) {
         foreach (char c in text) SendMessage(h, 0x0102, (IntPtr)c, (IntPtr)1);
