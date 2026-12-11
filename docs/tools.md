@@ -1,6 +1,6 @@
 # コマンド
 
-`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。手順は Ver.5.16A（表示倍率 100 %）で調べたものです（[実機の調査の結果](survey-results.md)）。`Open-HkzProject`・`Import-HkzIfc`（平屋）・`Invoke-HkzCalc`・`Export-HkzReport`（壁量計算）・`Close-HkzProject` は `scripts/e2e-vm.ps1` で確認しました。`Save-HkzProject`・`Export-HkzIfc`・`Import-HkzIfc -Storeys 2/3`（実体の表のスクロールを含む）・`-Calculation 偏心率` も確かめ、見つかった問題（IFC 出力の長いパスの折り返し・保存後のタイトル・通り芯の行の数え方）を直しました。直した後の再確認は済んでいません。
+`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。手順は Ver.5.16A（表示倍率 100 %）で調べたものです（[実機の調査の結果](survey-results.md)）。全てのコマンドを `scripts/e2e-vm.ps1` で確認しました（2026-12-12、14 手順）。
 
 | コマンド | 引数 | 結果 |
 | --- | --- | --- |
