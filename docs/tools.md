@@ -1,6 +1,6 @@
 # コマンド
 
-`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。手順は Ver.5.16A（表示倍率 100 %）で調べたものです（[実機の調査の結果](survey-results.md)）。`Open-HkzProject`・`Import-HkzIfc`（平屋）・`Invoke-HkzCalc`・`Export-HkzReport`（壁量計算）・`Close-HkzProject` は `scripts/e2e-vm.ps1` で確認しました。**次は、調べた手順から実装しただけで、まだ `scripts/e2e-vm.ps1` で確認していません**: `Save-HkzProject`・`Export-HkzIfc`・`Import-HkzIfc -Storeys 2/3`（実体の表のスクロールを含む）・`-Calculation 偏心率`。
+`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。手順は Ver.5.16A（表示倍率 100 %）で調べたものです（[実機の調査の結果](survey-results.md)）。`Open-HkzProject`・`Import-HkzIfc`（平屋）・`Invoke-HkzCalc`・`Export-HkzReport`（壁量計算）・`Close-HkzProject` は `scripts/e2e-vm.ps1` で確認しました。`Save-HkzProject`・`Export-HkzIfc`・`Import-HkzIfc -Storeys 2/3`（実体の表のスクロールを含む）・`-Calculation 偏心率` も確かめ、見つかった問題（IFC 出力の長いパスの折り返し・保存後のタイトル・通り芯の行の数え方）を直しました。直した後の再確認は済んでいません。
 
 | コマンド | 引数 | 結果 |
 | --- | --- | --- |
@@ -128,6 +128,7 @@ IFC に求められること:
 4. 「データを保存しました。」（ファイル名を含む）の OK を押す。
 
 - 保存先は「データフォルダ」に表示されたフォルダ（開いたファイルのフォルダ。新規のデータでは `C:\HomesKZ\Data\`）です。別のフォルダを選ぶには「フォルダ選択」のツリーを操作する必要があり、対応していません。`-Path` のフォルダが違えば、保存の画面を［キャンセル］で閉じて `ArgumentException` を投げます。
+- 返す `Title` は、メインの窓のタイトルが新しいファイル名に変わるまで（［OK］から 1〜2 秒）最大 10 秒待って読みます。
 - 「ファイル名」の欄にパスを入れると「ファイル名には以下の文字は使用できません。」になるので、名前だけを入れます。
 
 ## `Export-HkzIfc`
@@ -140,6 +141,7 @@ IFC に求められること:
 4. 「IFCファイルの出力が完了しました。」（出力先のパスを含む）の OK を押す。
 
 - 同じ名前のファイルの扱いは `Export-HkzReport` と同じです（`-Force`。削除は保存の画面が出た後に行うので、Windows の「名前を付けて保存の確認」は出ない）。
+- 完了のメッセージは長いパスを 25 文字ごとに改行で折り返すので、改行を除いてつないでから `-Path` と比べます。
 - 出力先が `-Path` と同じか、ファイルが `ISO-10303-21;` で始まり `END-ISO-10303-21;` で終わるかを確かめます。
 - Vectorworks で読み込むときの設定は確認していません。出力した IFC も製品の出力なので、リポジトリ・issue・pull request に含めないでください。
 
@@ -176,7 +178,7 @@ Import-Module .\HomesKZ -Force
 | `Select-HkzTab <窓> <見出し>` | タブを切り替える。`TCM_SETCURFOCUS` で切り替わらなければ、`TCM_SETCURSEL` と `TCN_SELCHANGE` の通知で切り替える | なし |
 | `Set-HkzFieldText <窓> <見出し> <文字>` | 見出し（文字が完全に一致するラベル）の右か下にある、最も近い入力欄に文字を入れる（`WM_SETTEXT`。ファイルの選択画面のようにコンボボックスの中の入力欄も対象） | なし |
 | `Set-HkzFileName <窓> <パス>` | ファイルの選択画面（開く・保存）のファイル名の欄に、1 文字ずつ `WM_CHAR` で入れる | なし |
-| `Set-HkzTableChoice <窓> <グループの見出し> <項目> [-MaxRows <n>]` | 独自に描画された表（「IFC読込設定」の実体の表）の最後の列で、その項目を選べる行の全てでその項目を選ぶ。見えている行より多ければ、`-MaxRows`（行の数の上限）までホイールでスクロールする（[`Import-HkzIfc`](#import-hkzifc)） | 選んだ行の数（2 回見た行は 2 と数える） |
+| `Set-HkzTableChoice <窓> <グループの見出し> <項目> [-MaxRows <n>]` | 独自に描画された表（「IFC読込設定」の実体の表）の最後の列で、その項目を選べる行の全てでその項目を選ぶ。見えている行より多ければ、`-MaxRows`（行の数の上限）までホイールでスクロールする（[`Import-HkzIfc`](#import-hkzifc)） | 項目になっている行の数（スクロールした後は、変えた行だけを数える） |
 | `Get-HkzMessage [-ProcessId <n>]` | 表示されているメッセージ（タイトル「ホームズ君「構造EX」」または「ホームズ君」）と、その文 | `Hwnd`・`Title`・`Text` |
 | `Enter-HkzMenuScreen <メインの窓>`・`Enter-HkzCalcScreen <メインの窓> <待ち時間> <計算>` | メニューの画面・計算の画面（`$script:Calculations` の 1 つ）を出す | メインの窓 |
 | `Select-HkzFieldItem <窓> <見出し> <項目>` | 見出しの右か下にある、最も近いコンボボックスの項目を選ぶ（`CB_SETCURSEL` と、利用者が選んだときと同じ `CBN_SELCHANGE`・`CBN_SELENDOK` の通知） | 完了したか※ |

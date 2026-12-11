@@ -295,7 +295,9 @@ function Get-HkzDropDownList([int]$ProcessId) {
 # skipped; the rows seen twice are set again (no change). The end is where the
 # rows shown stop changing for two turns, or after $MaxRows notches (an upper
 # bound of the number of rows, which the caller knows from the file). Returns
-# the number of rows seen that show $Item (a row seen twice counts twice).
+# the number of rows that show $Item: those shown at first, and those changed
+# to it after scrolling (a row that already showed it below the first view is
+# not counted).
 function Set-HkzTableChoice($Window, [string]$Group, [string]$Item, [int]$MaxRows = 0) {
     $ErrorActionPreference = 'Stop'
     $kids = @(Get-HkzChild $Window.Hwnd)
@@ -324,10 +326,12 @@ function Set-HkzTableChoice($Window, [string]$Group, [string]$Item, [int]$MaxRow
     }
     & $wheel $MaxRows 120
     $step = [Math]::Max(1, [int][Math]::Floor(($first.Rows - 1) / 2))
-    $set = 0; $last = $null; $same = 0; $moved = 0
+    # Count each row once: those that showed the item at first, then those changed
+    # to it (a row seen again already shows it).
+    $set = $first.Set; $last = $null; $same = 0; $moved = 0
     while ($true) {
         $r = Read-HkzTableRow $ctx
-        $set += $r.Set
+        $set += $r.Changed
         if ($null -ne $last -and $r.Print -ceq $last) { $same++ } else { $same = 0 }
         $last = $r.Print
         if ($same -ge 2 -or $moved -ge $MaxRows) { break }
@@ -345,13 +349,13 @@ function Close-HkzTableList($Ctx) {
 }
 
 # Goes down the rows of Set-HkzTableChoice's table that are shown now. Returns
-# Set (rows that show the item), Rows (rows found), Print (what the rows show,
+# Set (rows that show the item), Changed (rows changed to it), Rows (rows found), Print (what the rows show,
 # to tell whether a scroll moved them) and MayScroll (the rows reach the bottom
 # of the table, so there may be more below).
 function Read-HkzTableRow($Ctx) {
     $table = $Ctx.Table; $Group = $Ctx.Group; $Item = $Ctx.Item; $x = $Ctx.X
     $getEditor = { @(Get-HkzChild $table.Hwnd | Where-Object { $_.Visible -and $_.Class -like '*EDIT*' }) }
-    $set = 0; $rows = 0; $print = @(); $y = 2; $lastTop = -1; $lastBottom = 0; $rowHeight = 0; $stepY = 4
+    $set = 0; $changed = 0; $rows = 0; $print = @(); $y = 2; $lastTop = -1; $lastBottom = 0; $rowHeight = 0; $stepY = 4
     while ($y -lt $table.Rect[3] - 2) {
         if ($y -gt 2) { Close-HkzTableList $Ctx }
         [HomesKZ.Native]::PostClick($table.Hwnd, $x, $y)
@@ -397,7 +401,7 @@ function Read-HkzTableRow($Ctx) {
             $now = [HomesKZ.Native]::Text($edit)
             if ($now -cne $value) { throw (New-HkzError "a row of '$Group' changed from '$value' to '$now' while only looked at") }
         }
-        if ([HomesKZ.Native]::Text($edit) -ceq $Item) { $set++ }
+        if ([HomesKZ.Native]::Text($edit) -ceq $Item) { $set++; if ($value -cne $Item) { $changed++ } }
         # Go on from the middle of the next row.
         $y = ($lastTop - $table.Rect[1]) + $rowHeight + [int]($rowHeight / 2)
         $stepY = $rowHeight
@@ -407,6 +411,7 @@ function Read-HkzTableRow($Ctx) {
     # scrolls cannot be told for sure: its scroll bar is drawn by HomesKZ2).
     [pscustomobject]@{
         Set       = $set
+        Changed   = $changed
         Rows      = $rows
         Print     = ($print -join "`n")
         MayScroll = ($lastTop -ge 0 -and ($table.Rect[1] + $table.Rect[3]) - $lastBottom -lt $rowHeight)
@@ -841,8 +846,13 @@ function Remove-HkzOldOutput([string]$Path, $Dialog) {
 }
 
 # Whether the message $Text of HomesKZ2 names the file $Path on a line of its own.
+# 「IFCファイルの出力が完了しました。」 wraps a long path every 25 characters
+# (docs/survey-results.md), so the lines after the first are also joined.
 function Test-HkzMessagePath([string]$Text, [string]$Path) {
     if ($Text.IndexOf($Path, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    $lines = @($Text -split '\r?\n')
+    $joined = (($lines | Select-Object -Skip 1) -join '').Trim()
+    if ($joined.EndsWith($Path, [StringComparison]::OrdinalIgnoreCase)) { return $true }
     foreach ($line in ($Text -split '\r?\n')) {
         try { if ([System.IO.Path]::IsPathRooted($line.Trim()) -and [string]::Equals([System.IO.Path]::GetFullPath($line.Trim()), $Path, [StringComparison]::OrdinalIgnoreCase)) { return $true } } catch { Write-Verbose "not a path: $line" }
     }
@@ -1098,9 +1108,17 @@ function Save-HkzProject {
             if (@(Get-HkzTopWindow -Title '建物データ保存' -ProcessId $procId).Count -gt 0) { & $cancel }
             throw (New-HkzError "HomesKZ2 says: $text")
         }
+        # The title of the main window shows the new file name 1 or 2 s after OK.
+        $fileName = [System.IO.Path]::GetFileName($Path)
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while ($true) {
+            $title = (Find-HkzRetry { Get-HkzMainWindow $procId }).Title
+            if ($title.IndexOf('[' + $fileName + ']', [StringComparison]::OrdinalIgnoreCase) -ge 0 -or [DateTime]::UtcNow -gt $deadline) { break }
+            Start-Sleep -Milliseconds 500
+        }
         [pscustomobject]@{
             Path  = $Path
-            Title = (Find-HkzRetry { Get-HkzMainWindow $procId }).Title
+            Title = $title
         }
     } finally { Exit-HkzLock $lock }
 }

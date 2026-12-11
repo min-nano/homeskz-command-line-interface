@@ -116,6 +116,10 @@ Describe 'messages that name a file' {
         & $script:Module { Test-HkzMessagePath "PDFファイルを出力しました。`r`n`r`n■出力先ファイル`r`nC:\work\out\..\out\a.pdf" 'C:\work\out\a.pdf' } | Should -BeTrue
     }
 
+    It 'finds a path wrapped every 25 characters' {
+        & $script:Module { Test-HkzMessagePath "IFCファイルの出力が完了しました。`r`n`r`nC:\hkz-work\long-folder-n`r`name-for-wrap-test\abcdefg`r`nhijklmnopqrstuvwxyz012345`r`n6789.ifc`r`n" 'C:\hkz-work\long-folder-name-for-wrap-test\abcdefghijklmnopqrstuvwxyz0123456789.ifc' } | Should -BeTrue
+    }
+
     It 'does not take another file' {
         & $script:Module { Test-HkzMessagePath "IFCファイルの出力が完了しました。`n`nC:\work\b.ifc`n" 'C:\work\a.ifc' } | Should -BeFalse
     }
