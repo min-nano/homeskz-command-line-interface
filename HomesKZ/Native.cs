@@ -48,6 +48,21 @@ public static class Native {
 
     // MSAA default action ("押す"); returns true if called without error.
     static bool AccPress(IntPtr h) { try { var a = Acc(h); if (a == null) return false; a.accDoDefaultAction(0); return true; } catch { return false; } }
+    // The MSAA role and state of a window's own object (CHILDID_SELF), or -1 if
+    // MSAA is not available. The check boxes and radio buttons of HomesKZ2 tell
+    // whether they are on only this way (BM_GETCHECK gives 0, UI Automation a
+    // Pane): role 44 check box, 45 radio button, 43 push button; state 0x10 checked.
+    public static int AccRole(IntPtr h) { return AccInt(h, true); }
+    public static int AccState(IntPtr h) { return AccInt(h, false); }
+    static int AccInt(IntPtr h, bool role) {
+        try {
+            var a = Acc(h);
+            if (a == null) return -1;
+            return Convert.ToInt32(role ? a.get_accRole(0) : a.get_accState(0));
+        }
+        catch (COMException) { return -1; }        // the window went away or does not answer
+        catch (InvalidCastException) { return -1; } // a role given as a string, not a number
+    }
     static void BmClick(IntPtr h) { SendMessage(h, 0x00F5, IntPtr.Zero, IntPtr.Zero); } // BM_CLICK
 
     // Runs an action on another thread and waits at most ms. HomesKZ2 does not
@@ -147,6 +162,13 @@ public static class Native {
     public static void PostKey(IntPtr h, int vk) {
         PostMessage(h, 0x0100, (IntPtr)vk, (IntPtr)1);
         PostMessage(h, 0x0101, (IntPtr)vk, (IntPtr)unchecked((int)0xC0000001));
+    }
+    // A turn of the mouse wheel on one window (WM_MOUSEWHEEL posted to it):
+    // delta 120 per notch, negative to scroll down; the point is in screen coordinates.
+    public static void PostWheel(IntPtr h, int delta, int screenX, int screenY) {
+        IntPtr wp = (IntPtr)((delta & 0xFFFF) << 16);
+        IntPtr lp = (IntPtr)(((screenY & 0xFFFF) << 16) | (screenX & 0xFFFF));
+        PostMessage(h, 0x020A, wp, lp);
     }
     // Text typed into one window: WM_CHAR for each character, sent to it.
     public static void SendChars(IntPtr h, string text) {

@@ -6,14 +6,24 @@ Runs every command of the HomesKZ module once against a real HomesKZ2 (manual ch
 For the Windows machine where HomesKZ2 is installed and licensed, run in the
 logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
 
-  1. Open-HkzProject  -Project (a copy of a project of yours; it is not saved)
-  2. Invoke-HkzCalc
-  3. Export-HkzReport into -OutDir
-  4. Import-HkzIfc    HomesKZ/tests/fixtures/box.ifc (a self-made IFC2x3), discarding the open data
-  5. closes HomesKZ2 without saving
+   1. Open-HkzProject  -Project (a copy of a project of yours)
+   2. Invoke-HkzCalc, Export-HkzReport (壁量計算) into -OutDir
+   3. Invoke-HkzCalc, Export-HkzReport -Calculation 偏心率, then 柱小径
+      Export-HkzPermitReport: as it is, then with -Include (3 reports)
+   4. Export-HkzIfc into -OutDir
+   5. Save-HkzProject: over the project, then as hkz-e2e-save.HK5 in its
+      folder (the copy is replaced and left there)
+   6. Import-HkzIfc box.ifc (a self-made IFC2x3 of HomesKZ/tests/fixtures)
+   7. Close-HkzProject without -DiscardChanges must refuse (the IFC data is not saved)
+      then the inputs of 許容応力度計算: Set-HkzLoadSetting, Set-HkzExternalForce,
+      Set-HkzRoofSetting, Invoke-HkzAutoInput 構造区画 and 基礎伏図, Set-HkzFoundationSpec
+   8. Import-HkzIfc box2.ifc -Storeys 2, box3.ifc -Storeys 3, many3.ifc -Storeys 3
+      (its entity table scrolls), each discarding the data before
+   9. Close-HkzProject -DiscardChanges
 
 HomesKZ2 must not be running when it starts. Prints one line per step and
-exits 1 if a step failed. Do not commit the PDF it writes (CONTRIBUTING.md).
+exits 1 if a step failed. Do not commit the PDF and IFC it writes (CONTRIBUTING.md).
+HomesKZ2 opens each PDF in the default PDF viewer: close those windows yourself.
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e-vm.ps1 -Project C:\work\sample.HK5
@@ -45,26 +55,49 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
 
 $opened = Invoke-Step 'Open-HkzProject' { Open-HkzProject -Path $Project }
 if ($opened) {
+    $fixture = { param($Name) Join-Path $root "HomesKZ\tests\fixtures\$Name" }
     $null = Invoke-Step 'Invoke-HkzCalc' { Invoke-HkzCalc }
     $null = Invoke-Step 'Export-HkzReport' { Export-HkzReport -Path (Join-Path $OutDir 'report.pdf') -Force }
-    $null = Invoke-Step 'Import-HkzIfc' { Import-HkzIfc -Path (Join-Path $root 'HomesKZ\tests\fixtures\box.ifc') -DiscardChanges }
-}
-$null = Invoke-Step 'close HomesKZ2' {
-    & (Get-Module HomesKZ) {
-        $main = @(Get-HkzTopWindow | Where-Object { $_.Title.StartsWith('ホームズ君「構造EX」 Ver') })
-        if ($main.Count -eq 0) { return 'not running' }
-        $null = [HomesKZ.Native]::PostClose($main[0].Hwnd)
-        for ($i = 0; $i -lt 30 -and (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue); $i++) {
-            Start-Sleep -Seconds 1
-            foreach ($m in @(Get-HkzMessage)) {
-                $w = Get-HkzTopWindow | Where-Object { $_.Hwnd -eq $m.Hwnd }
-                if ($m.Text.EndsWith('を保存しますか？')) { $null = Invoke-HkzButton $w 'いいえ(&N)' }
-                elseif ($m.Text.StartsWith('ホームズ君 構造EXを終了します')) { $null = Invoke-HkzButton $w 'はい(&Y)' }
-                else { throw "unexpected message: $($m.Text)" }
+    $null = Invoke-Step 'Invoke-HkzCalc 偏心率' { Invoke-HkzCalc -Calculation 偏心率 }
+    $null = Invoke-Step 'Export-HkzReport 偏心率' { Export-HkzReport -Calculation 偏心率 -Path (Join-Path $OutDir 'eccentricity.pdf') -Force }
+    $null = Invoke-Step 'Invoke-HkzCalc 柱小径' { Invoke-HkzCalc -Calculation 柱小径 }
+    $null = Invoke-Step 'Export-HkzReport 柱小径' { Export-HkzReport -Calculation 柱小径 -Path (Join-Path $OutDir 'column.pdf') -Force }
+    $null = Invoke-Step 'Export-HkzPermitReport' { Export-HkzPermitReport -Path (Join-Path $OutDir 'permit.pdf') -Force }
+    $null = Invoke-Step 'Export-HkzPermitReport -Include' { Export-HkzPermitReport -Path (Join-Path $OutDir 'permit2.pdf') -Include '壁量計算表 兼 耐力壁図', '柱頭柱脚金物算定', '柱の小径' -Force }
+    $null = Invoke-Step 'Export-HkzIfc' { Export-HkzIfc -Path (Join-Path $OutDir 'model.ifc') -Force }
+    $null = Invoke-Step 'Save-HkzProject' { Save-HkzProject }
+    $null = Invoke-Step 'Save-HkzProject -Path' { Save-HkzProject -Path (Join-Path (Split-Path -Parent $Project) 'hkz-e2e-save.HK5') -Force }
+    $imported = Invoke-Step 'Import-HkzIfc' { Import-HkzIfc -Path (& $fixture 'box.ifc') }
+    if ($imported) {
+        # The data read from the IFC is not saved: without -DiscardChanges, HomesKZ2 must stay open.
+        $null = Invoke-Step 'Close-HkzProject keeps unsaved data' {
+            try { $null = Close-HkzProject; throw 'HomesKZ2 was closed although the data was not saved' }
+            catch { if ($_.Exception.Message -notlike '*を保存しますか？*') { throw } }
+            Start-Sleep -Seconds 2
+            if (-not (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue)) { throw 'HomesKZ2 exited' }
+            'still open'
+        }
+    }
+    if ($imported) {
+        # The inputs of 許容応力度計算 on the data read from box.ifc (#21).
+        $null = Invoke-Step 'Set-HkzLoadSetting' {
+            Set-HkzLoadSetting -DeadLoadPattern @{
+                '屋根' = '屋根（瓦）'; '軒天' = '軒天（ケイカル板）'; '天井' = '天井(石膏ボード）'; '外壁' = '外壁（窯業系サイディング）'
+                '床' = '床（畳・フローリング）'; '間仕切壁' = '間仕切壁(石膏ボード）'
             }
         }
-        if (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue) { throw 'HomesKZ2 did not exit' }
-        'closed'
+        $null = Invoke-Step 'Set-HkzExternalForce' { Set-HkzExternalForce -AverageHeight 3.5 }
+        $null = Invoke-Step 'Set-HkzRoofSetting' { Set-HkzRoofSetting -RoofingSpec 'e2e' -UpliftCapacity 2000 }
+        $null = Invoke-Step 'Invoke-HkzAutoInput 構造区画' { Invoke-HkzAutoInput 構造区画 }
+        $null = Invoke-Step 'Invoke-HkzAutoInput 基礎伏図' { Invoke-HkzAutoInput 基礎伏図 }
+        $null = Invoke-Step 'Set-HkzFoundationSpec' { Set-HkzFoundationSpec -ShearRebarTie フックあり }
     }
+    $null = Invoke-Step 'Import-HkzIfc 2 storeys' { Import-HkzIfc -Path (& $fixture 'box2.ifc') -Storeys 2 -DiscardChanges }
+    $null = Invoke-Step 'Import-HkzIfc 3 storeys' { Import-HkzIfc -Path (& $fixture 'box3.ifc') -Storeys 3 -DiscardChanges }
+    $null = Invoke-Step 'Import-HkzIfc 3 storeys, many rows' { Import-HkzIfc -Path (& $fixture 'many3.ifc') -Storeys 3 -DiscardChanges -TimeoutSeconds 600 }
+}
+# Closing is checked even when a step failed, so that HomesKZ2 is not left running.
+if (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue) {
+    $null = Invoke-Step 'Close-HkzProject' { Close-HkzProject -DiscardChanges }
 }
 if ($script:failed) { exit 1 }

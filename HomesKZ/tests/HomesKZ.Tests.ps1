@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzCalc', 'Open-HkzProject')
+            Should -Be @('Close-HkzProject', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzAutoInput', 'Invoke-HkzCalc', 'Open-HkzProject', 'Save-HkzProject', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting')
     }
 
     It 'has a valid manifest' {
@@ -62,7 +62,7 @@ Describe 'commands that need HomesKZ2' {
         $script:NoSuch = 1
     }
 
-    It '<_> fails without a HomesKZ2 main window' -ForEach @('Invoke-HkzCalc', 'Import-HkzIfc') {
+    It '<_> fails without a HomesKZ2 main window' -ForEach @('Invoke-HkzCalc', 'Import-HkzIfc', 'Close-HkzProject') {
         $params = @{ ProcessId = $script:NoSuch }
         if ($_ -eq 'Import-HkzIfc') {
             $ifc = Join-Path $TestDrive 'a.ifc'
@@ -70,6 +70,157 @@ Describe 'commands that need HomesKZ2' {
             $params.Path = $ifc
         }
         { & $_ @params } | Should -Throw '*no main window*'
+    }
+}
+
+Describe 'calculations' {
+    It '<_> takes -Calculation <calc>' -ForEach @(
+        @{ cmd = 'Invoke-HkzCalc'; calc = '偏心率' }
+        @{ cmd = 'Invoke-HkzCalc'; calc = '柱小径' }
+    ) {
+        { & $cmd -Calculation $calc -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'rejects an unknown calculation' {
+        { Invoke-HkzCalc -Calculation '許容応力度計算' -ProcessId 1 } | Should -Throw -ExceptionType ([System.Management.Automation.ParameterBindingException])
+    }
+
+    It 'knows the screen of every calculation it accepts' {
+        $set = (Get-Command Invoke-HkzCalc).Parameters['Calculation'].Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] }
+        $known = & $script:Module { @($script:Calculations.Keys) }
+        @($set.ValidValues | Sort-Object) | Should -Be @($known | Sort-Object)
+    }
+}
+
+Describe 'Save-HkzProject' {
+    It 'rejects the path <path>' -ForEach @(
+        @{ path = 'a.HK5' }
+        @{ path = 'C:\a\b.txt' }
+        @{ path = 'C:\no\such\folder\a.HK5' }
+    ) {
+        { Save-HkzProject -Path $path -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'fails without a HomesKZ2 main window' {
+        { Save-HkzProject -Path (Join-Path $TestDrive 'a.HK5') -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+}
+
+Describe 'Export-HkzPermitReport' {
+    It 'rejects the path <path>' -ForEach @(
+        @{ path = 'permit.pdf' }
+        @{ path = 'C:\a\b.ifc' }
+        @{ path = 'C:\no\such\folder\permit.pdf' }
+    ) {
+        { Export-HkzPermitReport -Path $path -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'fails without a HomesKZ2 main window' {
+        { Export-HkzPermitReport -Path (Join-Path $TestDrive 'permit.pdf') -Include '柱の小径' -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+}
+
+Describe 'input of 許容応力度計算' {
+    It '<name> fails without a HomesKZ2 main window' -ForEach @(
+        @{ name = 'Set-HkzLoadSetting'; params = @{ DeadLoadPattern = @{ '屋根' = '屋根（瓦）' } } }
+        @{ name = 'Set-HkzExternalForce'; params = @{ AverageHeight = 3.5 } }
+        @{ name = 'Set-HkzRoofSetting'; params = @{ RoofingSpec = 'test'; UpliftCapacity = 2000 } }
+        @{ name = 'Set-HkzFoundationSpec'; params = @{ ShearRebarTie = 'フックあり' } }
+        @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '構造区画' } }
+    ) {
+        { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'rejects <name> with <why>' -ForEach @(
+        @{ name = 'Set-HkzLoadSetting'; why = 'no part'; params = @{ DeadLoadPattern = @{} } }
+        @{ name = 'Set-HkzExternalForce'; why = 'a height of 0'; params = @{ AverageHeight = 0 } }
+        @{ name = 'Set-HkzFoundationSpec'; why = 'an unknown tie'; params = @{ ShearRebarTie = 'なし' } }
+        @{ name = 'Invoke-HkzAutoInput'; why = 'an unknown target'; params = @{ Target = '伏図' } }
+    ) {
+        $err = $null
+        try { & $name @params -ProcessId 1 } catch { $err = $_ }
+        $err | Should -Not -BeNullOrEmpty
+        "$err" | Should -Not -BeLike '*no main window*'
+    }
+
+    It 'never shows the input screens with a text button' {
+        & $script:Module { @($script:InputScreens.Values | Where-Object { $_.Button }).Count } | Should -Be 0
+    }
+}
+
+Describe 'Export-HkzIfc' {
+    It 'rejects the path <path>' -ForEach @(
+        @{ path = 'out.ifc' }
+        @{ path = 'C:\a\b.pdf' }
+        @{ path = 'C:\no\such\folder\out.ifc' }
+    ) {
+        { Export-HkzIfc -Path $path -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'does not replace a file without -Force' {
+        $ifc = Join-Path $TestDrive 'exists.ifc'
+        Set-Content -LiteralPath $ifc -Value 'x'
+        { Export-HkzIfc -Path $ifc -ProcessId 1 } | Should -Throw '*-Force*'
+        Get-Content -LiteralPath $ifc | Should -Be 'x'
+    }
+
+    It 'keeps the file with -Force when HomesKZ2 cannot write a new one' {
+        $ifc = Join-Path $TestDrive 'keep.ifc'
+        Set-Content -LiteralPath $ifc -Value 'x'
+        { Export-HkzIfc -Path $ifc -Force -ProcessId 1 } | Should -Throw '*no main window*'
+        Get-Content -LiteralPath $ifc | Should -Be 'x'
+    }
+}
+
+Describe 'messages that name a file' {
+    It 'finds the path on a line of its own' {
+        & $script:Module { Test-HkzMessagePath "PDFファイルを出力しました。`r`n`r`n■出力先ファイル`r`nC:\work\out\..\out\a.pdf" 'C:\work\out\a.pdf' } | Should -BeTrue
+    }
+
+    It 'finds a path wrapped every 25 characters' {
+        & $script:Module { Test-HkzMessagePath "IFCファイルの出力が完了しました。`r`n`r`nC:\hkz-work\long-folder-n`r`name-for-wrap-test\abcdefg`r`nhijklmnopqrstuvwxyz012345`r`n6789.ifc`r`n" 'C:\hkz-work\long-folder-name-for-wrap-test\abcdefghijklmnopqrstuvwxyz0123456789.ifc' } | Should -BeTrue
+    }
+
+    It 'does not take another file' {
+        & $script:Module { Test-HkzMessagePath "IFCファイルの出力が完了しました。`n`nC:\work\b.ifc`n" 'C:\work\a.ifc' } | Should -BeFalse
+    }
+}
+
+# Only one command operates HomesKZ2 at a time (#11). Another process holds the lock here.
+Describe 'lock' {
+    BeforeAll {
+        $script:Ready = Join-Path $TestDrive 'held'
+        $script:Holder = Start-Job -ArgumentList (& $script:Module { $script:LockName }), $script:Ready -ScriptBlock {
+            param($name, $ready)
+            $m = New-Object System.Threading.Mutex($true, $name)
+            Set-Content -LiteralPath $ready -Value 'x'
+            Start-Sleep -Seconds 30
+            $m.ReleaseMutex()
+        }
+        for ($i = 0; $i -lt 100 -and -not (Test-Path -LiteralPath $script:Ready); $i++) { Start-Sleep -Milliseconds 200 }
+    }
+    AfterAll { $script:Holder | Stop-Job -PassThru | Remove-Job -Force }
+
+    It 'is held by the other process' {
+        Test-Path -LiteralPath $script:Ready | Should -BeTrue
+    }
+
+    It '<_> fails at once while another command holds it' -ForEach @('Invoke-HkzCalc', 'Close-HkzProject') {
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        { & $_ -ProcessId 1 } | Should -Throw '*another HomesKZ command*'
+        $sw.Elapsed.TotalSeconds | Should -BeLessThan 5
+    }
+
+    It 'checks the arguments before the lock' {
+        { Export-HkzReport -Path 'report.pdf' } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+}
+
+Describe 'lock when free' {
+    It 'is taken and released by a command' {
+        { Invoke-HkzCalc -ProcessId 1 } | Should -Throw '*no main window*'
+        $m = & $script:Module { Enter-HkzLock }
+        & $script:Module { param($x) Exit-HkzLock $x } $m
     }
 }
 
@@ -116,6 +267,21 @@ Describe 'Import-HkzIfc' {
         $ifc = Join-Path $TestDrive 'a.ifc'
         Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
         { Import-HkzIfc -Path $ifc -Levels @{ '土台天端' = 'FD' } } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'needs every height of <storeys> storeys' -ForEach @(
+        @{ storeys = 2; levels = @{ '土台天端' = 'FD'; '1階床' = '1F'; '1階小屋梁天端' = 'RF' } }
+        @{ storeys = 3; levels = @{ '土台天端' = 'FD'; '1階床' = '1F'; '2階床梁天端' = '2B'; '2階床' = '2F'; '2階小屋梁天端' = 'RF' } }
+    ) {
+        $ifc = Join-Path $TestDrive 'a.ifc'
+        Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
+        { Import-HkzIfc -Path $ifc -Storeys $storeys -Levels $levels } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'has default heights for <_> storeys' -ForEach @(1, 2, 3) {
+        $ifc = Join-Path $TestDrive 'a.ifc'
+        Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
+        { Import-HkzIfc -Path $ifc -Storeys $_ -ProcessId 1 } | Should -Throw '*no main window*'
     }
 }
 

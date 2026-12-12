@@ -7,7 +7,7 @@
 > - **非公式のプロジェクトです。** 株式会社インテグラルとは関係がなく、同社の承認や支援を受けていません。本ツールに関するお問い合わせを同社へ送らないでください。
 > - **ホームズ君構造EX は同梱していません。** 利用者ご自身が正規にライセンスを受けた製品を、その使用許諾の範囲で使用してください。
 > - **ネイティブ形式（.HK5）の解析・リバースエンジニアリングは行いません。** 本ツールは画面の操作（UI Automation / MSAA）と、製品が備える IFC の読込・帳票の出力機能のみを使用します。
-> - 開発中です（[ロードマップ](docs/roadmap.md)）。計算と帳票は、今は建築基準法の壁量計算だけ、IFC 読込は平屋だけに対応しています。
+> - 開発中です（[ロードマップ](docs/roadmap.md)）。計算と帳票は建築基準法の壁量計算・偏心率、IFC 読込は 3 階建てまで、ほかに物件の保存と IFC の出力に対応しています（一部は実機での確認待ち）。
 
 English: An unofficial PowerShell module for Integral's HomesKZ (ホームズ君構造EX) structural design software on Windows. It drives the application through UI Automation; it does not include HomesKZ and does not parse its native file format. You need your own licensed copy. Documentation is mainly in Japanese; issues and pull requests in English are welcome.
 
@@ -57,8 +57,21 @@ Open-HkzProject C:\work\sample.HK5
 Invoke-HkzCalc
 Export-HkzReport C:\work\out\report.pdf
 
-# IFC2x3（平屋）を新しいデータに読み込む
-Import-HkzIfc C:\work\box.ifc
+# 偏心率の判定と帳票
+Invoke-HkzCalc -Calculation 偏心率
+Export-HkzReport C:\work\out\ecc.pdf -Calculation 偏心率
+
+# モデルを IFC2x3 に出力する（Vectorworks などに読み込む）
+Export-HkzIfc C:\work\out\model.ifc
+
+# 上書き保存
+Save-HkzProject
+
+# IFC2x3（2 階建て）を新しいデータに読み込む
+Import-HkzIfc C:\work\house.ifc -Storeys 2
+
+# 保存せずに HomesKZ2 を終了する
+Close-HkzProject -DiscardChanges
 
 # 一覧と説明
 Get-Command -Module HomesKZ
@@ -74,6 +87,7 @@ Get-Help Import-HkzIfc -Full
 | [docs/design.md](docs/design.md) | 目的・方針・構成と、その理由 |
 | [docs/tools.md](docs/tools.md) | コマンドの一覧と、実機で確認した画面の手順 |
 | [docs/roadmap.md](docs/roadmap.md) | 未実装・未確認の項目 |
+| [docs/survey.md](docs/survey.md) | 実機で画面の手順を調べる方法 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 開発への参加方法 |
 
 ## ライセンス

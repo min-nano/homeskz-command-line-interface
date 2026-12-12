@@ -17,7 +17,9 @@ issue・pull request を歓迎します（日本語・英語のどちらでも�
 | `HomesKZ/HomesKZ.psd1` | モジュールのマニフェスト（公開するコマンドの一覧） |
 | `HomesKZ/tests/` | Pester のテストと、テスト用の自作の IFC（`fixtures/`） |
 | `scripts/e2e-vm.ps1` | HomesKZ2 が入った Windows で、全てのコマンドを 1 回ずつ実行する確認（手動） |
-| `docs/` | 設計・コマンド・ロードマップ |
+| `scripts/inspect-vm.ps1` | HomesKZ2 の窓の部品とメニューを JSON に書く（手順を調べるとき。[docs/survey.md](docs/survey.md)） |
+| `scripts/New-HkzTestIfc.ps1` | テスト用の自作の IFC（`HomesKZ/tests/fixtures/`）を作る |
+| `docs/` | 設計・コマンド・ロードマップ・実機での調査の手順 |
 
 対象は Windows PowerShell 5.1 のみです（[設計](docs/design.md)）。
 
