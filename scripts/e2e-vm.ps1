@@ -83,7 +83,7 @@ if ($opened) {
         $null = Invoke-Step 'Set-HkzLoadSetting' {
             Set-HkzLoadSetting -DeadLoadPattern @{
                 '屋根' = '屋根（瓦）'; '軒天' = '軒天（ケイカル板）'; '天井' = '天井(石膏ボード）'; '外壁' = '外壁（窯業系サイディング）'
-                '床・小屋裏収納床' = '床（畳・フローリング）'; '間仕切壁' = '間仕切壁(石膏ボード）'
+                '床' = '床（畳・フローリング）'; '間仕切壁' = '間仕切壁(石膏ボード）'
             }
         }
         $null = Invoke-Step 'Set-HkzExternalForce' { Set-HkzExternalForce -AverageHeight 3.5 }

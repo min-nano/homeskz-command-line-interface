@@ -84,12 +84,22 @@ function Test-HkzButton($Child) { return ($Child.Visible -and $Child.Class -like
 # given, that shows a label starting with $Label (a message box puts its whole
 # message in one label). Returns the window; throws after the timeout, naming
 # the windows shown then.
-function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$TimeoutSeconds = 60) {
+function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$TimeoutSeconds = 60, [string[]]$StopOn = @()) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     do {
         foreach ($w in @(Get-HkzTopWindow -Title $Title -ProcessId $ProcessId)) {
             if (-not $Label) { return $w }
             if (@(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.StartsWith($Label, [StringComparison]::Ordinal) }).Count -gt 0) { return $w }
+        }
+        # A window of HomesKZ2 with a label that contains one of $StopOn: throw
+        # with its text at once, leaving it for the user to answer.
+        if ($StopOn.Count -gt 0) {
+            foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId)) {
+                $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ') -replace '\s+', ' '
+                foreach ($t in $StopOn) {
+                    if ($text.Contains($t)) { throw (New-HkzError "HomesKZ2 asks '$($text.Trim())' ('$($w.Title)'); answer it on the screen, then run the command again") }
+                }
+            }
         }
         if ($ProcessId -and -not (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)) {
             throw (New-HkzError "HomesKZ2 (process $ProcessId) exited")
@@ -497,11 +507,14 @@ function Get-HkzButtonStarting($W, [string]$Start) {
 # Throws with the text of a message HomesKZ2 shows instead (such as conditions
 # that are not set yet). Returns the main window.
 function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
+    # Set-StrictMode: the keys HasLabel and Radio are optional.
+    $labels = @(if ($Calc.ContainsKey('HasLabel')) { $Calc.HasLabel | Where-Object { $_ } })
+    $radioText = if ($Calc.ContainsKey('Radio')) { $Calc.Radio } else { $null }
     $isScreen = {
         param($w)
-        foreach ($t in $Calc.Has) { if ((Get-HkzButtonStarting $w $t).Count -eq 0) { return $false } }
-        foreach ($t in $Calc.HasNot) { if ((Get-HkzButtonStarting $w $t).Count -gt 0) { return $false } }
-        foreach ($t in @($Calc.HasLabel | Where-Object { $_ })) { if (@(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text -ceq $t }).Count -eq 0) { return $false } }
+        foreach ($t in $Calc.Has) { if (@(Get-HkzButtonStarting $w $t).Count -eq 0) { return $false } }
+        foreach ($t in $Calc.HasNot) { if (@(Get-HkzButtonStarting $w $t).Count -gt 0) { return $false } }
+        foreach ($t in $labels) { if (@(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text -ceq $t }).Count -eq 0) { return $false } }
         return $true
     }
     if (-not (& $isScreen $Main)) {
@@ -530,16 +543,16 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
             if (& $isScreen $Main) { break }
         }
     }
-    if ($Calc.Radio) {
+    if ($radioText) {
         $radio = @(Find-HkzRetry {
-                $r = @(Get-HkzButtonStarting $Main $Calc.Radio | Where-Object { $_.Enabled })
-                if ($r.Count -ne 1) { throw (New-HkzError "expected 1 button '$($Calc.Radio)…' in '$($Main.Title)', found $($r.Count)") }
+                $r = @(Get-HkzButtonStarting $Main $radioText | Where-Object { $_.Enabled })
+                if ($r.Count -ne 1) { throw (New-HkzError "expected 1 button '$radioText…' in '$($Main.Title)', found $($r.Count)") }
                 $r
             })
         $null = Invoke-HkzPress $radio[0].Hwnd
         Start-Sleep -Milliseconds 300
         $state = [HomesKZ.Native]::AccState($radio[0].Hwnd)
-        if ($state -ge 0 -and ($state -band 0x10) -eq 0) { throw (New-HkzError "'$($Calc.Radio)…' is not on after it was pressed (MSAA state 0x$('{0:x}' -f $state))") }
+        if ($state -ge 0 -and ($state -band 0x10) -eq 0) { throw (New-HkzError "'$radioText…' is not on after it was pressed (MSAA state 0x$('{0:x}' -f $state))") }
     }
     return $Main
 }
@@ -714,7 +727,9 @@ function Open-HkzProject {
         Write-Verbose "started HomesKZ2 (process $($p.Id))"
 
         # The start screen: ［起動］ is an image button without text (docs/tools.md).
-        $welcome = Wait-HkzWindow -Title 'ようこそ' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds
+        # After HomesKZ2 ended abnormally, it first asks whether to restore the
+        # data it kept (「…このデータを復元しますか？」): not answered here (#12).
+        $welcome = Wait-HkzWindow -Title 'ようこそ' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds -StopOn @('復元しますか')
         $null = Invoke-HkzButtonAt $welcome -PanelWidth 974 -PanelHeight 83 -Width 190
         Write-Verbose 'pressed ［起動］'
 
@@ -1195,7 +1210,7 @@ same for every storey, the default) is supported.
 
 .PARAMETER DeadLoadPattern
 The load pattern of each part: @{ '<部位>' = '<荷重パターン>' }, such as
-@{ '屋根' = '屋根（瓦）'; '外壁' = '外壁（窯業系サイディング）'; '床・小屋裏収納床' = '床（畳・フローリング）' }.
+@{ '屋根' = '屋根（瓦）'; '外壁' = '外壁（窯業系サイディング）'; '床' = '床（畳・フローリング）' }.
 The parts are the headings of the screen (white space and line feeds do not
 matter); the patterns are the items of their lists (docs/tools.md).
 
@@ -1224,7 +1239,12 @@ function Set-HkzLoadSetting {
             if (-not (Test-HkzOn $dialog '全ての階で同一の設定')) { throw (New-Object System.NotSupportedException 'The dead loads are set for each storey (階ごとに個別の設定), which is not supported.') }
             $combos = @{}
             foreach ($part in $DeadLoadPattern.Keys) {
-                $label = Get-HkzLabelLoose $dialog $part
+                try { $label = Get-HkzLabelLoose $dialog $part }
+                catch [System.ArgumentException] {
+                    # List the headings that have a list next to them.
+                    $heads = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text -and [HomesKZ.Native]::FieldNear($_.Hwnd, $true) -ne [IntPtr]::Zero } | ForEach-Object { $_.Text -replace '\s', '' })
+                    throw (New-Object System.ArgumentException "'$part' is not a heading of '荷重設定'; the headings with a list are: $($heads -join ', ')")
+                }
                 $combo = [HomesKZ.Native]::FieldNear($label.Hwnd, $true)
                 if ($combo -eq [IntPtr]::Zero) { throw (New-HkzError "no list next to '$part'") }
                 $items = @([HomesKZ.Native]::ComboItems($combo))
