@@ -471,23 +471,39 @@ function Enter-HkzMenuScreen($Main, [int]$TimeoutSeconds) {
 # The calculations of Invoke-HkzCalc and Export-HkzReport (Ver.5.16A, 100 %;
 # docs/tools.md): the screen and how to show it (a text button of the input
 # screens, else an image button of the menu screen: width, height, offset in its
-# panel), the radio button of 「判定方法」 to choose on it, and the window of the
-# judgement that ［判定］ opens.
+# panel), the buttons that tell the screen (Has: buttons whose text starts so,
+# HasNot: buttons that are not there), the radio button to choose on it (by the
+# start of its text: 「判定方法」 of 壁の配置, 「検討方法」 of 柱の小径), and the
+# window of the judgement that ［判定］ opens.
 $script:Calculations = @{
-    '壁量計算' = @{ Name = '建築基準法 壁量計算'; Button = '壁量'; Image = @(110, 55, 14, 198); Placement = $false; Radio = $null; Table = '判定表' }
-    '偏心率'   = @{ Name = '建築基準法 偏心率'; Button = '配置'; Image = @(110, 55, 14, 253); Placement = $true; Radio = '偏心率'; Table = '壁の配置判定表' }
+    '壁量計算' = @{ Name = '建築基準法 壁量計算'; Button = '壁量'; Image = @(110, 55, 14, 198); Has = @('判定'); HasNot = @('四分割法', '① 座屈の検定式'); Radio = $null; Table = '判定表' }
+    '偏心率'   = @{ Name = '建築基準法 偏心率'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '偏心率'; Table = '壁の配置判定表' }
+    '柱小径'   = @{ Name = '建築基準法 柱の小径（柱の負担面積）'; Button = '柱の小径'; Image = @(110, 55, 14, 362); Has = @('判定', '① 座屈の検定式'); HasNot = @(); Radio = '③ 柱の負担面積'; Table = '柱の小径判定表' }
+}
+
+# The screen 「確認申請」 (Export-HkzPermitReport): 「建築基準法」 tab ［確認申請］,
+# or the image button 110 x 70 at 14,527 of the menu screen; it shows the label 「▼計算書」.
+$script:PermitScreen = @{ Name = '確認申請'; Button = '確認申請'; Image = @(110, 70, 14, 527); Has = @(); HasNot = @(); HasLabel = @('▼計算書'); Radio = $null }
+
+# The visible buttons of window $W whose text starts with $Start.
+function Get-HkzButtonStarting($W, [string]$Start) {
+    @(Get-HkzChild $W.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.StartsWith($Start, [StringComparison]::Ordinal) })
 }
 
 # Shows the screen of the calculation $Calc (a value of $script:Calculations) in
-# the main window: 「建築基準法 壁量計算」 (［判定］ and no 「四分割法」) or
-# 「壁の配置」 (［判定］ and the radio buttons 「偏心率」「四分割法」「両方」).
-# From an input screen with its text button, else from the menu screen with
-# its image button. Then chooses the radio button of the calculation. Throws
-# with the text of a message HomesKZ2 shows instead (such as conditions that
-# are not set yet). Returns the main window.
+# the main window, from an input screen with its text button, else from the
+# menu screen with its image button. Then chooses the radio button of the
+# calculation, and checks it is on where MSAA tells (STATE_SYSTEM_CHECKED).
+# Throws with the text of a message HomesKZ2 shows instead (such as conditions
+# that are not set yet). Returns the main window.
 function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
-    $has = { param($w, $text) @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq $text }).Count -gt 0 }
-    $isScreen = { param($w) (& $has $w '判定') -and ((& $has $w '四分割法') -eq $Calc.Placement) }
+    $isScreen = {
+        param($w)
+        foreach ($t in $Calc.Has) { if ((Get-HkzButtonStarting $w $t).Count -eq 0) { return $false } }
+        foreach ($t in $Calc.HasNot) { if ((Get-HkzButtonStarting $w $t).Count -gt 0) { return $false } }
+        foreach ($t in @($Calc.HasLabel | Where-Object { $_ })) { if (@(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text -ceq $t }).Count -eq 0) { return $false } }
+        return $true
+    }
     if (-not (& $isScreen $Main)) {
         $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button })
         if ($buttons.Count -gt 0) { $null = Invoke-HkzPress $buttons[0].Hwnd }
@@ -509,8 +525,15 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
         }
     }
     if ($Calc.Radio) {
-        $null = Invoke-HkzButton $Main $Calc.Radio
+        $radio = @(Find-HkzRetry {
+                $r = @(Get-HkzButtonStarting $Main $Calc.Radio | Where-Object { $_.Enabled })
+                if ($r.Count -ne 1) { throw (New-HkzError "expected 1 button '$($Calc.Radio)…' in '$($Main.Title)', found $($r.Count)") }
+                $r
+            })
+        $null = Invoke-HkzPress $radio[0].Hwnd
         Start-Sleep -Milliseconds 300
+        $state = [HomesKZ.Native]::AccState($radio[0].Hwnd)
+        if ($state -ge 0 -and ($state -band 0x10) -eq 0) { throw (New-HkzError "'$($Calc.Radio)…' is not on after it was pressed (MSAA state 0x$('{0:x}' -f $state))") }
     }
     return $Main
 }
@@ -763,19 +786,20 @@ function Import-HkzIfc {
 
 <#
 .SYNOPSIS
-Runs a check of the open data: ［判定］ of 建築基準法 壁量計算 or 偏心率.
+Runs a check of the open data: ［判定］ of 建築基準法 壁量計算, 偏心率 or 柱の小径.
 
 .DESCRIPTION
-Shows the screen of the calculation (「建築基準法 壁量計算」, or 「壁の配置」 with
-「判定方法」 偏心率) and presses ［判定］, which opens the judgement table
-(「建築基準法 壁量計算　判定表」 or 「壁の配置判定表」), then closes it. HomesKZ2
+Shows the screen of the calculation (「建築基準法 壁量計算」; 「壁の配置」 with
+「判定方法」 偏心率; 「柱の小径」 with 「検討方法」 ③ 柱の負担面積) and presses
+［判定］, which opens the judgement table (「建築基準法 壁量計算　判定表」,
+「壁の配置判定表」 or 「柱の小径判定表」), then closes it. HomesKZ2
 draws the table itself and exposes nothing of it, so the result is not
 returned: write the report with Export-HkzReport to read it. A message that
 HomesKZ2 shows instead (such as 「壁量計算や柱の小径判定のための条件が未設定です。」)
 is thrown.
 
 .PARAMETER Calculation
-壁量計算 (the default) or 偏心率.
+壁量計算 (the default), 偏心率 or 柱小径 (柱の小径 by ③ 柱の負担面積).
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -787,7 +811,7 @@ function Invoke-HkzCalc {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
-        [ValidateSet('壁量計算', '偏心率')]
+        [ValidateSet('壁量計算', '偏心率', '柱小径')]
         [string]$Calculation = '壁量計算',
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
@@ -801,6 +825,11 @@ function Invoke-HkzCalc {
         $null = Invoke-HkzButton $main '判定'
         $table = Wait-HkzWindow -Title $calc.Table -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds
         $title = $table.Title
+        # 「柱の小径判定表」 names the method it judged by (「検討方法：③ 柱の負担面積 …」).
+        $method = @(Get-HkzChild $table.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.StartsWith('検討方法：', [StringComparison]::Ordinal) })
+        if ($calc.Radio -and $method.Count -gt 0 -and -not $method[0].Text.Contains($calc.Radio)) {
+            throw (New-HkzError "the judgement was made by another method: $($method[0].Text.Trim())")
+        }
         # 「壁の配置判定表」 has a ［閉じる］ on each of its tabs, at the same place: press the first.
         $close = @(Find-HkzRetry {
                 $b = @(Get-HkzChild $table.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq '閉じる' })
@@ -859,9 +888,47 @@ function Test-HkzMessagePath([string]$Text, [string]$Path) {
     return $false
 }
 
+# Writes the PDF of a report window whose ［PDF出力］ was just pressed: waits for
+# the save dialog 「名前を付けて保存」, deletes the old file (Remove-HkzOldOutput),
+# gives $Path, and waits for 「PDFファイルを出力しました。」 naming $Path. Checks the
+# file is a whole PDF. Returns the path and the size. HomesKZ2 then opens the
+# PDF in the default PDF viewer, which is another app and is left as it is.
+function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds) {
+    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds
+    # ［キャンセル］ of the save dialog also closes the report window (Ver.5.16A).
+    Remove-HkzOldOutput $Path $save
+    Set-HkzFileName $save $Path
+    $null = Invoke-HkzButton $save '保存(&S)'
+    Write-Verbose "writing $Path"
+
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ($true) {
+        if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the PDF was not written within $TimeoutSeconds s") }
+        Start-Sleep -Milliseconds 500
+        $msg = @(Get-HkzMessage $ProcId)
+        if ($msg.Count -eq 0) { continue }
+        $text = $msg[0].Text
+        Close-HkzMessage $msg[0]
+        if (-not $text.StartsWith('PDFファイルを出力しました。')) { throw (New-HkzError "HomesKZ2 says: $text") }
+        # The path follows 「■出力先ファイル」 on a line of its own.
+        if (-not (Test-HkzMessagePath $text $Path)) { throw (New-HkzError "HomesKZ2 wrote another file: $text") }
+        break
+    }
+    # The file is a PDF: it starts with "%PDF-" and ends with "%%EOF".
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-HkzError "HomesKZ2 reported the PDF, but there is no file: $Path") }
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    $head = [System.Text.Encoding]::ASCII.GetString($bytes, 0, [Math]::Min(5, $bytes.Length))
+    $tail = [System.Text.Encoding]::ASCII.GetString($bytes, [Math]::Max(0, $bytes.Length - 32), [Math]::Min(32, $bytes.Length))
+    if ($head -cne '%PDF-' -or -not $tail.Contains('%%EOF')) { throw (New-HkzError "the file is not a complete PDF: $Path") }
+    [pscustomobject]@{
+        Path   = $Path
+        Length = $bytes.Length
+    }
+}
+
 <#
 .SYNOPSIS
-Writes the report (帳票) of 建築基準法 壁量計算 or 偏心率 as PDF.
+Writes the report (帳票) of 建築基準法 壁量計算, 偏心率 or 柱の小径 as PDF.
 
 .DESCRIPTION
 Shows the screen of the calculation (as Invoke-HkzCalc), presses ［印刷］, and in
@@ -874,7 +941,7 @@ size of the file.
 The absolute path of the .pdf file to write. Its folder must exist.
 
 .PARAMETER Calculation
-壁量計算 (the default) or 偏心率.
+壁量計算 (the default), 偏心率 or 柱小径 (柱の小径 by ③ 柱の負担面積).
 
 .PARAMETER Force
 Replace the file if it exists (it is deleted first). Without it, an existing file is an error.
@@ -891,7 +958,7 @@ function Export-HkzReport {
     param(
         [Parameter(Mandatory = $true, Position = 0)]
         [string]$Path,
-        [ValidateSet('壁量計算', '偏心率')]
+        [ValidateSet('壁量計算', '偏心率', '柱小径')]
         [string]$Calculation = '壁量計算',
         [switch]$Force,
         [int]$ProcessId,
@@ -909,35 +976,111 @@ function Export-HkzReport {
         $null = Invoke-HkzButton $main '印刷'
         $select = Wait-HkzWindow -Title '印刷選択' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
         $null = Invoke-HkzButton $select 'PDF出力'
-        $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
-        # ［キャンセル］ of the save dialog also closes 「印刷選択」 (Ver.5.16A).
-        Remove-HkzOldOutput $Path $save
-        Set-HkzFileName $save $Path
-        $null = Invoke-HkzButton $save '保存(&S)'
-        Write-Verbose "writing $Path"
+        Save-HkzPdf $Path $procId $TimeoutSeconds
+    } finally { Exit-HkzLock $lock }
+}
 
-        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-        while ($true) {
-            if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the PDF was not written within $TimeoutSeconds s") }
-            Start-Sleep -Milliseconds 500
-            $msg = @(Get-HkzMessage $procId)
-            if ($msg.Count -eq 0) { continue }
-            $text = $msg[0].Text
-            Close-HkzMessage $msg[0]
-            if (-not $text.StartsWith('PDFファイルを出力しました。')) { throw (New-HkzError "HomesKZ2 says: $text") }
-            # The path follows 「■出力先ファイル」 on a line of its own.
-            if (-not (Test-HkzMessagePath $text $Path)) { throw (New-HkzError "HomesKZ2 wrote another file: $text") }
-            break
+<#
+.SYNOPSIS
+Writes the calculation reports for the building permit (確認申請 計算書) as one PDF.
+
+.DESCRIPTION
+Shows the screen 「確認申請」 and presses ［ 印刷・PDF］ of 「▼計算書」, which opens
+「確認申請  計算書  印刷・PDF」: the reports of 建築基準法 (壁量計算表, 柱頭柱脚金物
+算定, 柱の小径, 基礎, …) each with a check box. With -Include, turns on exactly
+those reports and turns the others off; without it, prints them as they are.
+Then ［PDF出力］, gives $Path to the save dialog and waits for
+「PDFファイルを出力しました。」. Returns the path, the size and the reports that
+were on.
+
+HomesKZ2 then opens the PDF in the default PDF viewer (another app, left as it is).
+
+.PARAMETER Path
+The absolute path of the .pdf file to write. Its folder must exist.
+
+.PARAMETER Include
+The reports to print, by the names of their check boxes, such as
+'計算条件', '壁量計算表 兼 耐力壁図', '柱頭柱脚金物算定', '柱の小径', '基礎'.
+An unknown name is an error that lists the names.
+
+.PARAMETER Force
+Replace the file if it exists (it is deleted first). Without it, an existing file is an error.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen and for the PDF. Default: 300.
+#>
+function Export-HkzPermitReport {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true, Position = 0)]
+        [string]$Path,
+        [string[]]$Include,
+        [switch]$Force,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 300
+    )
+    $ErrorActionPreference = 'Stop'
+    $Path = Test-HkzOutputPath $Path '.pdf' $Force.IsPresent
+
+    $lock = Enter-HkzLock
+    try {
+        $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:PermitScreen
+        $procId = $main.ProcessId
+        # Three buttons read 「 印刷・PDF」 (図面, 計算書, 図書保存): take the one
+        # below the label 「▼計算書」 and above 「▼BIM図面審査」.
+        $kids = @(Get-HkzChild $main.Hwnd)
+        $top = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text -ceq '▼計算書' })[0].Rect[1]
+        $next = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text -ceq '▼BIM図面審査' })
+        $bottom = if ($next.Count -gt 0) { $next[0].Rect[1] } else { [int]::MaxValue }
+        $print = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -and $_.Text.Trim() -ceq '印刷・PDF' -and $_.Rect[1] -gt $top -and $_.Rect[1] -lt $bottom } | Sort-Object { $_.Rect[1] })
+        if ($print.Count -eq 0) { throw (New-HkzError "no button '印刷・PDF' under '▼計算書' in '$($main.Title)'") }
+        $null = Invoke-HkzPress $print[0].Hwnd
+        $dialog = Wait-HkzWindow -Title '計算書  印刷・PDF' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        $close = { try { $null = Invoke-HkzButton $dialog '閉じる' } catch { Write-Verbose "could not close: $_" } }
+
+        # The reports: the check boxes (MSAA role 44) but the option 「印刷時刻を表示しない」.
+        $boxes = @(Find-HkzRetry {
+                $b = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text -cne '印刷時刻を表示しない' -and [HomesKZ.Native]::AccRole($_.Hwnd) -eq 44 })
+                if ($b.Count -eq 0) { throw (New-HkzError "no report check boxes in '$($dialog.Title)'") }
+                $b
+            })
+        $isOn = {
+            param($b)
+            $st = [HomesKZ.Native]::AccState($b.Hwnd)
+            if ($st -lt 0) { throw (New-HkzError "cannot read whether '$($b.Text)' is on (MSAA)") }
+            return (($st -band 0x10) -ne 0)
         }
-        # The file is a PDF: it starts with "%PDF-" and ends with "%%EOF".
-        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-HkzError "HomesKZ2 reported the PDF, but there is no file: $Path") }
-        $bytes = [System.IO.File]::ReadAllBytes($Path)
-        $head = [System.Text.Encoding]::ASCII.GetString($bytes, 0, [Math]::Min(5, $bytes.Length))
-        $tail = [System.Text.Encoding]::ASCII.GetString($bytes, [Math]::Max(0, $bytes.Length - 32), [Math]::Min(32, $bytes.Length))
-        if ($head -cne '%PDF-' -or -not $tail.Contains('%%EOF')) { throw (New-HkzError "the file is not a complete PDF: $Path") }
+        if ($PSBoundParameters.ContainsKey('Include')) {
+            $names = @($boxes | ForEach-Object Text)
+            $unknown = @($Include | Where-Object { $names -cnotcontains $_ })
+            if ($unknown.Count -gt 0) {
+                & $close
+                throw (New-Object System.ArgumentException ("Unknown reports: {0}. The reports are: {1}" -f ($unknown -join ', '), ($names -join ', ')))
+            }
+            foreach ($b in $boxes) {
+                $want = $Include -ccontains $b.Text
+                if ((& $isOn $b) -ne $want) {
+                    $null = Invoke-HkzPress $b.Hwnd
+                    Start-Sleep -Milliseconds 200
+                    if ((& $isOn $b) -ne $want) { & $close; throw (New-HkzError "the report '$($b.Text)' did not turn $(if ($want) { 'on' } else { 'off' })") }
+                }
+            }
+        }
+        $on = @($boxes | Where-Object { & $isOn $_ } | ForEach-Object Text)
+        if ($on.Count -eq 0) { & $close; throw (New-Object System.ArgumentException 'No report is on.') }
+        Write-Verbose "reports: $($on -join ', ')"
+
+        $null = Invoke-HkzButton $dialog 'PDF出力'
+        $r = Save-HkzPdf $Path $procId $TimeoutSeconds
         [pscustomobject]@{
-            Path   = $Path
-            Length = $bytes.Length
+            Path    = $r.Path
+            Length  = $r.Length
+            Reports = $on
         }
     } finally { Exit-HkzLock $lock }
 }
@@ -1198,5 +1341,5 @@ function Export-HkzIfc {
     } finally { Exit-HkzLock $lock }
 }
 
-Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Close-HkzProject, Save-HkzProject, Export-HkzIfc
+Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Close-HkzProject, Save-HkzProject, Export-HkzIfc
 

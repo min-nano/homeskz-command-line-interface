@@ -48,6 +48,12 @@ public static class Native {
 
     // MSAA default action ("押す"); returns true if called without error.
     static bool AccPress(IntPtr h) { try { var a = Acc(h); if (a == null) return false; a.accDoDefaultAction(0); return true; } catch { return false; } }
+    // The MSAA role and state of a window's own object (CHILDID_SELF), or -1 if
+    // MSAA is not available. The check boxes and radio buttons of HomesKZ2 tell
+    // whether they are on only this way (BM_GETCHECK gives 0, UI Automation a
+    // Pane): role 44 check box, 45 radio button, 43 push button; state 0x10 checked.
+    public static int AccRole(IntPtr h) { try { var a = Acc(h); return a == null ? -1 : Convert.ToInt32(a.get_accRole(0)); } catch { return -1; } }
+    public static int AccState(IntPtr h) { try { var a = Acc(h); return a == null ? -1 : Convert.ToInt32(a.get_accState(0)); } catch { return -1; } }
     static void BmClick(IntPtr h) { SendMessage(h, 0x00F5, IntPtr.Zero, IntPtr.Zero); } // BM_CLICK
 
     // Runs an action on another thread and waits at most ms. HomesKZ2 does not

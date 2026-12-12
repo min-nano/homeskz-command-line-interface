@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Close-HkzProject', 'Export-HkzIfc', 'Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Save-HkzProject')
+            Should -Be @('Close-HkzProject', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Save-HkzProject')
     }
 
     It 'has a valid manifest' {
@@ -73,6 +73,25 @@ Describe 'commands that need HomesKZ2' {
     }
 }
 
+Describe 'calculations' {
+    It '<_> takes -Calculation <calc>' -ForEach @(
+        @{ cmd = 'Invoke-HkzCalc'; calc = '偏心率' }
+        @{ cmd = 'Invoke-HkzCalc'; calc = '柱小径' }
+    ) {
+        { & $cmd -Calculation $calc -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'rejects an unknown calculation' {
+        { Invoke-HkzCalc -Calculation '許容応力度計算' -ProcessId 1 } | Should -Throw -ExceptionType ([System.Management.Automation.ParameterBindingException])
+    }
+
+    It 'knows the screen of every calculation it accepts' {
+        $set = (Get-Command Invoke-HkzCalc).Parameters['Calculation'].Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] }
+        $known = & $script:Module { @($script:Calculations.Keys) }
+        @($set.ValidValues | Sort-Object) | Should -Be @($known | Sort-Object)
+    }
+}
+
 Describe 'Save-HkzProject' {
     It 'rejects the path <path>' -ForEach @(
         @{ path = 'a.HK5' }
@@ -84,6 +103,20 @@ Describe 'Save-HkzProject' {
 
     It 'fails without a HomesKZ2 main window' {
         { Save-HkzProject -Path (Join-Path $TestDrive 'a.HK5') -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+}
+
+Describe 'Export-HkzPermitReport' {
+    It 'rejects the path <path>' -ForEach @(
+        @{ path = 'permit.pdf' }
+        @{ path = 'C:\a\b.ifc' }
+        @{ path = 'C:\no\such\folder\permit.pdf' }
+    ) {
+        { Export-HkzPermitReport -Path $path -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'fails without a HomesKZ2 main window' {
+        { Export-HkzPermitReport -Path (Join-Path $TestDrive 'permit.pdf') -Include '柱の小径' -ProcessId 1 } | Should -Throw '*no main window*'
     }
 }
 

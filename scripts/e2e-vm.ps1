@@ -8,7 +8,8 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
 
    1. Open-HkzProject  -Project (a copy of a project of yours)
    2. Invoke-HkzCalc, Export-HkzReport (壁量計算) into -OutDir
-   3. Invoke-HkzCalc, Export-HkzReport -Calculation 偏心率
+   3. Invoke-HkzCalc, Export-HkzReport -Calculation 偏心率, then 柱小径
+      Export-HkzPermitReport: as it is, then with -Include (3 reports)
    4. Export-HkzIfc into -OutDir
    5. Save-HkzProject: over the project, then as hkz-e2e-save.HK5 in its
       folder (the copy is replaced and left there)
@@ -20,6 +21,7 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
 
 HomesKZ2 must not be running when it starts. Prints one line per step and
 exits 1 if a step failed. Do not commit the PDF and IFC it writes (CONTRIBUTING.md).
+HomesKZ2 opens each PDF in the default PDF viewer: close those windows yourself.
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e-vm.ps1 -Project C:\work\sample.HK5
@@ -56,6 +58,10 @@ if ($opened) {
     $null = Invoke-Step 'Export-HkzReport' { Export-HkzReport -Path (Join-Path $OutDir 'report.pdf') -Force }
     $null = Invoke-Step 'Invoke-HkzCalc 偏心率' { Invoke-HkzCalc -Calculation 偏心率 }
     $null = Invoke-Step 'Export-HkzReport 偏心率' { Export-HkzReport -Calculation 偏心率 -Path (Join-Path $OutDir 'eccentricity.pdf') -Force }
+    $null = Invoke-Step 'Invoke-HkzCalc 柱小径' { Invoke-HkzCalc -Calculation 柱小径 }
+    $null = Invoke-Step 'Export-HkzReport 柱小径' { Export-HkzReport -Calculation 柱小径 -Path (Join-Path $OutDir 'column.pdf') -Force }
+    $null = Invoke-Step 'Export-HkzPermitReport' { Export-HkzPermitReport -Path (Join-Path $OutDir 'permit.pdf') -Force }
+    $null = Invoke-Step 'Export-HkzPermitReport -Include' { Export-HkzPermitReport -Path (Join-Path $OutDir 'permit2.pdf') -Include '壁量計算表 兼 耐力壁図', '柱頭柱脚金物算定', '柱の小径' -Force }
     $null = Invoke-Step 'Export-HkzIfc' { Export-HkzIfc -Path (Join-Path $OutDir 'model.ifc') -Force }
     $null = Invoke-Step 'Save-HkzProject' { Save-HkzProject }
     $null = Invoke-Step 'Save-HkzProject -Path' { Save-HkzProject -Path (Join-Path (Split-Path -Parent $Project) 'hkz-e2e-save.HK5') -Force }
