@@ -15,6 +15,8 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
       folder (the copy is replaced and left there)
    6. Import-HkzIfc box.ifc (a self-made IFC2x3 of HomesKZ/tests/fixtures)
    7. Close-HkzProject without -DiscardChanges must refuse (the IFC data is not saved)
+      then the inputs of 許容応力度計算: Set-HkzLoadSetting, Set-HkzExternalForce,
+      Set-HkzRoofSetting, Invoke-HkzAutoInput 構造区画 and 基礎伏図, Set-HkzFoundationSpec
    8. Import-HkzIfc box2.ifc -Storeys 2, box3.ifc -Storeys 3, many3.ifc -Storeys 3
       (its entity table scrolls), each discarding the data before
    9. Close-HkzProject -DiscardChanges
@@ -75,6 +77,20 @@ if ($opened) {
             if (-not (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue)) { throw 'HomesKZ2 exited' }
             'still open'
         }
+    }
+    if ($imported) {
+        # The inputs of 許容応力度計算 on the data read from box.ifc (#21).
+        $null = Invoke-Step 'Set-HkzLoadSetting' {
+            Set-HkzLoadSetting -DeadLoadPattern @{
+                '屋根' = '屋根（瓦）'; '軒天' = '軒天（ケイカル板）'; '天井' = '天井(石膏ボード）'; '外壁' = '外壁（窯業系サイディング）'
+                '床・小屋裏収納床' = '床（畳・フローリング）'; '間仕切壁' = '間仕切壁(石膏ボード）'
+            }
+        }
+        $null = Invoke-Step 'Set-HkzExternalForce' { Set-HkzExternalForce -AverageHeight 3.5 }
+        $null = Invoke-Step 'Set-HkzRoofSetting' { Set-HkzRoofSetting -RoofingSpec 'e2e' -UpliftCapacity 2000 }
+        $null = Invoke-Step 'Invoke-HkzAutoInput 構造区画' { Invoke-HkzAutoInput 構造区画 }
+        $null = Invoke-Step 'Invoke-HkzAutoInput 基礎伏図' { Invoke-HkzAutoInput 基礎伏図 }
+        $null = Invoke-Step 'Set-HkzFoundationSpec' { Set-HkzFoundationSpec -ShearRebarTie フックあり }
     }
     $null = Invoke-Step 'Import-HkzIfc 2 storeys' { Import-HkzIfc -Path (& $fixture 'box2.ifc') -Storeys 2 -DiscardChanges }
     $null = Invoke-Step 'Import-HkzIfc 3 storeys' { Import-HkzIfc -Path (& $fixture 'box3.ifc') -Storeys 3 -DiscardChanges }

@@ -1,6 +1,6 @@
 # コマンド
 
-`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。手順は Ver.5.16A（表示倍率 100 %）で調べたものです（[実機の調査の結果](survey-results.md)）。全てのコマンドを `scripts/e2e-vm.ps1` で確認しました（2026-12-12、14 手順）。ただし、その後に追加した `-Calculation 柱小径` と `Export-HkzPermitReport` は、調べた手順から実装しただけで、まだ確認していません。
+`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。手順は Ver.5.16A（表示倍率 100 %）で調べたものです（[実機の調査の結果](survey-results.md)）。全てのコマンドを `scripts/e2e-vm.ps1` で確認しました（2026-12-12、14 手順）。ただし、その後に追加した `-Calculation 柱小径`・`Export-HkzPermitReport` と許容応力度計算の入力のコマンド（`Set-HkzLoadSetting`・`Set-HkzExternalForce`・`Set-HkzRoofSetting`・`Set-HkzFoundationSpec`・`Invoke-HkzAutoInput`）は、調べた手順から実装しただけで、まだ確認していません。
 
 | コマンド | 引数 | 結果 |
 | --- | --- | --- |
@@ -9,6 +9,11 @@
 | `Invoke-HkzCalc` | `-Calculation`: `壁量計算`（既定）・`偏心率`・`柱小径`、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `Calculation`（`建築基準法 壁量計算` など）・`Table`・`Title` |
 | `Export-HkzReport` | `-Path`: .pdf の絶対パス（フォルダは既存）、`-Calculation`: `壁量計算`（既定）・`偏心率`・`柱小径`、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Path`・`Length` |
 | `Export-HkzPermitReport` | `-Path`: .pdf の絶対パス（フォルダは既存）、`-Include`: 出力する帳票の名前（省略すると画面の選択のまま）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Path`・`Length`・`Reports`（出力した帳票の名前） |
+| `Set-HkzLoadSetting` | `-DeadLoadPattern`: 部位 → 荷重パターン の hashtable、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `DeadLoadPattern` |
+| `Set-HkzExternalForce` | `-AverageHeight`: 建物の最高高さと軒高さの平均（m）、`-ProcessId`、`-TimeoutSeconds` | `AverageHeight`（HomesKZ2 が保った値） |
+| `Set-HkzRoofSetting` | `-RoofingSpec`: 屋根葺き材の仕様、`-UpliftCapacity`: 短期許容引き上げ荷重（N/㎡）、`-ProcessId`、`-TimeoutSeconds` | `RoofingSpec`・`UpliftCapacity` |
+| `Set-HkzFoundationSpec` | `-ShearRebarTie`: `フックあり`・`ユニット鉄筋等`・`設計者判断`・`フックなし`、`-ProcessId`、`-TimeoutSeconds` | `ShearRebarTie` |
+| `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
 | `Close-HkzProject` | `-DiscardChanges`、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `ProcessId` |
 | `Save-HkzProject` | `-Path`: 名前を付けて保存するときの .HK5 の絶対パス（省略すると開いたファイルに上書き保存）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `Path`・`Title` |
 | `Export-HkzIfc` | `-Path`: .ifc の絶対パス（フォルダは既存）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Path`・`Length` |
@@ -136,6 +141,23 @@ IFC に求められること:
 - 帳票の名前（Ver.5.16A のサンプル）: 「計算条件」「床面積・見付面積計算表」「階の床面積に乗ずる数値」「壁量計算表 兼 耐力壁図」「四分割法」「柱頭柱脚金物算定」「柱の小径」「基礎」「換気・採光計算表」。壁の配置の判定方法などで変わります。
 - IFC から読み込んだだけのデータでは「壁量計算や柱の小径判定のための条件が未設定です。」で止まります（例外）。
 - PDF を出力すると、HomesKZ2 が既定の PDF のビューアでその PDF を開きます（`Export-HkzReport` も同じ）。ビューアは他のアプリなので、このモジュールは閉じません。
+
+## 許容応力度計算の入力
+
+IFC から読み込んだだけのデータで「入力不備チェック」に出る項目を入れるコマンドです（#21）。どれも、許容応力度計算の入力画面をメニューの画面の画像ボタン（「許容応力度計算（オプション）」の列）から出します。入力画面の文字のボタン［基礎］は「建築基準法」のタブにもあり、押すと基準法【基礎】に切り替わって許容応力度計算の結果がリセットされるため、使いません。新しいデータでは先に「ホームズ君構造EX」の窓で「許容応力度計算について」が出るので、OK で閉じます。
+
+| コマンド | 画面（画像ボタン） | 操作 | 入力不備 |
+| --- | --- | --- | --- |
+| `Set-HkzLoadSetting` | 荷重外力（110×61、567,199）→［荷重設定］ | 「固定荷重(G)」の部位ごとの「荷重パターン」を選ぶ（単位荷重が入る）。「全ての階で同一の設定」のときだけ | 固定荷重が未設定 |
+| `Set-HkzExternalForce` | 荷重外力 →［外力設定］ | 「建物の最高高さと軒高さの平均」を入れる。OK の後に開き直して、保たれた値（例「3.50」）を確かめる | 建物の最高高さと軒高さの平均が未設定 |
+| `Set-HkzRoofSetting` | 許容応力度計算（110×62、686,398）→［屋根関連設定］ | 「仕様：」「短期許容引き上げ荷重：」を入れる。見出しのラベルが入力欄に重なっているので、見出しと同じ行の入力欄を選ぶ | 屋根関連設定が行われていない・屋根葺き材の短期許容引き上げ荷重が未設定 |
+| `Set-HkzFoundationSpec` | 基礎伏図（686,199）→［基礎 仕様設定］ | 「基礎梁のせん断補強筋と主筋の緊結」のラジオを選び、MSAA の状態で確かめる。フックありでは、基礎梁幅についての注意（「［基礎梁のせん断補強筋と主筋の緊結］が…」）を OK で閉じる | 基礎梁のせん断補強筋と主筋の緊結が未設定 |
+| `Invoke-HkzAutoInput 構造区画` | 構造区画（110×61、567,267）→［全自動］ | 「構造区画を全て削除して自動で構造区画を作成します。」OK →「構造区画自動入力 条件設定」OK（条件はそのまま）。**今の構造区画は全て消える** | （基礎伏図の自動入力の前提） |
+| `Invoke-HkzAutoInput 基礎伏図` | 基礎伏図 →［全自動］ | 「アンカーボルト自動配置設定」［実行］→「「基礎伏図」を自動入力しました。」OK →「伏図配置チェック結果－基礎伏図」［閉じる］。構造区画が無いと HomesKZ2 のメッセージを例外にする | 基礎梁が入力されていない・べた基礎の底盤が存在しない |
+
+- 部位の名前は画面の見出しです（空白・改行は無視します）: 屋根・軒天・天井・外壁・床・小屋裏収納床・間仕切壁・外部袖壁・バルコニー腰壁・バルコニー床・ﾊﾞﾙｺﾆｰ/ｵｰﾊﾞｰﾊﾝｸﾞ軒天。荷重パターンは一覧の項目そのもので（例「屋根（瓦）」「天井(石膏ボード）」。半角と全角の括弧が混ざる）、無ければ一覧を例外に書きます。
+- 入れた後、OK の前に各欄を読み直します（選び直しは 3 回まで）。指定しなかった欄は変えません。
+- まだ入れられないもの: 軒桁・胴差の梁せい最低値（「樹種・断面寸法（全体）」は描画されたパネルで、欄を読めない）、耐力壁・梁・桁（IFC読込設定の表で行の種類を区別できない）。どの入力不備が残っているかも、表が描画されていて読めません。
 
 ## `Save-HkzProject`
 

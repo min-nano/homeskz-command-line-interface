@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Close-HkzProject', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Save-HkzProject')
+            Should -Be @('Close-HkzProject', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzAutoInput', 'Invoke-HkzCalc', 'Open-HkzProject', 'Save-HkzProject', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting')
     }
 
     It 'has a valid manifest' {
@@ -117,6 +117,34 @@ Describe 'Export-HkzPermitReport' {
 
     It 'fails without a HomesKZ2 main window' {
         { Export-HkzPermitReport -Path (Join-Path $TestDrive 'permit.pdf') -Include '柱の小径' -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+}
+
+Describe 'input of 許容応力度計算' {
+    It '<name> fails without a HomesKZ2 main window' -ForEach @(
+        @{ name = 'Set-HkzLoadSetting'; params = @{ DeadLoadPattern = @{ '屋根' = '屋根（瓦）' } } }
+        @{ name = 'Set-HkzExternalForce'; params = @{ AverageHeight = 3.5 } }
+        @{ name = 'Set-HkzRoofSetting'; params = @{ RoofingSpec = 'test'; UpliftCapacity = 2000 } }
+        @{ name = 'Set-HkzFoundationSpec'; params = @{ ShearRebarTie = 'フックあり' } }
+        @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '構造区画' } }
+    ) {
+        { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'rejects <name> with <why>' -ForEach @(
+        @{ name = 'Set-HkzLoadSetting'; why = 'no part'; params = @{ DeadLoadPattern = @{} } }
+        @{ name = 'Set-HkzExternalForce'; why = 'a height of 0'; params = @{ AverageHeight = 0 } }
+        @{ name = 'Set-HkzFoundationSpec'; why = 'an unknown tie'; params = @{ ShearRebarTie = 'なし' } }
+        @{ name = 'Invoke-HkzAutoInput'; why = 'an unknown target'; params = @{ Target = '伏図' } }
+    ) {
+        $err = $null
+        try { & $name @params -ProcessId 1 } catch { $err = $_ }
+        $err | Should -Not -BeNullOrEmpty
+        "$err" | Should -Not -BeLike '*no main window*'
+    }
+
+    It 'never shows the input screens with a text button' {
+        & $script:Module { @($script:InputScreens.Values | Where-Object { $_.Button }).Count } | Should -Be 0
     }
 }
 
