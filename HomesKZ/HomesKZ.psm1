@@ -442,7 +442,7 @@ function Get-HkzMessage([int]$ProcessId) {
 # caller can throw the message's own text.
 function Close-HkzMessage($Message) {
     $buttons = @(Get-HkzChild $Message.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
-    foreach ($name in @('OK', 'キャンセル', 'いいえ(&N)')) {
+    foreach ($name in @('OK', 'キャンセル', 'いいえ(&N)', 'いいえ')) {
         if ($buttons -ccontains $name) {
             try { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $Message.Hwnd; Title = $Message.Title }) $name } catch { Write-Verbose "could not close the message: $_" }
             return
@@ -1914,19 +1914,27 @@ function Invoke-HkzAllowableStressCalc {
         # 「検定結果」 is closed once no message has come for 2 s.
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
         $quiet = 0
+        $unread = 0   # polls that saw a message that is not the question
         while ($true) {
             if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "許容応力度計算 did not finish within $TimeoutSeconds s") }
             Start-Sleep -Milliseconds 500
+            # The question may be a message of Get-HkzMessage or not, and its
+            # text can come a moment after its window: read again before failing.
             $ask = @(Find-HkzWindowWithText $procId '該当箇所を確認しますか')
+            if ($ask.Count -eq 0) { $ask = @(Get-HkzMessage $procId) }
             if ($ask.Count -gt 0) {
-                Write-Verbose (Get-HkzWindowText $ask[0])
+                $text = Get-HkzWindowText $ask[0]
                 $no = @(Get-HkzChild $ask[0].Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -in @('いいえ', 'いいえ(&N)') })
-                if ($no.Count -eq 0) { throw (New-HkzError "no いいえ in: $(Get-HkzWindowText $ask[0])") }
-                $null = Invoke-HkzPress $no[0].Hwnd
-                $quiet = 0; continue
+                if ($text.Contains('該当箇所を確認しますか') -and $no.Count -gt 0) {
+                    Write-Verbose "$text -> いいえ"
+                    $null = Invoke-HkzPress $no[0].Hwnd
+                    $quiet = 0; continue
+                }
+                if (-not $text -or ++$unread -lt 4) { $quiet = 0; continue }   # up to 2 s for the text
+                Close-HkzMessage ([pscustomobject]@{ Hwnd = $ask[0].Hwnd; Title = $ask[0].Title })
+                throw (New-HkzError "HomesKZ2 says: $text")
             }
-            $msg = @(Get-HkzMessage $procId)
-            if ($msg.Count -gt 0) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
+            $unread = 0
             $result = @(Get-HkzTopWindow -Title '検定結果' -ProcessId $procId | Where-Object { $_.Title -ceq '検定結果' })
             if ($result.Count -eq 0) { $quiet = 0; continue }
             if (++$quiet -lt 4) { continue }
@@ -1997,6 +2005,7 @@ function Export-HkzAllowableStressReport {
         $procId = $main.ProcessId
         $null = Invoke-HkzPress (Get-HkzButtonLoose $main '計算書印刷').Hwnd
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        $unread = 0
         while ($true) {
             if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "no window '計算書印刷' within $TimeoutSeconds s") }
             Start-Sleep -Milliseconds 500
@@ -2014,9 +2023,14 @@ function Export-HkzAllowableStressReport {
                 elseif ($text.Contains('基礎梁開口部') -and $buttons -ccontains '閉じる') { $press = '閉じる' }
                 if ($press) { Write-Verbose "$text -> $press"; $null = Invoke-HkzButton $w $press; break }
             }
-            if ($press) { continue }
+            if ($press) { $unread = 0; continue }
+            # Another message: its text can come a moment after its window, so it
+            # fails only when it is still not one of the above after 2 s.
             $msg = @(Get-HkzMessage $procId)
-            if ($msg.Count -gt 0) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
+            if ($msg.Count -eq 0) { $unread = 0; continue }
+            if (++$unread -lt 4) { continue }
+            Close-HkzMessage $msg[0]
+            throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
         }
         $null = Invoke-HkzButton $dialog 'PDF出力'
         Save-HkzPdf $Path $procId $TimeoutSeconds
