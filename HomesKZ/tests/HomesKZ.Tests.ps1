@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Close-HkzProject', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzAutoInput', 'Invoke-HkzCalc', 'Open-HkzProject', 'Save-HkzProject', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting')
+            Should -Be @('Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Save-HkzProject', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting')
     }
 
     It 'has a valid manifest' {
@@ -127,6 +127,7 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzRoofSetting'; params = @{ RoofingSpec = 'test'; UpliftCapacity = 2000 } }
         @{ name = 'Set-HkzFoundationSpec'; params = @{ ShearRebarTie = 'フックあり' } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '構造区画' } }
+        @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図' } }
     ) {
         { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
     }
@@ -145,6 +146,35 @@ Describe 'input of 許容応力度計算' {
 
     It 'never shows the input screens with a text button' {
         & $script:Module { @($script:InputScreens.Values | Where-Object { $_.Button }).Count } | Should -Be 0
+    }
+}
+
+Describe '梁せい計算 and 許容応力度計算' {
+    It '<name> fails without a HomesKZ2 main window' -ForEach @(
+        @{ name = 'Invoke-HkzBeamCalc'; file = $null; params = @{} }
+        @{ name = 'Invoke-HkzAllowableStressCalc'; file = $null; params = @{ CautionsChecked = $true } }
+        @{ name = 'Export-HkzBeamReport'; file = 'beam.pdf'; params = @{} }
+        @{ name = 'Export-HkzBeamReport'; file = 'list.pdf'; params = @{ Report = '計算結果一覧表' } }
+        @{ name = 'Export-HkzAllowableStressReport'; file = 'stress.pdf'; params = @{} }
+    ) {
+        if ($file) { $params['Path'] = Join-Path $TestDrive $file }
+        { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It '<name> rejects the path <path>' -ForEach @(
+        @{ name = 'Export-HkzBeamReport'; path = 'beam.pdf' }
+        @{ name = 'Export-HkzBeamReport'; path = 'C:\no\such\folder\beam.pdf' }
+        @{ name = 'Export-HkzAllowableStressReport'; path = 'C:\a\b.ifc' }
+    ) {
+        { & $name -Path $path -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'rejects -All with 計算結果一覧表' {
+        { Export-HkzBeamReport -Path (Join-Path $TestDrive 'beam.pdf') -Report 計算結果一覧表 -All -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'does not show the beam screen with a text button' {
+        & $script:Module { $script:BeamScreen.Button } | Should -BeNullOrEmpty
     }
 }
 

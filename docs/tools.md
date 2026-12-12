@@ -1,6 +1,6 @@
 ﻿# コマンド
 
-`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。手順は Ver.5.16A（表示倍率 100 %）で調べたものです（[実機の調査の結果](survey-results.md)）。全てのコマンドを `scripts/e2e-vm.ps1` で確認しました（2026-12-12、23 手順。`-Calculation 柱小径`・`Export-HkzPermitReport`・許容応力度計算の入力のコマンドを含む）。
+`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。手順は Ver.5.16A（表示倍率 100 %）で調べたものです（[実機の調査の結果](survey-results.md)）。全てのコマンドを `scripts/e2e-vm.ps1` で確認しました（2026-12-12、23 手順。`-Calculation 柱小径`・`Export-HkzPermitReport`・許容応力度計算の入力のコマンドを含む）。ただし、その後に追加した `Invoke-HkzBeamCalc`・`Export-HkzBeamReport`・`Invoke-HkzAllowableStressCalc`・`Export-HkzAllowableStressReport`・`Invoke-HkzAutoInput 梁伏図` は、調べた手順（[実機の調査の結果](survey-results.md) 11〜13）から実装しただけで、まだ確認していません。
 
 | コマンド | 引数 | 結果 |
 | --- | --- | --- |
@@ -13,7 +13,11 @@
 | `Set-HkzExternalForce` | `-AverageHeight`: 建物の最高高さと軒高さの平均（m）、`-ProcessId`、`-TimeoutSeconds` | `AverageHeight`（HomesKZ2 が保った値） |
 | `Set-HkzRoofSetting` | `-RoofingSpec`: 屋根葺き材の仕様、`-UpliftCapacity`: 短期許容引き上げ荷重（N/㎡）、`-ProcessId`、`-TimeoutSeconds` | `RoofingSpec`・`UpliftCapacity` |
 | `Set-HkzFoundationSpec` | `-ShearRebarTie`: `フックあり`・`ユニット鉄筋等`・`設計者判断`・`フックなし`、`-ProcessId`、`-TimeoutSeconds` | `ShearRebarTie` |
-| `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
+| `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
+| `Invoke-HkzBeamCalc` | `-ResetManualDepth`（手入力の梁せいをリセット。省略すると残す）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Total`・`NG`・`OverRatio`（検定結果一覧の件数。一覧が無いデータでは空）・`ManualDepth`・`Title` |
+| `Export-HkzBeamReport` | `-Path`: .pdf の絶対パス、`-Report`: `計算書`（既定）・`計算結果一覧表`、`-All`（計算書を「すべて印刷」で）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length` |
+| `Invoke-HkzAllowableStressCalc` | `-CautionsChecked`（「設計者にて注意項目を確認済」をオンにする）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Errors`・`Cautions`（入力不備チェックの件数）・`Total`・`NG`・`OverRatio`・`Title` |
+| `Export-HkzAllowableStressReport` | `-Path`: .pdf の絶対パス、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length` |
 | `Close-HkzProject` | `-DiscardChanges`、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `ProcessId` |
 | `Save-HkzProject` | `-Path`: 名前を付けて保存するときの .HK5 の絶対パス（省略すると開いたファイルに上書き保存）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `Path`・`Title` |
 | `Export-HkzIfc` | `-Path`: .ifc の絶対パス（フォルダは既存）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Path`・`Length` |
@@ -28,6 +32,10 @@ Export-HkzReport C:\work\out\ecc.pdf -Calculation 偏心率
 Export-HkzPermitReport C:\work\out\permit.pdf      # 確認申請の計算書（壁量・金物・柱の小径など）をまとめて
 Export-HkzIfc C:\work\out\model.ifc                 # Vectorworks などに読み込む IFC2x3
 Save-HkzProject                                     # 開いたファイルに上書き保存
+Invoke-HkzBeamCalc                                  # 梁せい計算。NG の件数を返す
+Export-HkzBeamReport C:\work\out\beam.pdf           # 梁せい計算書（荷重負担図と計算表のみ）。約 5 分
+Invoke-HkzAllowableStressCalc                       # 許容応力度計算。入力不備があれば例外
+Export-HkzAllowableStressReport C:\work\out\stress.pdf   # 計算書。約 6 分
 Import-HkzIfc C:\work\box.ifc -DiscardChanges       # 約 25 秒。新しいデータに読み込む
 Import-HkzIfc C:\work\box2.ifc -Storeys 2 -DiscardChanges
 Save-HkzProject C:\HomesKZ\Data\box2.HK5             # 読み込んだデータを保存する（フォルダは下記）
@@ -155,10 +163,27 @@ IFC から読み込んだだけのデータで「入力不備チェック」に�
 | `Set-HkzFoundationSpec` | 基礎伏図（686,199）→［基礎 仕様設定］ | 「基礎梁のせん断補強筋と主筋の緊結」のラジオを選び、MSAA の状態で確かめる。フックありでは、基礎梁幅についての注意（「［基礎梁のせん断補強筋と主筋の緊結］が…」）を OK で閉じる | 基礎梁のせん断補強筋と主筋の緊結が未設定 |
 | `Invoke-HkzAutoInput 構造区画` | 構造区画（110×61、567,267）→［全自動］ | 「構造区画を全て削除して自動で構造区画を作成します。」OK →「構造区画自動入力 条件設定」OK（条件はそのまま）。**今の構造区画は全て消える** | （基礎伏図の自動入力の前提） |
 | `Invoke-HkzAutoInput 基礎伏図` | 基礎伏図 →［全自動］ | 「アンカーボルト自動配置設定」［実行］→「「基礎伏図」を自動入力しました。」OK →「伏図配置チェック結果－基礎伏図」［閉じる］。構造区画が無いと HomesKZ2 のメッセージを例外にする | 基礎梁が入力されていない・べた基礎の底盤が存在しない |
+| `Invoke-HkzAutoInput 梁伏図` | 2階床伏図（110×61、567,465）→［全自動］ | 「全自動入力」OK（条件はそのまま）→「「…伏図」を自動入力しました。」を伏図ごとに OK →「伏図配置チェック結果－…」［閉じる］。構造区画の後に | 梁・桁が入力されていない |
 
 - 部位の名前は画面の見出しのラベルです（空白・改行は無視します）: 屋根・軒天・天井・外壁・床・間仕切壁・外部袖壁・バルコニー腰壁・バルコニー床・ﾊﾞﾙｺﾆｰ/ｵｰﾊﾞｰﾊﾝｸﾞ軒天。「床・小屋裏収納床」の行は、見出しが「床」と「小屋裏収納床」の 2 つのラベルに分かれているので「床」を指定します（Ver.5.16A の 4 回目の確認）。見出しが無ければ、一覧のある見出しを例外に書きます。荷重パターンは一覧の項目そのもので（例「屋根（瓦）」「天井(石膏ボード）」。半角と全角の括弧が混ざる）、無ければ一覧を例外に書きます。
 - 入れた後、OK の前に各欄を読み直します（選び直しは 3 回まで）。指定しなかった欄は変えません。
-- まだ入れられないもの: 軒桁・胴差の梁せい最低値（「樹種・断面寸法（全体）」は描画されたパネルで、欄を読めない）、耐力壁・梁・桁（IFC読込設定の表で行の種類を区別できない）。どの入力不備が残っているかも、表が描画されていて読めません。
+- 軒桁・胴差の梁せい最低値は、コマンドでは入れられません（「樹種・断面寸法（全体）」は描画されたパネルで、欄を読めない）。HomesKZ2 で一度、値の入った物件の「樹種・断面寸法（全体）」で「現在の設定を既定値とする」をオンにして OK すると、その後に作る新しいデータ（IFC 読込を含む）に既定値が入り、この不備は出ません（survey-results.md 13）。既定値は `C:\HomesKZ\Def2\` に保存されます。
+- まだ入れられないもの: 耐力壁（IFC読込設定の表で一般壁を耐力壁にしても、不備の件数は減らなかった）。どの入力不備が残っているかは、表が描画されていて読めません（件数だけ読める）。
+
+## 梁せい計算と許容応力度計算
+
+計算と帳票のコマンドです（#16・#17）。判定は、描画された表ではなく「検定結果一覧」の件数のラベル（「全検定項目」「NG項目のみ」「検定比」の下）から読みます。NG の件数が 0 なら全ての検定が OK です。どの検定が NG かは PDF で確かめます（[設計](design.md#計算結果の扱い)）。
+
+| コマンド | 画面 | 操作 |
+| --- | --- | --- |
+| `Invoke-HkzBeamCalc` | 伏図 梁せい算定の 2階床伏図（110×49、429,365）→［梁せい計算］→ 窓「梁せい計算」 | ［梁せい計算実行］→「手入力値の処理選択」（出たとき）［手入力値を残す］か［手入力値をリセット］→「梁せい計算が終了しました。」OK →［検定結果一覧］（あれば）の件数を読んで閉じる →「梁せい計算」を閉じる。メニューの画像ボタン「梁せい計算」は押すだけで計算が始まるので使わない。梁せい計算は基礎・許容応力度計算の結果を未計算に戻す |
+| `Export-HkzBeamReport 計算書` | 同じ画面 →［伏図・計算書 印刷］→［梁せい計算書 一括印刷］ | 「梁せい計算結果一括印刷」の左（荷重負担図と計算表のみ）か右（`-All`、すべて）の［PDF出力］→「…一括印刷を行います。」OK → 保存の画面 →「一括印刷を完了しました。」OK（203 枚で約 5 分） |
+| `Export-HkzBeamReport 計算結果一覧表` | 同じ画面 →［伏図・計算書 印刷］→［梁せい計算条件・計算結果一覧表］ | 印刷プレビューに PDF のボタンが無いので、ツールバーの Print（UI Automation の Invoke）→「印刷」でプリンター「Microsoft Print to PDF」を選んで OK →「印刷結果を名前を付けて保存」→ 進み具合の窓「印刷 - …」が消え、ファイルが PDF として完成するまで待つ（メッセージは出ない）→ プレビューを閉じる。Windows の「Microsoft Print to PDF」が要る |
+| `Invoke-HkzAllowableStressCalc` | 許容応力度計算（110×62、686,398）→［計算実行］ | 「許容応力度計算　入力不備チェック」の【不備】【注意】の件数を読む。不備があれば例外。注意があって「設計者にて注意項目を確認済」がオフなら、`-CautionsChecked` が無ければ例外（設計者の判断なので自動ではオンにしない）→［ 再計算］→「…該当箇所を確認しますか？」に［いいえ］→「検定結果」［閉じる］→［検定結果一覧］の件数を読んで閉じる |
+| `Export-HkzAllowableStressReport` | 同じ画面 →［計算書印刷］ | 途中のメッセージに［印刷に進む］・［閉じる］（基礎梁開口部の注意）・OK（ＮＧのため認定番号を表記しない）・［いいえ(&N)］（設計者情報が未設定）で答え、「許容応力度計算が未計算です。」などは例外 →「計算書印刷」の［PDF出力］（章・設定は画面のまま）→ 保存の画面 →「PDFファイルを出力しました。」（467 ページで約 6 分） |
+
+- 梁せいの「検定結果一覧」と許容応力度計算の「検定結果一覧」は同じタイトル・同じ大きさの窓です。
+- PDF を出力すると、HomesKZ2 が既定のビューアで PDF を開きます（他のアプリなので、そのままにします）。
 
 ## `Save-HkzProject`
 
