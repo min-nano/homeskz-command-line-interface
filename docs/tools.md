@@ -1,6 +1,6 @@
 ﻿# コマンド
 
-`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。手順は Ver.5.16A（表示倍率 100 %）で調べたものです（[実機の調査の結果](survey-results.md)）。全てのコマンドを `scripts/e2e-vm.ps1` で確認しました（2026-12-12、14 手順）。ただし、その後に追加した `-Calculation 柱小径`・`Export-HkzPermitReport` と許容応力度計算の入力のコマンド（`Set-HkzLoadSetting`・`Set-HkzExternalForce`・`Set-HkzRoofSetting`・`Set-HkzFoundationSpec`・`Invoke-HkzAutoInput`）は、調べた手順から実装しただけで、まだ確認していません。
+`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。手順は Ver.5.16A（表示倍率 100 %）で調べたものです（[実機の調査の結果](survey-results.md)）。全てのコマンドを `scripts/e2e-vm.ps1` で確認しました（2026-12-12、23 手順。`-Calculation 柱小径`・`Export-HkzPermitReport`・許容応力度計算の入力のコマンドを含む）。
 
 | コマンド | 引数 | 結果 |
 | --- | --- | --- |
