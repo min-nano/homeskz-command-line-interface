@@ -54,6 +54,7 @@
 | `Set-HkzFileName` | ファイルの選択画面のファイル名を入れる |
 | `Set-HkzTableChoice` | 独自に描画された表の行の値を選ぶ |
 | `Get-HkzMessage` | 表示されているメッセージを読む |
+| `Close-HkzMessage`・`Clear-HkzStaleMessage` | メッセージを閉じる（直後に出た同じメッセージも閉じる）・前のコマンドから残った完了の知らせを閉じる |
 
 ## 安全性
 

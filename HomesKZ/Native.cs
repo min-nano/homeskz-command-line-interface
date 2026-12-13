@@ -108,6 +108,20 @@ public static class Native {
     public static bool InvokeWithin(System.Windows.Automation.InvokePattern p, int ms) {
         return Within(() => p.Invoke(), ms);
     }
+    // Invokes (UI Automation) the descendant of a window named name that can be
+    // invoked, such as a button of a WinForms tool strip (not a window of its
+    // own, so Win32 and MSAA do not see it). False if there is none; the Invoke
+    // is waited for at most ms as in Within.
+    public static bool InvokeNamed(IntPtr h, string name, int ms) {
+        var AE = System.Windows.Automation.AutomationElement.FromHandle(h);
+        var e = AE.FindFirst(System.Windows.Automation.TreeScope.Descendants, new System.Windows.Automation.AndCondition(
+            new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.NameProperty, name),
+            new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.IsInvokePatternAvailableProperty, true)));
+        if (e == null) return false;
+        var p = (System.Windows.Automation.InvokePattern)e.GetCurrentPattern(System.Windows.Automation.InvokePattern.Pattern);
+        Within(() => p.Invoke(), ms);
+        return true;
+    }
 
     static bool IsEdit(string c) { c = c.ToUpperInvariant(); return c == "EDIT" || c.Contains(".EDIT."); }
     static bool IsCombo(string c) { return c.ToUpperInvariant().Contains("COMBOBOX"); }

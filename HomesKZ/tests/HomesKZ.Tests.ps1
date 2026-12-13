@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Close-HkzProject', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzAutoInput', 'Invoke-HkzCalc', 'Open-HkzProject', 'Save-HkzProject', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting')
+            Should -Be @('Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Save-HkzProject', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting')
     }
 
     It 'has a valid manifest' {
@@ -127,6 +127,7 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzRoofSetting'; params = @{ RoofingSpec = 'test'; UpliftCapacity = 2000 } }
         @{ name = 'Set-HkzFoundationSpec'; params = @{ ShearRebarTie = 'フックあり' } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '構造区画' } }
+        @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図' } }
     ) {
         { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
     }
@@ -145,6 +146,35 @@ Describe 'input of 許容応力度計算' {
 
     It 'never shows the input screens with a text button' {
         & $script:Module { @($script:InputScreens.Values | Where-Object { $_.Button }).Count } | Should -Be 0
+    }
+}
+
+Describe '梁せい計算 and 許容応力度計算' {
+    It '<name> fails without a HomesKZ2 main window' -ForEach @(
+        @{ name = 'Invoke-HkzBeamCalc'; file = $null; params = @{} }
+        @{ name = 'Invoke-HkzAllowableStressCalc'; file = $null; params = @{ CautionsChecked = $true } }
+        @{ name = 'Export-HkzBeamReport'; file = 'beam.pdf'; params = @{} }
+        @{ name = 'Export-HkzBeamReport'; file = 'list.pdf'; params = @{ Report = '計算結果一覧表' } }
+        @{ name = 'Export-HkzAllowableStressReport'; file = 'stress.pdf'; params = @{} }
+    ) {
+        if ($file) { $params['Path'] = Join-Path $TestDrive $file }
+        { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It '<name> rejects the path <path>' -ForEach @(
+        @{ name = 'Export-HkzBeamReport'; path = 'beam.pdf' }
+        @{ name = 'Export-HkzBeamReport'; path = 'C:\no\such\folder\beam.pdf' }
+        @{ name = 'Export-HkzAllowableStressReport'; path = 'C:\a\b.ifc' }
+    ) {
+        { & $name -Path $path -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'rejects -All with 計算結果一覧表' {
+        { Export-HkzBeamReport -Path (Join-Path $TestDrive 'beam.pdf') -Report 計算結果一覧表 -All -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'does not show the beam screen with a text button' {
+        & $script:Module { $script:BeamScreen.Button } | Should -BeNullOrEmpty
     }
 }
 
@@ -292,6 +322,68 @@ Describe 'window lookup' {
 
     It 'gives up after the timeout and says so' {
         { & $script:Module { Wait-HkzWindow -Title 'no such window' -TimeoutSeconds 1 } } | Should -Throw '*no HomesKZ2 window with title*'
+    }
+}
+
+# The handling of HomesKZ2's messages, with the window helpers mocked.
+Describe 'messages' {
+    BeforeAll {
+        $script:Pressed = [System.Collections.ArrayList]::new()
+        & $script:Module { $script:RepeatWaitMs = 600 }
+        Mock -ModuleName HomesKZ Get-HkzChild { [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.BUTTON.app.0'; Enabled = $true; Text = 'OK' } }
+        Mock -ModuleName HomesKZ Invoke-HkzButton { [void]$script:Pressed.Add("$($Window.Hwnd) $Name") }
+        function New-Message([int]$Hwnd, [string]$Text, [string]$Title = 'ホームズ君「構造EX」') {
+            [pscustomobject]@{ Hwnd = [IntPtr]$Hwnd; Title = $Title; ProcessId = 1; Text = $Text }
+        }
+    }
+    AfterAll { & $script:Module { $script:RepeatWaitMs = 3000 } }
+    BeforeEach { $script:Pressed.Clear(); $script:Shown = 0 }
+
+    It 'closes the same message shown again after OK' {
+        Mock -ModuleName HomesKZ Get-HkzMessage { $script:Shown++; if ($script:Shown -le 2) { New-Message (100 + $script:Shown) '一括印刷を完了しました。' } }
+        & $script:Module { param($m) Close-HkzMessage $m } (New-Message 100 '一括印刷を完了しました。')
+        @($script:Pressed) | Should -Be @('100 OK', '101 OK', '102 OK')
+    }
+
+    It 'leaves another message shown after OK' {
+        Mock -ModuleName HomesKZ Get-HkzMessage { New-Message 200 '許容応力度計算が未計算です。' }
+        & $script:Module { param($m) Close-HkzMessage $m } (New-Message 100 '一括印刷を完了しました。')
+        @($script:Pressed) | Should -Be @('100 OK')
+    }
+
+    It 'does not wait for a repeat of a message without its text' {
+        Mock -ModuleName HomesKZ Get-HkzMessage { New-Message 101 '' }
+        & $script:Module { Close-HkzMessage ([pscustomobject]@{ Hwnd = [IntPtr]100; Title = 'ホームズ君' }) }
+        @($script:Pressed) | Should -Be @('100 OK')
+        Should -Invoke -ModuleName HomesKZ Get-HkzMessage -Times 0 -Exactly
+    }
+
+    It 'closes and leaves out 一括印刷を完了しました left from before, unless asked for it' {
+        Mock -ModuleName HomesKZ Get-HkzTopWindow {
+            [pscustomobject]@{ Hwnd = [IntPtr]7; Title = 'ホームズ君「構造EX」'; ProcessId = 1 }
+            [pscustomobject]@{ Hwnd = [IntPtr]8; Title = 'ホームズ君'; ProcessId = 1 }
+        }
+        Mock -ModuleName HomesKZ Get-HkzChild {
+            $text = if ([int]$Hwnd -eq 7) { '一括印刷を完了しました。' } else { '許容応力度計算が未計算です。' }
+            [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.STATIC.app.0'; Enabled = $true; Text = $text }
+            [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.BUTTON.app.0'; Enabled = $true; Text = 'OK' }
+        }
+        @(& $script:Module { Get-HkzMessage 1 } | ForEach-Object Text) | Should -Be @('許容応力度計算が未計算です。')
+        @($script:Pressed) | Should -Be @('7 OK')
+        $script:Pressed.Clear()
+        @(& $script:Module { Get-HkzMessage 1 -IncludeRepeated }).Count | Should -Be 2
+        @($script:Pressed).Count | Should -Be 0
+    }
+
+    It 'closes a completion notice left from before, and no other message' {
+        Mock -ModuleName HomesKZ Get-HkzMessage {
+            if ($script:Shown++ -eq 0) {
+                New-Message 7 '一括印刷を完了しました。'
+                New-Message 8 '許容応力度計算が未計算です。'
+            }
+        }
+        & $script:Module { Clear-HkzStaleMessage 1 }
+        @($script:Pressed) | Should -Be @('7 OK')
     }
 }
 
