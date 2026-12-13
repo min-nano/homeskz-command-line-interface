@@ -325,6 +325,68 @@ Describe 'window lookup' {
     }
 }
 
+# The handling of HomesKZ2's messages, with the window helpers mocked.
+Describe 'messages' {
+    BeforeAll {
+        $script:Pressed = [System.Collections.ArrayList]::new()
+        & $script:Module { $script:RepeatWaitMs = 600 }
+        Mock -ModuleName HomesKZ Get-HkzChild { [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.BUTTON.app.0'; Enabled = $true; Text = 'OK' } }
+        Mock -ModuleName HomesKZ Invoke-HkzButton { [void]$script:Pressed.Add("$($Window.Hwnd) $Name") }
+        function New-Message([int]$Hwnd, [string]$Text, [string]$Title = 'ホームズ君「構造EX」') {
+            [pscustomobject]@{ Hwnd = [IntPtr]$Hwnd; Title = $Title; ProcessId = 1; Text = $Text }
+        }
+    }
+    AfterAll { & $script:Module { $script:RepeatWaitMs = 3000 } }
+    BeforeEach { $script:Pressed.Clear(); $script:Shown = 0 }
+
+    It 'closes the same message shown again after OK' {
+        Mock -ModuleName HomesKZ Get-HkzMessage { $script:Shown++; if ($script:Shown -le 2) { New-Message (100 + $script:Shown) '一括印刷を完了しました。' } }
+        & $script:Module { param($m) Close-HkzMessage $m } (New-Message 100 '一括印刷を完了しました。')
+        @($script:Pressed) | Should -Be @('100 OK', '101 OK', '102 OK')
+    }
+
+    It 'leaves another message shown after OK' {
+        Mock -ModuleName HomesKZ Get-HkzMessage { New-Message 200 '許容応力度計算が未計算です。' }
+        & $script:Module { param($m) Close-HkzMessage $m } (New-Message 100 '一括印刷を完了しました。')
+        @($script:Pressed) | Should -Be @('100 OK')
+    }
+
+    It 'does not wait for a repeat of a message without its text' {
+        Mock -ModuleName HomesKZ Get-HkzMessage { New-Message 101 '' }
+        & $script:Module { Close-HkzMessage ([pscustomobject]@{ Hwnd = [IntPtr]100; Title = 'ホームズ君' }) }
+        @($script:Pressed) | Should -Be @('100 OK')
+        Should -Invoke -ModuleName HomesKZ Get-HkzMessage -Times 0 -Exactly
+    }
+
+    It 'closes and leaves out 一括印刷を完了しました left from before, unless asked for it' {
+        Mock -ModuleName HomesKZ Get-HkzTopWindow {
+            [pscustomobject]@{ Hwnd = [IntPtr]7; Title = 'ホームズ君「構造EX」'; ProcessId = 1 }
+            [pscustomobject]@{ Hwnd = [IntPtr]8; Title = 'ホームズ君'; ProcessId = 1 }
+        }
+        Mock -ModuleName HomesKZ Get-HkzChild {
+            $text = if ([int]$Hwnd -eq 7) { '一括印刷を完了しました。' } else { '許容応力度計算が未計算です。' }
+            [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.STATIC.app.0'; Enabled = $true; Text = $text }
+            [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.BUTTON.app.0'; Enabled = $true; Text = 'OK' }
+        }
+        @(& $script:Module { Get-HkzMessage 1 } | ForEach-Object Text) | Should -Be @('許容応力度計算が未計算です。')
+        @($script:Pressed) | Should -Be @('7 OK')
+        $script:Pressed.Clear()
+        @(& $script:Module { Get-HkzMessage 1 -IncludeRepeated }).Count | Should -Be 2
+        @($script:Pressed).Count | Should -Be 0
+    }
+
+    It 'closes a completion notice left from before, and no other message' {
+        Mock -ModuleName HomesKZ Get-HkzMessage {
+            if ($script:Shown++ -eq 0) {
+                New-Message 7 '一括印刷を完了しました。'
+                New-Message 8 '許容応力度計算が未計算です。'
+            }
+        }
+        & $script:Module { Clear-HkzStaleMessage 1 }
+        @($script:Pressed) | Should -Be @('7 OK')
+    }
+}
+
 # The Win32 helpers on a WinForms form of the test (the same kind of windows as
 # HomesKZ2's dialogs): labels and fields are created in reverse order, as there.
 Describe 'Native' {

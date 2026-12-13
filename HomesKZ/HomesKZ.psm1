@@ -428,11 +428,26 @@ function Read-HkzTableRow($Ctx) {
     }
 }
 
+# The notices that HomesKZ2 shows again later, after they were closed with OK
+# (Ver.5.16A: 「一括印刷を完了しました。」 of 梁せい計算書 comes again in later
+# steps). Only Save-HkzPdf waits for one; Get-HkzMessage closes the others.
+$script:RepeatedNotices = @('一括印刷を完了しました。')
+
 # The message boxes of HomesKZ2 shown now (title 「ホームズ君「構造EX」」 or
-# 「ホームズ君」), with their whole text.
-function Get-HkzMessage([int]$ProcessId) {
+# 「ホームズ君」), with their whole text. A notice of $script:RepeatedNotices with
+# the button OK only is closed and left out, so that a command does not take
+# one left from an earlier command for its own message, unless -IncludeRepeated.
+function Get-HkzMessage([int]$ProcessId, [switch]$IncludeRepeated) {
     foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title -ceq 'ホームズ君「構造EX」' -or $_.Title -ceq 'ホームズ君' })) {
         $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
+        if (-not $IncludeRepeated -and @($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0) {
+            $buttons = @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
+            if ($buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
+                Write-Verbose "closing a notice left from before: $text"
+                try { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title }) 'OK' } catch { Write-Verbose "could not close the notice: $_" }
+                continue
+            }
+        }
         [pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title; ProcessId = $w.ProcessId; Text = $text }
     }
 }
@@ -440,15 +455,68 @@ function Get-HkzMessage([int]$ProcessId) {
 # Closes a message of Get-HkzMessage with the button that changes the least:
 # OK, else キャンセル, else いいえ(&N). Best effort: never throws, so that the
 # caller can throw the message's own text.
+# HomesKZ2 can show the same OK-only message again in a new window right after
+# it was closed (Ver.5.16A: 「一括印刷を完了しました。」 of 梁せい計算書, also
+# others). So after OK, a message with the same title and text that comes within
+# $script:RepeatWaitMs is closed too (Close-HkzRepeatedMessage), so that the next
+# command does not take it for its own message.
 function Close-HkzMessage($Message) {
     $buttons = @(Get-HkzChild $Message.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
     foreach ($name in @('OK', 'キャンセル', 'いいえ(&N)', 'いいえ')) {
         if ($buttons -ccontains $name) {
-            try { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $Message.Hwnd; Title = $Message.Title }) $name } catch { Write-Verbose "could not close the message: $_" }
+            try { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $Message.Hwnd; Title = $Message.Title }) $name } catch { Write-Verbose "could not close the message: $_"; return }
+            # Callers also pass @{ Hwnd; Title } only (Set-StrictMode: no Text then).
+            if ($name -ceq 'OK' -and $Message.PSObject.Properties['Text'] -and $Message.PSObject.Properties['ProcessId']) {
+                Close-HkzRepeatedMessage $Message
+            }
             return
         }
     }
     Write-Verbose "the message has none of OK, キャンセル, いいえ: $($buttons -join ', ')"
+}
+
+# How long to watch for the same message again after it was closed with OK.
+$script:RepeatWaitMs = 3000
+# The most repeats of one message that are closed: HomesKZ2 has not shown more than one.
+$script:RepeatMax = 5
+
+# Closes the messages with the same title and text as $Message (just closed with
+# OK) that HomesKZ2 shows again within $script:RepeatWaitMs of the last close,
+# with OK only. Best effort: never throws.
+function Close-HkzRepeatedMessage($Message) {
+    if (-not $Message.Text) { return }
+    $closed = 0
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($script:RepeatWaitMs)
+    while ([DateTime]::UtcNow -lt $deadline -and $closed -lt $script:RepeatMax) {
+        Start-Sleep -Milliseconds 250
+        $again = @(Get-HkzMessage $Message.ProcessId -IncludeRepeated | Where-Object { $_.Title -ceq $Message.Title -and $_.Text -ceq $Message.Text })
+        if ($again.Count -eq 0) { continue }
+        $buttons = @(Get-HkzChild $again[0].Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
+        if (-not ($buttons -ccontains 'OK')) { Write-Verbose "the same message again, without OK: $($buttons -join ', ')"; return }
+        try { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $again[0].Hwnd; Title = $again[0].Title }) 'OK' } catch { Write-Verbose "could not close the repeated message: $_"; return }
+        $closed++
+        Write-Verbose "closed the same message again ($closed): $($Message.Text)"
+        $deadline = [DateTime]::UtcNow.AddMilliseconds($script:RepeatWaitMs)
+    }
+}
+
+# The starts of the notices of HomesKZ2 that only tell that an output is done
+# (OK only). One left from an earlier command (Close-HkzRepeatedMessage did not
+# wait long enough) is closed before a command starts (Clear-HkzStaleMessage).
+$script:CompletionNotices = @('一括印刷を完了しました。', 'PDFファイルを出力しました。', 'IFCファイルの出力が完了しました。')
+
+# Closes the completion notices ($script:CompletionNotices) that HomesKZ2 shows
+# now with the button OK only, so that a command does not take them for an error
+# of its own. Other messages are left: the command throws with their text.
+function Clear-HkzStaleMessage([int]$ProcessId) {
+    foreach ($m in @(Get-HkzMessage $ProcessId -IncludeRepeated)) {
+        $notice = @($script:CompletionNotices | Where-Object { $m.Text.StartsWith($_, [StringComparison]::Ordinal) })
+        if ($notice.Count -eq 0) { continue }
+        $buttons = @(Get-HkzChild $m.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
+        if ($buttons.Count -ne 1 -or $buttons[0] -cne 'OK') { continue }
+        Write-Verbose "closing a notice left from before: $($m.Text)"
+        Close-HkzMessage $m
+    }
 }
 
 # Sets the file name of a common file dialog (open or save) to $Path: the edit
@@ -466,6 +534,7 @@ function Set-HkzFileName($Window, [string]$Path) {
 # Shows the menu screen of the main window (the first screen after a project is
 # opened): from an input screen with ［メニュー］. Returns the main window.
 function Enter-HkzMenuScreen($Main, [int]$TimeoutSeconds) {
+    Clear-HkzStaleMessage $Main.ProcessId
     $hasMenuButton = { param($w) @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq 'メニュー' }).Count -gt 0 }
     if (-not (& $hasMenuButton $Main)) { return $Main }
     $null = Invoke-HkzButton $Main 'メニュー'
@@ -507,6 +576,7 @@ function Get-HkzButtonStarting($W, [string]$Start) {
 # Throws with the text of a message HomesKZ2 shows instead (such as conditions
 # that are not set yet). Returns the main window.
 function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
+    Clear-HkzStaleMessage $Main.ProcessId
     # Set-StrictMode: the keys HasLabel and Radio are optional.
     $labels = @(if ($Calc.ContainsKey('HasLabel')) { $Calc.HasLabel | Where-Object { $_ } })
     $radioText = if ($Calc.ContainsKey('Radio')) { $Calc.Radio } else { $null }
@@ -1117,7 +1187,7 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     while ($true) {
         if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the PDF was not written within $TimeoutSeconds s") }
         Start-Sleep -Milliseconds 500
-        $msg = @(Get-HkzMessage $ProcId)
+        $msg = @(Get-HkzMessage $ProcId -IncludeRepeated:([bool]$Done))
         if ($msg.Count -eq 0) { continue }
         $text = $msg[0].Text
         Close-HkzMessage $msg[0]
@@ -2150,6 +2220,7 @@ function Save-HkzProject {
     try {
         $main = Get-HkzMainWindow $ProcessId
         $procId = $main.ProcessId
+        Clear-HkzStaleMessage $procId
         # The title names the file (「… - [s1.HK5]」); data read from IFC or new has none.
         if (-not $Path -and $main.Title -notmatch '\.HK5\]') { throw (New-Object System.ArgumentException "The data has no project file yet ('$($main.Title)'): give -Path.") }
         if (-not (Invoke-HkzMenu $main 'ファイル(F)', '名前を付けて保存(A)')) { Write-Verbose '名前を付けて保存 opened a dialog' }
