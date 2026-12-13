@@ -1193,6 +1193,9 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
         Close-HkzMessage $msg[0]
         if ($Done) {
             if (-not $text.StartsWith($Done, [StringComparison]::Ordinal)) { throw (New-HkzError "HomesKZ2 says: $text") }
+            # $Done does not name the file: one shown again from an earlier
+            # output (Get-HkzMessage) comes before the file is whole. Wait on.
+            if ((Test-HkzPdfFile $Path) -lt 0) { Write-Verbose "'$text' before the PDF is whole: waiting on"; continue }
             break
         }
         if (-not $text.StartsWith('PDFファイルを出力しました。')) { throw (New-HkzError "HomesKZ2 says: $text") }

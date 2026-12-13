@@ -1,6 +1,6 @@
 ﻿# コマンド
 
-`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。手順は Ver.5.16A（表示倍率 100 %）で調べたものです（[実機の調査の結果](survey-results.md)）。全てのコマンドを `scripts/e2e-vm.ps1` で確認しました（2026-12-12、23 手順。`-Calculation 柱小径`・`Export-HkzPermitReport`・許容応力度計算の入力のコマンドを含む）。ただし、その後に追加した `Invoke-HkzBeamCalc`・`Export-HkzBeamReport`・`Invoke-HkzAllowableStressCalc`・`Export-HkzAllowableStressReport`・`Invoke-HkzAutoInput 梁伏図` は、調べた手順（[実機の調査の結果](survey-results.md) 11〜13）から実装しただけで、まだ確認していません。
+`Import-Module .\HomesKZ` で読み込みます。Windows PowerShell 5.1 で、HomesKZ2 を操作するデスクトップのセッションから実行してください。失敗したときは例外を投げます。手順は Ver.5.16A（表示倍率 100 %）で調べたものです（[実機の調査の結果](survey-results.md)）。全てのコマンドを `scripts/e2e-vm.ps1` で確認しました（2026-12-13、31 手順。梁せい計算・許容応力度計算の計算と帳票、`Invoke-HkzAutoInput 梁伏図` を含む）。
 
 | コマンド | 引数 | 結果 |
 | --- | --- | --- |
