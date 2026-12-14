@@ -2121,7 +2121,8 @@ function Export-HkzAllowableStressReport {
                 $press = $null
                 if ($buttons -ccontains '印刷に進む') { $press = '印刷に進む' }
                 elseif ($text.Contains('設計者情報が未設定です。')) { $press = 'いいえ(&N)' }
-                elseif ($text.Contains('プログラム認定番号は表記されません。')) { $press = 'OK' }
+                # 「…プログラム認定番号は表記されません。」, 「平面不整形建築物の計算は…計算書に認定番号は表記されません。」
+                elseif ($text.Contains('認定番号は表記されません。')) { $press = 'OK' }
                 elseif ($text.Contains('基礎梁開口部') -and $buttons -ccontains '閉じる') { $press = '閉じる' }
                 if ($press) { Write-Verbose "$text -> $press"; $null = Invoke-HkzButton $w $press; break }
             }
