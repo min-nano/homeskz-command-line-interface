@@ -1892,6 +1892,13 @@ function Export-HkzBeamReport {
                 $confirm = @(Find-HkzWindowWithText $procId '一括印刷を行います。')
                 if ($confirm.Count -gt 0) { Write-Verbose (Get-HkzWindowText $confirm[0]); $null = Invoke-HkzButton $confirm[0] 'OK'; break }
                 $msg = @(Get-HkzMessage $procId)
+                # 「設計者情報が未設定です。設定を行いますか？」: いいえ, and go on.
+                if ($msg.Count -gt 0 -and $msg[0].Text.Contains('設計者情報が未設定です。')) {
+                    Write-Verbose "$($msg[0].Text) -> いいえ"
+                    $null = Invoke-HkzButton (Get-HkzTopWindow -ProcessId $procId | Where-Object { $_.Hwnd -eq $msg[0].Hwnd } | Select-Object -First 1) 'いいえ(&N)'
+                    Start-Sleep -Milliseconds 300
+                    continue
+                }
                 if ($msg.Count -gt 0) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
                 if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "no confirmation of 一括印刷 within $TimeoutSeconds s") }
                 Start-Sleep -Milliseconds 300
