@@ -92,24 +92,26 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
             if (@(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.StartsWith($Label, [StringComparison]::Ordinal) }).Count -gt 0) { return $w }
         }
         # A message whose labels contain a key of $Answer: press the button
-        # given for it, and go on waiting.
-        if ($Answer.Count -gt 0) {
+        # given for it, and go on waiting. One of $Decline: press its button
+        # (one that stops the work), then throw with its text. Only a window
+        # that has that button enabled (not the main window, nor one that is
+        # closing); a press that fails is tried again on the next turn.
+        if ($Answer.Count -gt 0 -or $Decline.Count -gt 0) {
             foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId)) {
-                $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ') -replace '\s+', ' '
+                $kids = @(Get-HkzChild $w.Hwnd)
+                $text = (@($kids | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ') -replace '\s+', ' '
+                $buttons = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
                 foreach ($t in $Answer.Keys) {
-                    if ($text.Contains($t)) { Write-Verbose "$($text.Trim()) -> $($Answer[$t])"; $null = Invoke-HkzButton $w $Answer[$t]; break }
+                    if ($text.Contains($t) -and $buttons -ccontains $Answer[$t]) {
+                        Write-Verbose "$($text.Trim()) -> $($Answer[$t])"
+                        try { $null = Invoke-HkzButton $w $Answer[$t] } catch { Write-Verbose "could not answer: $_" }
+                        break
+                    }
                 }
-            }
-        }
-        # A message whose labels contain a key of $Decline: press the button
-        # given for it (one that stops the work), then throw with its text.
-        if ($Decline.Count -gt 0) {
-            foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId)) {
-                $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ') -replace '\s+', ' '
                 foreach ($t in $Decline.Keys) {
-                    if ($text.Contains($t)) {
+                    if ($text.Contains($t) -and $buttons -ccontains $Decline[$t]) {
                         Write-Verbose "$($text.Trim()) -> $($Decline[$t])"
-                        $null = Invoke-HkzButton $w $Decline[$t]
+                        try { $null = Invoke-HkzButton $w $Decline[$t] } catch { Write-Verbose "could not answer: $_" }
                         throw (New-HkzError "HomesKZ2 asked '$($text.Trim())' ('$($w.Title)'); answered $($Decline[$t])")
                     }
                 }
@@ -172,6 +174,8 @@ function Find-HkzRetry([scriptblock]$Find) {
 
 # Presses the one visible button whose text is exactly $Name.
 function Invoke-HkzButton($Window, [string]$Name) {
+    # No window would list the buttons of every top-level window (EnumChildWindows of NULL).
+    if (-not $Window -or $Window.Hwnd -eq [IntPtr]::Zero) { throw (New-HkzError "no window to press '$Name' in") }
     $hwnd = Find-HkzRetry {
         $m = @(Get-HkzChild $Window.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq $Name })
         if ($m.Count -eq 0) { throw (New-HkzError "no visible button '$Name' in '$($Window.Title)'") }
@@ -1921,16 +1925,16 @@ function Export-HkzBeamReport {
             while ($true) {
                 $confirm = @(Find-HkzWindowWithText $procId '一括印刷を行います。')
                 if ($confirm.Count -gt 0) { Write-Verbose (Get-HkzWindowText $confirm[0]); $null = Invoke-HkzButton $confirm[0] 'OK'; break }
+                if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "no confirmation of 一括印刷 within $TimeoutSeconds s") }
                 $msg = @(Get-HkzMessage $procId)
                 # 「設計者情報が未設定です。設定を行いますか？」: いいえ, and go on.
                 if ($msg.Count -gt 0 -and $msg[0].Text.Contains('設計者情報が未設定です。')) {
                     Write-Verbose "$($msg[0].Text) -> いいえ"
-                    $null = Invoke-HkzButton (Get-HkzTopWindow -ProcessId $procId | Where-Object { $_.Hwnd -eq $msg[0].Hwnd } | Select-Object -First 1) 'いいえ(&N)'
+                    try { $null = Invoke-HkzButton $msg[0] 'いいえ(&N)' } catch { Write-Verbose "could not answer: $_" }
                     Start-Sleep -Milliseconds 300
                     continue
                 }
                 if ($msg.Count -gt 0) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
-                if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "no confirmation of 一括印刷 within $TimeoutSeconds s") }
                 Start-Sleep -Milliseconds 300
             }
             Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。'

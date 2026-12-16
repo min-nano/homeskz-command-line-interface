@@ -9,7 +9,8 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
    1. Open-HkzProject  -Project (a copy of a project of yours)
    2. Invoke-HkzCalc, Export-HkzReport (壁量計算) into -OutDir
    3. Invoke-HkzCalc, Export-HkzReport -Calculation 偏心率, then 柱小径
-      Export-HkzPermitReport: as it is, then with -Include (3 reports)
+      Export-HkzPermitReport: as it is, then with -Include (3 reports) into a
+      Japanese file name (full-width space and brackets, #28)
       Invoke-HkzBeamCalc, Export-HkzBeamReport (計算結果一覧表, then 計算書: about 5 min)
       Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport (about 6 min)
    4. Export-HkzIfc into -OutDir
@@ -66,7 +67,7 @@ if ($opened) {
     $null = Invoke-Step 'Invoke-HkzCalc 柱小径' { Invoke-HkzCalc -Calculation 柱小径 }
     $null = Invoke-Step 'Export-HkzReport 柱小径' { Export-HkzReport -Calculation 柱小径 -Path (Join-Path $OutDir 'column.pdf') -Force }
     $null = Invoke-Step 'Export-HkzPermitReport' { Export-HkzPermitReport -Path (Join-Path $OutDir 'permit.pdf') -Force }
-    $null = Invoke-Step 'Export-HkzPermitReport -Include' { Export-HkzPermitReport -Path (Join-Path $OutDir 'permit2.pdf') -Include '壁量計算表 兼 耐力壁図', '柱頭柱脚金物算定', '柱の小径' -Force }
+    $null = Invoke-Step 'Export-HkzPermitReport -Include' { Export-HkzPermitReport -Path (Join-Path $OutDir '確認申請　計算書（e2e）.pdf') -Include '壁量計算表 兼 耐力壁図', '柱頭柱脚金物算定', '柱の小径' -Force }
     # 梁せい計算 resets the results of 基礎 and 許容応力度計算: it comes first.
     $null = Invoke-Step 'Invoke-HkzBeamCalc' { Invoke-HkzBeamCalc }
     $null = Invoke-Step 'Export-HkzBeamReport 計算結果一覧表' { Export-HkzBeamReport -Report 計算結果一覧表 -Path (Join-Path $OutDir 'beam-list.pdf') -Force }
