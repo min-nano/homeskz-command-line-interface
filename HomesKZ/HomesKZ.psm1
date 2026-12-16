@@ -83,9 +83,13 @@ function Test-HkzButton($Child) { return ($Child.Visible -and $Child.Class -like
 # Waits until a HomesKZ2 window appears whose title contains $Title and, if
 # given, that shows a label starting with $Label (a message box puts its whole
 # message in one label). Returns the window; throws after the timeout, naming
-# the windows shown then.
-function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$TimeoutSeconds = 60, [string[]]$StopOn = @(), [hashtable]$Answer = @{}, [hashtable]$Decline = @{}) {
+# the windows shown then. With -FailOnMessage, a message box of HomesKZ2
+# (Get-HkzMessage) that is not one of $Answer or $Decline and stays for 2 s is
+# closed (Close-HkzMessage) and thrown at once: left open, the next command's
+# press can make HomesKZ2 fail (「既にモーダルに表示されているフォームは…」).
+function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$TimeoutSeconds = 60, [string[]]$StopOn = @(), [hashtable]$Answer = @{}, [hashtable]$Decline = @{}, [switch]$FailOnMessage) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $seen = @{}   # message window -> turns seen in a row (-FailOnMessage)
     do {
         foreach ($w in @(Get-HkzTopWindow -Title $Title -ProcessId $ProcessId)) {
             if (-not $Label) { return $w }
@@ -117,6 +121,25 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
                     }
                 }
             }
+        }
+        if ($FailOnMessage) {
+            $now = @{}
+            foreach ($m in @(Get-HkzMessage $ProcessId)) {
+                $flat = $m.Text -replace '\s+', ' '
+                $buttons = @(Get-HkzChild $m.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
+                # Not one that can be closed (a notice without buttons, such as one of progress).
+                if (@($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ(&N)', 'いいえ') -ccontains $_ }).Count -eq 0) { continue }
+                # One that the loop above answers (its button is there).
+                $all = $Answer.Clone(); foreach ($k in $Decline.Keys) { $all[$k] = $Decline[$k] }
+                if (@($all.Keys | Where-Object { $flat.Contains($_) -and $buttons -ccontains $all[$_] }).Count -gt 0) { continue }
+                $key = [string]$m.Hwnd
+                $now[$key] = 1 + $(if ($seen.ContainsKey($key)) { $seen[$key] } else { 0 })
+                if ($now[$key] -ge 4) {   # 4 turns of 0.5 s: its text is whole
+                    Close-HkzMessage $m
+                    throw (New-HkzError "HomesKZ2 says: $($m.Text)")
+                }
+            }
+            $seen = $now
         }
         # A window of HomesKZ2 with a label that contains one of $StopOn: throw
         # with its text at once, leaving it for the user to answer.
@@ -1315,7 +1338,7 @@ function Export-HkzReport {
         $null = Invoke-HkzButton $main '印刷'
         # HomesKZ2 may first ask 「設計者情報が未設定です。設定を行いますか？」 (いいえ)
         # and tell that the program's certification number is not printed (OK).
-        $select = Wait-HkzWindow -Title '印刷選択' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $script:ReportNotices
+        $select = Wait-HkzWindow -Title '印刷選択' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $script:ReportNotices -FailOnMessage
         $null = Invoke-HkzButton $select 'PDF出力'
         Save-HkzPdf $Path $procId $TimeoutSeconds
     } finally { Exit-HkzLock $lock }
@@ -1396,7 +1419,7 @@ function Export-HkzPermitReport {
         $print = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -and $_.Text.Trim() -ceq '印刷・PDF' -and $_.Rect[1] -gt $top -and $_.Rect[1] -lt $bottom } | Sort-Object { $_.Rect[1] })
         if ($print.Count -eq 0) { throw (New-HkzError "no button '印刷・PDF' under '▼計算書' in '$($main.Title)'") }
         $null = Invoke-HkzPress $print[0].Hwnd
-        $dialog = Wait-HkzWindow -Title '計算書  印刷・PDF' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $answer -Decline $decline
+        $dialog = Wait-HkzWindow -Title '計算書  印刷・PDF' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $answer -Decline $decline -FailOnMessage
         $close = { try { $null = Invoke-HkzButton $dialog '閉じる' } catch { Write-Verbose "could not close: $_" } }
 
         # The reports: the check boxes (MSAA role 44) but the option 「印刷時刻を表示しない」.
@@ -1926,25 +1949,36 @@ function Export-HkzBeamReport {
             $null = Invoke-HkzPress $pdf[$(if ($All) { 1 } else { 0 })].Hwnd
             # 「入力されている梁の算定結果の一括印刷を行います。n枚の帳票が印刷されます。」: OK.
             $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+            $unread = 0   # turns with a message not answered (its text can come late)
             while ($true) {
                 $confirm = @(Find-HkzWindowWithText $procId '一括印刷を行います。')
                 if ($confirm.Count -gt 0) { Write-Verbose (Get-HkzWindowText $confirm[0]); $null = Invoke-HkzButton $confirm[0] 'OK'; break }
                 if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "no confirmation of 一括印刷 within $TimeoutSeconds s") }
                 $msg = @(Get-HkzMessage $procId)
-                # 「設計者情報が未設定です。設定を行いますか？」: いいえ, and go on.
-                if ($msg.Count -gt 0 -and $msg[0].Text.Contains('設計者情報が未設定です。')) {
-                    Write-Verbose "$($msg[0].Text) -> いいえ"
-                    try { $null = Invoke-HkzButton $msg[0] 'いいえ(&N)' } catch { Write-Verbose "could not answer: $_" }
-                    Start-Sleep -Milliseconds 300
-                    continue
-                }
-                if ($msg.Count -gt 0) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
+                # 「設計者情報が未設定です。設定を行いますか？」: いいえ; 「…認定番号は表記
+                # されません。」: OK ($script:ReportNotices), and go on.
+                if ($msg.Count -gt 0) {
+                    $flat = $msg[0].Text -replace '\s+', ' '
+                    $buttons = @(Get-HkzChild $msg[0].Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
+                    $known = @($script:ReportNotices.Keys | Where-Object { $flat.Contains($_) -and $buttons -ccontains $script:ReportNotices[$_] })
+                    if ($known.Count -gt 0) {
+                        $press = $script:ReportNotices[$known[0]]
+                        Write-Verbose "$($msg[0].Text) -> $press"
+                        try { $null = Invoke-HkzButton $msg[0] $press } catch { Write-Verbose "could not answer: $_" }
+                        $unread = 0
+                        Start-Sleep -Milliseconds 300
+                        continue
+                    }
+                    if (++$unread -ge 7) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }   # 2 s
+                } else { $unread = 0 }
                 Start-Sleep -Milliseconds 300
             }
             Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。'
         } else {
             $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $menu '梁せい計算条件・計算結果一覧表' }).Hwnd
-            $preview = Wait-HkzWindow -Title '印刷プレビュー' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+            # 「性能表示の壁の配置の判定画面が未確認のため、計算書にはプログラム認定番号は
+            # 表記されません。…」 (Ver.5.20): OK, as the other reports.
+            $preview = Wait-HkzWindow -Title '印刷プレビュー' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $script:ReportNotices -FailOnMessage
             try {
                 $null = Find-HkzRetry { if (-not [HomesKZ.Native]::InvokeNamed($preview.Hwnd, 'Print', $script:ActionWaitMs)) { throw (New-HkzError "no button 'Print' in '$($preview.Title)'") } }
                 $print = Wait-HkzExactWindow '印刷' $procId $TimeoutSeconds
