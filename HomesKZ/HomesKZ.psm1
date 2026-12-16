@@ -1939,7 +1939,9 @@ function Export-HkzBeamReport {
         $menu = Wait-HkzWindow -Title '伏図・計算書' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
         if ($Report -eq '計算書') {
             $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $menu '梁せい計算書一括印刷' }).Hwnd
-            $dialog = Wait-HkzExactWindow '梁せい計算結果一括印刷' $procId $TimeoutSeconds
+            # 「…判定画面が未確認のため、計算書にはプログラム認定番号は表記されません。…」
+            # comes first after the judgement of 偏心率 (Ver.5.20): OK.
+            $dialog = Wait-HkzExactWindow '梁せい計算結果一括印刷' $procId $TimeoutSeconds @('認定番号は表記されません。')
             # Two ［PDF出力］: 「荷重負担図と計算表のみ印刷」 on the left, 「すべて印刷」 on the right.
             $pdf = @(Find-HkzRetry {
                     $b = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq 'PDF出力' } | Sort-Object { $_.Rect[0] })
