@@ -109,8 +109,10 @@ jobs:
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$number" -f title="$title" -f body="$body" > /dev/null
             echo "updated #$number"
           else
+            # schedule のイベントには repository が含まれないため、既定のブランチは API で取得する。
+            base="$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)"
             number="$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f body="$body" \
-              -f head="$BRANCH" -f base="${{ github.event.repository.default_branch }}" --jq .number)"
+              -f head="$BRANCH" -f base="$base" --jq .number)"
             echo "opened #$number"
           fi
           echo "::notice::pull request #$number updates the code-review plugin to $LATEST"
