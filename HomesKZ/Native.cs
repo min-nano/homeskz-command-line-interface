@@ -214,17 +214,36 @@ public static class Native {
         return r.ToArray();
     }
     // Chooses the visible item named name of a menu window (MSAA default
-    // action), waited for at most ms as in Within. False if there is no such item.
-    // The lookup runs on the same thread as the action (the MSAA objects of
-    // another process belong to the apartment that got them).
+    // action). False if there is no such item. The lookup and the action run on
+    // one thread (the MSAA objects of another process belong to the apartment
+    // that got them): the lookup is waited for up to 10 s (else a
+    // TimeoutException, and the item is not chosen later), the action up to ms
+    // as in Within (it may open a modal window and not return).
     public static bool MenuChoose(IntPtr h, string name, int ms) {
-        bool found = false;
-        Within(() => {
-            foreach (var kv in MenuItemList(h)) {
-                string n = null; try { n = kv.Key.get_accName(kv.Value); } catch (Exception) { }
-                if (n == name) { found = true; kv.Key.accDoDefaultAction(kv.Value); return; }
+        var searched = new System.Threading.ManualResetEvent(false);
+        bool found = false, cancelled = false; Exception err = null; object gate = new object();
+        var t = new System.Threading.Thread(() => {
+            try {
+                foreach (var kv in MenuItemList(h)) {
+                    string n = null; try { n = kv.Key.get_accName(kv.Value); } catch (Exception) { }
+                    if (n != name) continue;
+                    lock (gate) { if (cancelled) return; found = true; }
+                    searched.Set();
+                    kv.Key.accDoDefaultAction(kv.Value);
+                    return;
+                }
             }
-        }, ms);
+            catch (Exception e) { err = e; }
+            finally { searched.Set(); }
+        });
+        t.IsBackground = true;
+        t.SetApartmentState(System.Threading.ApartmentState.STA);
+        t.Start();
+        if (!searched.WaitOne(10000)) {
+            lock (gate) { if (!found) { cancelled = true; throw new TimeoutException("the menu items could not be read (MSAA) within 10 s"); } }
+        }
+        bool done = t.Join(ms);
+        if (done && err != null) throw err;
         return found;
     }
     [DllImport("user32.dll")] static extern int SetScrollPos(IntPtr h, int bar, int pos, bool redraw);
