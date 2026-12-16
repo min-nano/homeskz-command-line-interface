@@ -4,3 +4,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # 自動レビューの Claude Agent SDK（scripts/review/requirements.txt。推移的な依存も固定している）。
+  # 密接に関係するパッケージ（pydantic と pydantic_core・mcp と mcp-types など）の版が食い違わない
+  # よう、1 つの PR にまとめる。インストールできるかは review.yml の setup ジョブが確認する。
+  # code-review プラグインの commit（scripts/review/plugin.sh）は Dependabot の対象外であり、手動で
+  # 更新する（docs/review.md）。
+  - package-ecosystem: pip
+    directory: /scripts/review
+    schedule:
+      interval: weekly
+    groups:
+      review:
+        patterns: ["*"]
