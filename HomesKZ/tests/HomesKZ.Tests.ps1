@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Save-HkzProject', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting')
+            Should -Be @('Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Save-HkzProject', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting')
     }
 
     It 'has a valid manifest' {
@@ -130,6 +130,8 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzExternalForce'; params = @{ AverageHeight = 3.5 } }
         @{ name = 'Set-HkzRoofSetting'; params = @{ RoofingSpec = 'test'; UpliftCapacity = 2000 } }
         @{ name = 'Set-HkzFoundationSpec'; params = @{ ShearRebarTie = 'フックあり' } }
+        @{ name = 'Set-HkzFoundationSpec'; params = @{ BearingCapacity = 50; SlabRebarShort = 'D16'; SlabRebarShortPitch = 200 } }
+        @{ name = 'Set-HkzDesignerInfo'; params = @{ Line1 = '（仮称）設計事務所'; PostalCode = '000-0000' } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '構造区画' } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図' } }
     ) {
@@ -140,6 +142,9 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzLoadSetting'; why = 'no part'; params = @{ DeadLoadPattern = @{} } }
         @{ name = 'Set-HkzExternalForce'; why = 'a height of 0'; params = @{ AverageHeight = 0 } }
         @{ name = 'Set-HkzFoundationSpec'; why = 'an unknown tie'; params = @{ ShearRebarTie = 'なし' } }
+        @{ name = 'Set-HkzFoundationSpec'; why = 'no setting'; params = @{} }
+        @{ name = 'Set-HkzFoundationSpec'; why = 'a bar that is not D..'; params = @{ SlabRebarLong = '13' } }
+        @{ name = 'Set-HkzDesignerInfo'; why = 'a line feed'; params = @{ Line1 = "a`nb" } }
         @{ name = 'Invoke-HkzAutoInput'; why = 'an unknown target'; params = @{ Target = '伏図' } }
     ) {
         $err = $null

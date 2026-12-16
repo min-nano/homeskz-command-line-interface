@@ -19,7 +19,8 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
    6. Import-HkzIfc box.ifc (a self-made IFC2x3 of HomesKZ/tests/fixtures)
    7. Close-HkzProject without -DiscardChanges must refuse (the IFC data is not saved)
       then the inputs of 許容応力度計算: Set-HkzLoadSetting, Set-HkzExternalForce,
-      Set-HkzRoofSetting, Invoke-HkzAutoInput 構造区画 and 基礎伏図, Set-HkzFoundationSpec,
+      Set-HkzRoofSetting, Invoke-HkzAutoInput 構造区画 and 基礎伏図, Set-HkzFoundationSpec
+      (with qa and the slab), Set-HkzDesignerInfo,
       Invoke-HkzAutoInput 梁伏図; Invoke-HkzAllowableStressCalc must report the input errors left
    8. Import-HkzIfc box2.ifc -Storeys 2, box3.ifc -Storeys 3, many3.ifc -Storeys 3
       (its entity table scrolls), each discarding the data before
@@ -100,7 +101,8 @@ if ($opened) {
         $null = Invoke-Step 'Set-HkzRoofSetting' { Set-HkzRoofSetting -RoofingSpec 'e2e' -UpliftCapacity 2000 }
         $null = Invoke-Step 'Invoke-HkzAutoInput 構造区画' { Invoke-HkzAutoInput 構造区画 }
         $null = Invoke-Step 'Invoke-HkzAutoInput 基礎伏図' { Invoke-HkzAutoInput 基礎伏図 }
-        $null = Invoke-Step 'Set-HkzFoundationSpec' { Set-HkzFoundationSpec -ShearRebarTie フックあり }
+        $null = Invoke-Step 'Set-HkzFoundationSpec' { Set-HkzFoundationSpec -ShearRebarTie フックあり -BearingCapacity 50 -SlabRebarShort D16 -SlabRebarShortPitch 200 -SlabRebarLong D13 -SlabRebarLongPitch 150 }
+        $null = Invoke-Step 'Set-HkzDesignerInfo' { Set-HkzDesignerInfo -Line1 'e2e 設計事務所　一級建築士事務所' -Line2 '一級建築士 e2e' -PostalCode '000-0000' -Address 'e2e' -Phone '00-0000-0000' -Url 'example.com' }
         $null = Invoke-Step 'Invoke-HkzAutoInput 梁伏図' { Invoke-HkzAutoInput 梁伏図 }
         # Input errors are left (耐力壁 and others, docs/survey-results.md 13): the command must say so.
         $null = Invoke-Step 'Invoke-HkzAllowableStressCalc reports input errors' {
