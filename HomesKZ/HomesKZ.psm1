@@ -1605,6 +1605,22 @@ function Get-HkzDesignerBox($Dialog) {
     return @{ Line1 = $wide[0].Hwnd; Line2 = $wide[1].Hwnd; PostalCode = $left[0].Hwnd; Address = $left[1].Hwnd; Phone = $right[0].Hwnd; Url = $right[1].Hwnd }
 }
 
+# The edit box just below the heading $Label (in another window than the
+# heading's, Ver.5.20 「建物概要」: heading 71 x 24 at 140,438, box 38 x 19 at
+# 145,461): a visible edit box whose left is within half the heading's width of
+# the heading's left, and whose top is between the middle of the heading and
+# half a heading below it (screen coordinates).
+function Get-HkzEditBelow($Window, $Label) {
+    $lr = $Label.Rect   # left, top, width, height
+    $e = @(Get-HkzChild $Window.Hwnd | Where-Object {
+            $_.Visible -and ($_.Class -ceq 'Edit' -or $_.Class -like '*.EDIT.*') -and
+            [Math]::Abs($_.Rect[0] - $lr[0]) -le $lr[2] / 2 -and
+            $_.Rect[1] -ge $lr[1] + $lr[3] / 2 -and $_.Rect[1] -le $lr[1] + $lr[3] * 1.5
+        })
+    if ($e.Count -ne 1) { throw (New-HkzError "expected 1 edit box below '$($Label.Text)' in '$($Window.Title)', found $($e.Count)") }
+    return $e[0].Hwnd
+}
+
 <#
 .SYNOPSIS
 Sets the clear height between the horizontal members (横架材間内法寸法) of 「建物概要」.
@@ -1629,22 +1645,6 @@ The HomesKZ2 to use, when more than one runs.
 .PARAMETER TimeoutSeconds
 How long to wait for each screen. Default: 120.
 #>
-# The edit box just below the heading $Label (in another window than the
-# heading's, Ver.5.20 「建物概要」: heading 71 x 24 at 140,438, box 38 x 19 at
-# 145,461): a visible edit box whose left is within half the heading's width of
-# the heading's left, and whose top is between the middle of the heading and
-# half a heading below it (screen coordinates).
-function Get-HkzEditBelow($Window, $Label) {
-    $lr = $Label.Rect   # left, top, width, height
-    $e = @(Get-HkzChild $Window.Hwnd | Where-Object {
-            $_.Visible -and ($_.Class -ceq 'Edit' -or $_.Class -like '*.EDIT.*') -and
-            [Math]::Abs($_.Rect[0] - $lr[0]) -le $lr[2] / 2 -and
-            $_.Rect[1] -ge $lr[1] + $lr[3] / 2 -and $_.Rect[1] -le $lr[1] + $lr[3] * 1.5
-        })
-    if ($e.Count -ne 1) { throw (New-HkzError "expected 1 edit box below '$($Label.Text)' in '$($Window.Title)', found $($e.Count)") }
-    return $e[0].Hwnd
-}
-
 function Set-HkzClearHeight {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
