@@ -718,9 +718,10 @@ function Open-HkzInputDialog([int]$ProcessId, [string]$Screen, [string]$Button, 
 }
 
 # Presses OK of an input dialog and waits until it has closed. A message whose
-# text starts with one of $Notes is closed with OK and the wait goes on; any
-# other message is closed and thrown (the dialog is then cancelled).
-function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds) {
+# text contains one of $Notes is closed with OK and the wait goes on; any
+# other message is closed and thrown (the dialog is then cancelled with the
+# button $Cancel).
+function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [string]$Cancel = 'キャンセル') {
     $null = Invoke-HkzButton $Dialog 'OK'
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     while ($true) {
@@ -728,9 +729,9 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds) {
         Start-Sleep -Milliseconds 300
         foreach ($m in @(Get-HkzMessage $Dialog.ProcessId)) {
             $w = [pscustomobject]@{ Hwnd = $m.Hwnd; Title = $m.Title }
-            if (@($Notes | Where-Object { $_ -and $m.Text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0) { $null = Invoke-HkzButton $w 'OK'; continue }
+            if (@($Notes | Where-Object { $_ -and $m.Text.Contains($_) }).Count -gt 0) { $null = Invoke-HkzButton $w 'OK'; continue }
             Close-HkzMessage $m
-            if ([HomesKZ.Native]::IsWindow($Dialog.Hwnd)) { try { $null = Invoke-HkzButton $Dialog 'キャンセル' } catch { Write-Verbose "could not cancel: $_" } }
+            if ([HomesKZ.Native]::IsWindow($Dialog.Hwnd)) { try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" } }
             throw (New-HkzError "HomesKZ2 says: $($m.Text)")
         }
         if (-not [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -or -not [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)) { return }
@@ -1591,6 +1592,76 @@ function Get-HkzDesignerBox($Dialog) {
     $r3 = @($rows[2] | Sort-Object { $_.Rect[0] }); $r4 = @($rows[3] | Sort-Object { $_.Rect[0] })
     $left = @($r3[0], $r4[0]); $right = @($r3[1], $r4[1])
     return @{ Line1 = $wide[0].Hwnd; Line2 = $wide[1].Hwnd; PostalCode = $left[0].Hwnd; Address = $left[1].Hwnd; Phone = $right[0].Hwnd; Url = $right[1].Hwnd }
+}
+
+<#
+.SYNOPSIS
+Sets the clear height between the horizontal members (横架材間内法寸法) of 「建物概要」.
+
+.DESCRIPTION
+Shows the menu screen and opens 「建物概要」 (the image button 94 x 50 at 17,81,
+Ver.5.20), sets 「1階横架材間内法寸法」 and/or 「2階横架材間内法寸法」 (mm), and presses
+OK. HomesKZ2 takes the frame storey height as the height of the horizontal
+member plus this, and the automatic buckling length of the columns (柱の小径)
+from it: this is the setting that changes them for every column. The dialog is
+opened again to check what was kept.
+
+.PARAMETER Storey1
+The clear height of the first storey (mm).
+
+.PARAMETER Storey2
+The clear height of the second storey (mm). A one-storey building has none.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 120.
+#>
+function Set-HkzClearHeight {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [ValidateRange(1, 10000)]
+        [int]$Storey1,
+        [ValidateRange(1, 10000)]
+        [int]$Storey2,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 120
+    )
+    $ErrorActionPreference = 'Stop'
+    $want = [ordered]@{}
+    if ($Storey1) { $want['1階横架材間内法寸法'] = [string]$Storey1 }
+    if ($Storey2) { $want['2階横架材間内法寸法'] = [string]$Storey2 }
+    if ($want.Count -eq 0) { throw (New-Object System.ArgumentException 'Give -Storey1 and/or -Storey2.') }
+    $cancel = { param($d) try { $null = Invoke-HkzButton $d 'ｷｬﾝｾﾙ' } catch { Write-Verbose "could not cancel '$($d.Title)': $_" } }   # half-width kana
+    $open = {
+        $main = Enter-HkzMenuScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
+        $null = Invoke-HkzButtonAt $main -Width 94 -Height 50 -Offset 17, 81
+        Wait-HkzWindow -Title '建物概要 -' -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds -FailOnMessage
+    }
+    # The edit box on the line of the heading (two lines of text, 38 x 19 box; not the nearest box below).
+    $field = { param($d, $label) Get-HkzEditOnLine $d (Get-HkzLabelLoose $d $label) }
+    $lock = Enter-HkzLock
+    try {
+        $dialog = & $open
+        try {
+            foreach ($k in $want.Keys) {
+                Set-HkzEditText (& $field $dialog $k) $want[$k] $k
+            }
+        } catch { & $cancel $dialog; throw }
+        Close-HkzInputDialog $dialog @('梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。') $TimeoutSeconds 'ｷｬﾝｾﾙ'
+
+        $dialog = & $open
+        try {
+            $kept = [ordered]@{}
+            foreach ($k in $want.Keys) { $kept[$k] = [HomesKZ.Native]::Text((& $field $dialog $k)) }
+        } finally { & $cancel $dialog }
+        $bad = @($want.Keys | Where-Object { $kept[$_] -cne $want[$_] } | ForEach-Object { "$_ shows '$($kept[$_])'" })
+        if ($bad.Count -gt 0) { throw (New-HkzError ("「建物概要」 did not keep the values: {0}" -f ($bad -join '; '))) }
+        [pscustomobject]@{ Storey1 = $kept['1階横架材間内法寸法']; Storey2 = $kept['2階横架材間内法寸法'] }
+    } finally { Exit-HkzLock $lock }
 }
 
 <#
@@ -2704,5 +2775,5 @@ function Export-HkzIfc {
     } finally { Exit-HkzLock $lock }
 }
 
-Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport
+Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport
 

@@ -13,6 +13,7 @@
 | `Set-HkzExternalForce` | `-AverageHeight`: 建物の最高高さと軒高さの平均（m）、`-ProcessId`、`-TimeoutSeconds` | `AverageHeight`（HomesKZ2 が保った値） |
 | `Set-HkzRoofSetting` | `-RoofingSpec`: 屋根葺き材の仕様、`-UpliftCapacity`: 短期許容引き上げ荷重（N/㎡）、`-ProcessId`、`-TimeoutSeconds` | `RoofingSpec`・`UpliftCapacity` |
 | `Set-HkzFoundationSpec` | `-ShearRebarTie`: `フックあり`・`ユニット鉄筋等`・`設計者判断`・`フックなし`、`-BearingCapacity`: 地盤の長期許容応力度 qa（kN/㎡）、`-SlabRebarShort`・`-SlabRebarLong`: 底盤の補強筋の径（`D13` など）、`-SlabRebarShortPitch`・`-SlabRebarLongPitch`: そのピッチ（mm）、`-ProcessId`、`-TimeoutSeconds`（どれか 1 つ以上を指定） | 指定した項目の、開き直して読んだ値 |
+| `Set-HkzClearHeight` | `-Storey1`・`-Storey2`: 1 階・2 階の横架材間内法寸法（mm。どちらか 1 つ以上）、`-ProcessId`、`-TimeoutSeconds` | `Storey1`・`Storey2`（開き直して読んだ値） |
 | `Set-HkzDesignerInfo` | `-Line1`・`-Line2`: 幅の広い 2 行（事務所名・登録番号・氏名など）、`-PostalCode`、`-Address`、`-Phone`、`-Url`（省略した欄はそのまま。改行は不可）、`-ShowInFooter`・`-HideInFooter`（省略するとそのまま）、`-ProcessId`、`-TimeoutSeconds` | 6 つの欄の値と `ShowInFooter` |
 | `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
 | `Invoke-HkzBeamCalc` | `-ResetManualDepth`（手入力の梁せいをリセット。省略すると残す）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Total`・`NG`・`OverRatio`（検定結果一覧の件数。一覧が無いデータでは空）・`ManualDepth`・`Title` |
@@ -156,6 +157,16 @@ IFC に求められること:
   1. 「設計者情報が未設定です。設定を行いますか？」（［はい(&Y)］［いいえ(&N)］。一度も設定していないデータだけ）: 常に［いいえ(&N)］（`Export-HkzReport` と同じ）
   2. 「「居室毎の機械換気設備」画面で下記の項目が未設定です。このまま帳票を出力してよろしいですか？」と未設定の項目の一覧（［OK］［キャンセル］）: `-AllowUnset` があれば OK、無ければ［キャンセル］で答えて例外にする（未設定のまま出すかは設計者が決めること）。［キャンセル］の後は 3・4 は出ず、確認申請の画面に戻る。「このまま帳票を出力してよろしいですか」の部分で見分ける
   3. 「…判定画面が未確認のため、計算書にはプログラム認定番号は表記されません。…」（［OK］）: OK
+
+## `Set-HkzClearHeight`
+
+「建物概要」の横架材間内法寸法を設定します（#25）。軸組階高は横架材高さ + 内法寸法で、柱の小径の座屈長さの自動設定値もこの値になります（Ver.5.20 で 2844 → 2800 にすると、軸組階高 2920、自動設定値 2800）。柱ごとの座屈長さを一律に変える欄は無いので、これで変えます。
+
+1. メニューの画面に戻り、画像ボタン（94×50、パネルの左上から 17,81。Ver.5.20・100 %）を押す → 窓「建物概要 -<ファイル名>」（897×737）。
+2. 見出し「1階横架材間\n内法寸法」「2階横架材間\n内法寸法」（改行と空白は無視して探す）と同じ行の右の入力欄（38×19）に値を入れ、［OK］。梁せい計算・構造計算の結果のリセットの知らせ（文に「梁せい計算の結果がリセットされました。」「構造計算結果がリセットされました。」を含むもの）は OK で閉じ、ほかのメッセージは閉じて［ｷｬﾝｾﾙ］し例外にする。
+3. 開き直して値を読み、［ｷｬﾝｾﾙ］（半角カナ）で閉じる。
+
+- 実機での確認はまだです（[ロードマップ](roadmap.md)）。
 
 ## `Set-HkzDesignerInfo`
 

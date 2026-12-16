@@ -7,7 +7,7 @@ For the Windows machine where HomesKZ2 is installed and licensed, run in the
 logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
 
    1. Open-HkzProject  -Project (a copy of a project of yours)
-   2. Invoke-HkzCalc, Export-HkzReport (壁量計算) into -OutDir
+   2. Set-HkzClearHeight -Storey1 2800, Invoke-HkzCalc, Export-HkzReport (壁量計算) into -OutDir
    3. Invoke-HkzCalc, Export-HkzReport -Calculation 偏心率, then 柱小径
       Export-HkzPermitReport: as it is, Set-HkzDesignerInfo, then with -Include (3 reports) into a
       Japanese file name (full-width space and brackets, #28)
@@ -61,6 +61,7 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
 $opened = Invoke-Step 'Open-HkzProject' { Open-HkzProject -Path $Project }
 if ($opened) {
     $fixture = { param($Name) Join-Path $root "HomesKZ\tests\fixtures\$Name" }
+    $null = Invoke-Step 'Set-HkzClearHeight' { Set-HkzClearHeight -Storey1 2800 }
     $null = Invoke-Step 'Invoke-HkzCalc' { Invoke-HkzCalc }
     $null = Invoke-Step 'Export-HkzReport' { Export-HkzReport -Path (Join-Path $OutDir 'report.pdf') -Force }
     $null = Invoke-Step 'Invoke-HkzCalc 偏心率' { Invoke-HkzCalc -Calculation 偏心率 }
