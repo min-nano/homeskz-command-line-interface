@@ -1555,7 +1555,8 @@ function Set-HkzDesignerInfo {
             foreach ($n in $names) { $kept[$n] = [HomesKZ.Native]::Text($boxes[$n]) }
             $kept.ShowInFooter = Test-HkzOn $dialog '設計者情報をフッターに表示する'
         } finally { Stop-HkzInputDialog $dialog }
-        $bad = @($names | Where-Object { $PSBoundParameters.ContainsKey($_) -and $kept[$_] -cne [string]$PSBoundParameters[$_] } | ForEach-Object { "$_ shows '$($kept[$_])'" })
+        $bound = $PSBoundParameters   # a script block of Where-Object has its own
+        $bad = @($names | Where-Object { $bound.ContainsKey($_) -and $kept[$_] -cne [string]$bound[$_] } | ForEach-Object { "$_ shows '$($kept[$_])'" })
         if ($kept.ShowInFooter -eq [bool]$HideInFooter) { $bad += "'$radio' is not on" }
         if ($bad.Count -gt 0) { throw (New-HkzError ("「設計者情報設定」 did not keep the values: {0}" -f ($bad -join '; '))) }
         [pscustomobject]$kept
@@ -1572,11 +1573,17 @@ function Get-HkzDesignerBox($Dialog) {
     $g = $group[0].Rect   # left, top, width, height
     $edits = @($kids | Where-Object { $_.Class -like '*EDIT*' -and $_.Rect[0] -ge $g[0] -and $_.Rect[1] -ge $g[1] -and $_.Rect[0] + $_.Rect[2] -le $g[0] + $g[2] -and $_.Rect[1] + $_.Rect[3] -le $g[1] + $g[3] })
     if ($edits.Count -ne 6) { throw (New-HkzError "expected 6 edit boxes in 'フッター情報', found $($edits.Count)") }
-    $wide = @($edits | Sort-Object { $_.Rect[2] } -Descending | Select-Object -First 2 | Sort-Object { $_.Rect[1] })
-    $rest = @($edits | Where-Object { $wide.Hwnd -notcontains $_.Hwnd })
-    $left = @($rest | Sort-Object { $_.Rect[0] } | Select-Object -First 2 | Sort-Object { $_.Rect[1] })
-    $right = @($rest | Where-Object { $left.Hwnd -notcontains $_.Hwnd } | Sort-Object { $_.Rect[1] })
-    if ($wide[0].Rect[2] -le $rest[0].Rect[2] -or $right[0].Rect[0] -le $left[0].Rect[0]) { throw (New-HkzError "the edit boxes of 'フッター情報' are not laid out as expected") }
+    # Rows by their top (within half a box's height), top first: expected 1, 1, 2, 2 boxes.
+    $rows = @()
+    foreach ($e in @($edits | Sort-Object { $_.Rect[1] })) {
+        if ($rows.Count -gt 0 -and [Math]::Abs($e.Rect[1] - $rows[-1][0].Rect[1]) -le [Math]::Max(3, $e.Rect[3] / 2)) { $rows[-1] += $e }
+        else { $rows += , @($e) }
+    }
+    $counts = @($rows | ForEach-Object { $_.Count }) -join ','
+    if ($counts -ne '1,1,2,2') { throw (New-HkzError "the edit boxes of 'フッター情報' are not laid out as expected (boxes per row: $counts)") }
+    $wide = @($rows[0][0], $rows[1][0])
+    $r3 = @($rows[2] | Sort-Object { $_.Rect[0] }); $r4 = @($rows[3] | Sort-Object { $_.Rect[0] })
+    $left = @($r3[0], $r4[0]); $right = @($r3[1], $r4[1])
     return @{ Line1 = $wide[0].Hwnd; Line2 = $wide[1].Hwnd; PostalCode = $left[0].Hwnd; Address = $left[1].Hwnd; Phone = $right[0].Hwnd; Url = $right[1].Hwnd }
 }
 
@@ -1821,7 +1828,8 @@ function Set-HkzFoundationSpec {
         [int]$TimeoutSeconds = 120
     )
     $ErrorActionPreference = 'Stop'
-    $given = @('ShearRebarTie', 'BearingCapacity', 'SlabRebarShort', 'SlabRebarShortPitch', 'SlabRebarLong', 'SlabRebarLongPitch') | Where-Object { $PSBoundParameters.ContainsKey($_) }
+    $bound = $PSBoundParameters   # a script block of Where-Object has its own
+    $given = @('ShearRebarTie', 'BearingCapacity', 'SlabRebarShort', 'SlabRebarShortPitch', 'SlabRebarLong', 'SlabRebarLongPitch') | Where-Object { $bound.ContainsKey($_) }
     if (@($given).Count -eq 0) { throw (New-Object System.ArgumentException 'Give at least one setting.') }
     $radio = if ($ShearRebarTie) { @{ 'フックあり' = '緊結あり (フックあり)'; 'ユニット鉄筋等' = '緊結あり (ユニット鉄筋等)'; '設計者判断' = '緊結あり (設計者判断)'; 'フックなし' = '緊結なし (フックなし)' }[$ShearRebarTie] } else { $null }
     $qa = if ($PSBoundParameters.ContainsKey('BearingCapacity')) { $BearingCapacity.ToString([System.Globalization.CultureInfo]::InvariantCulture) } else { $null }
@@ -1834,7 +1842,7 @@ function Set-HkzFoundationSpec {
             if ($null -ne $qa) { Set-HkzFieldText $dialog $script:QaLabel $qa }
             if ($SlabRebarShort) { $null = Select-HkzFieldItem $dialog '短辺' $SlabRebarShort }
             if ($SlabRebarLong) { $null = Select-HkzFieldItem $dialog '長辺' $SlabRebarLong }
-            $pitch = @(Get-HkzSlabPitchBox $dialog)
+            if ($SlabRebarShortPitch -or $SlabRebarLongPitch) { $pitch = @(Get-HkzSlabPitchBox $dialog) }
             if ($SlabRebarShortPitch) { Set-HkzEditText $pitch[0] ([string]$SlabRebarShortPitch) '短辺のピッチ' }
             if ($SlabRebarLongPitch) { Set-HkzEditText $pitch[1] ([string]$SlabRebarLongPitch) '長辺のピッチ' }
         } catch { Stop-HkzInputDialog $dialog; throw }
@@ -1849,7 +1857,7 @@ function Set-HkzFoundationSpec {
             $comboText = { param($label) $c = [HomesKZ.Native]::FieldNear((Get-HkzLabel $dialog $label), $true); $items = @([HomesKZ.Native]::ComboItems($c)); $i = [HomesKZ.Native]::ComboCur($c); if ($i -ge 0 -and $i -lt $items.Count) { $items[$i] } else { '' } }
             if ($SlabRebarShort) { $kept.SlabRebarShort = & $comboText '短辺' }
             if ($SlabRebarLong) { $kept.SlabRebarLong = & $comboText '長辺' }
-            $pitch = @(Get-HkzSlabPitchBox $dialog)
+            if ($SlabRebarShortPitch -or $SlabRebarLongPitch) { $pitch = @(Get-HkzSlabPitchBox $dialog) }
             if ($SlabRebarShortPitch) { $kept.SlabRebarShortPitch = [HomesKZ.Native]::Text($pitch[0]) }
             if ($SlabRebarLongPitch) { $kept.SlabRebarLongPitch = [HomesKZ.Native]::Text($pitch[1]) }
         } finally { Stop-HkzInputDialog $dialog }
@@ -1886,10 +1894,12 @@ function Get-HkzSlabPitchBox($Dialog) {
     if ($short -eq [IntPtr]::Zero -or $long -eq [IntPtr]::Zero) { throw (New-HkzError "no combo boxes 「短辺」「長辺」 in '$($Dialog.Title)'") }
     $s = [HomesKZ.Native]::Rect($short); $l = [HomesKZ.Native]::Rect($long)
     $kids = @(Get-HkzChild $Dialog.Hwnd | Where-Object { $_.Visible })
-    # The window holding two edit boxes, to the right of the combo boxes and level with them.
+    # The window holding two edit boxes, just right of the combo boxes (within
+    # two combo heights) and level with both: its top by the 短辺 one, its bottom
+    # by the 長辺 one (within 0.6 of a combo height, so that it scales with DPI).
     # Rect: left, top, width, height.
-    $right = $s[0] + $s[2]; $top = $s[1]; $bottom = $l[1] + $l[3]
-    $boxes = @($kids | Where-Object { $_.Class -notlike '*EDIT*' -and $_.Rect[0] -ge $right - 4 -and $_.Rect[1] -lt $bottom -and $_.Rect[1] + $_.Rect[3] -gt $top } | ForEach-Object {
+    $right = $s[0] + $s[2]; $top = $s[1]; $bottom = $l[1] + $l[3]; $h = $s[3]
+    $boxes = @($kids | Where-Object { $_.Class -notlike '*EDIT*' -and $_.Rect[0] -ge $right - 4 -and $_.Rect[0] -le $right + 2 * $h -and [Math]::Abs($_.Rect[1] - $top) -le 0.6 * $h -and [Math]::Abs($_.Rect[1] + $_.Rect[3] - $bottom) -le 0.6 * $h } | ForEach-Object {
             $holder = $_
             $edits = @($kids | Where-Object { $_.Class -like '*EDIT*' -and $_.Parent -eq $holder.Hwnd } | Sort-Object { $_.Rect[1] })
             if ($edits.Count -eq 2) { [pscustomobject]@{ Left = $holder.Rect[0]; Edits = $edits } }
