@@ -7,8 +7,8 @@ vectorworks-plugin-command-line-interface リポジトリのもの（portal リ�
 
 - テストは `ci.yml` の `powershell` ジョブ（PSScriptAnalyzer・Pester）のみであり、その後に `review.yml` を
   呼び出す（`needs`）。
-- code-review プラグインの commit を submodule ではなく `scripts/review/plugin.sh` に記述して固定し、手動で更新する
-  （下記「固定」）。本リポジトリは SHA-256 のリポジトリであり、SHA-1 の取得元を submodule として記録できないため。
+- code-review プラグインの commit を submodule ではなく `scripts/review/plugin.sh` に記述して固定し、Dependabot の
+  代わりに `review-plugin-update.yml` が週 1 回更新する（下記「固定」）。本リポジトリは SHA-256 のリポジトリであり、SHA-1 の取得元を submodule として記録できないため。
 - レビュー（`review` ジョブ。Claude が実行し、PR に書き込まない）と、投稿と判定（`verdict` ジョブ。書き込みの
   権限を持つ）のジョブを分ける（下記「安全性」）。
 
@@ -42,6 +42,7 @@ PR は下書きで作成し、案がまとまってからレビュー準備完�
 | `scripts/review/verdict.sh` | 集めたコメントを投稿し、判定を決定する |
 | `scripts/review/submit.sh` | 判定のレビューを出す（GitHub の API の 5xx は出し直す） |
 | `scripts/review/plugin.sh` | プラグインの取得元と commit の固定。その commit からプラグインを取り出す |
+| `.github/workflows/review-plugin-update.yml` | プラグインの commit を週 1 回更新する PR を作成する |
 
 各段の詳細は、それぞれのファイルの注釈にあります。
 
@@ -75,10 +76,17 @@ PR は下書きで作成し、案がまとまってからレビュー準備完�
 - **プラグイン**: 取得元（`URL`）と commit（`COMMIT`）を `scripts/review/plugin.sh` に記述して固定します。取得元
   （anthropics/claude-plugins-official）には tag も release も無く、他のリポジトリは git の submodule で固定して
   Dependabot（`gitsubmodule`）に更新させていますが、本リポジトリは SHA-256 のリポジトリであり、SHA-1 の取得元を
-  submodule として記録できないため、手動で更新します。
-  - 更新する場合は、`COMMIT` を取得元の `main` の commit に書き換えて PR を作成します。プラグイン自体の変更は、
-    取得元の commit の一覧の内、`plugins/code-review` に触れるものを確認します。
-  - 更新した commit にプラグインが存在するかは、`setup` ジョブが毎回確認します（置き場所が変更されていれば失敗します）。
+  submodule として記録できません。Dependabot の他の方式（`github-actions`）も、tag の無い取得元と、
+  action ではないリポジトリ（取得元には `action.yml` が無い）を追跡できません。
+  - そのため `.github/workflows/review-plugin-update.yml` が週 1 回（月曜 9:00 JST。手動でも実行できます）、取得元の
+    `main` の最新の commit を確認し、`COMMIT` を更新する PR（ブランチ `automation/review-plugin-update`、作成者は
+    `github-actions[bot]`）を作成します。既に PR があれば置き換えます。新しい commit からプラグインを取り出せない
+    場合（置き場所の変更など）は、PR を作成せずにワークフローが失敗します。
+  - `GITHUB_TOKEN` による push と PR の作成は他のワークフローを起動しないため、このワークフローが `ci.yml` を
+    `workflow_dispatch` で実行し、必須のチェック（`powershell`）を付けます。bot の PR であるため自動レビューの対象外です。
+  - PR の本文には取得元の compare のリンクと、`plugins/code-review/` のファイルが変更されたかを記載します。
+  - PR の作成には「初回の設定」の 3（GitHub Actions に PR の作成を許可する）が必要です。
+  - 更新した commit にプラグインが存在するかは、`setup` ジョブも PR ごとに確認します。
   - 現在の commit は vectorworks-plugin-command-line-interface が固定しているものと同じです。
 
 ## 費用
@@ -338,10 +346,11 @@ gh variable set ANTHROPIC_SERVICE_ACCOUNT_ID -R min-nano/homeskz-command-line-in
   CI のため）。他の変数が欠けている場合、`review` ジョブは最初の段で変数の名前を示して失敗します（WIF の交換は失敗の理由を返さない
   ため）。`verdict` ジョブも、以前の Approve を取り下げて失敗します。
 
-### 3. GitHub Actions に PR の Approve を許可する
+### 3. GitHub Actions に PR の作成と Approve を許可する
 
 Settings → Actions → General → Workflow permissions の **「Allow GitHub Actions to create and approve pull
-requests」** を有効にします。無効の場合は Approve の段でジョブが失敗します（Request changes は出せます）。
+requests」** を有効にします。無効の場合は Approve の段でジョブが失敗し（Request changes は出せます）、`review-plugin-update.yml` も PR を
+作成できません。
 
 ### 4. 利用の上限を設定する（推奨）
 

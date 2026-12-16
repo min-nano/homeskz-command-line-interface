@@ -4,7 +4,8 @@
 # 取得元（URL）と commit（COMMIT）はこのスクリプトに記述して固定する。取得元には tag も release も
 # 無い。他のリポジトリ（portal・vectorworks-plugin-command-line-interface）は git の submodule で固定し
 # Dependabot（gitsubmodule）に更新させているが、本リポジトリは SHA-256 のリポジトリであり、SHA-1 の
-# 取得元を submodule として記録できない。そのため COMMIT は手動で更新する（docs/review.md「固定」）。
+# 取得元を submodule として記録できない。そのため COMMIT は .github/workflows/review-plugin-update.yml が
+# 週 1 回、取得元の main の最新の commit に更新する PR を作成する（docs/review.md「固定」）。
 # 記録した commit から PLUGIN_PATH のみを DEST に取り出す。
 #
 # 取り出した後、プラグインのファイルが存在するかを確認する（置き場所が変更された commit に

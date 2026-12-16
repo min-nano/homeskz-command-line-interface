@@ -13,6 +13,8 @@ on:
   # The ruleset of main merges through a merge queue, which needs the required
   # check (powershell) on the queued commit.
   merge_group:
+  # review-plugin-update.yml が、GITHUB_TOKEN で push したブランチの CI を実行するために使用する。
+  workflow_dispatch:
 
 permissions:
   contents: read

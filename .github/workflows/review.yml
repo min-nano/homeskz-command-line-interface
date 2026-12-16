@@ -229,7 +229,7 @@ jobs:
         # SDK とプラグインは版を固定する（上流で置き場所が変更されると、固定していなければ次の
         # レビューから失敗するため）。SDK は推移的な依存も含めて scripts/review/requirements.txt で
         # 固定し、Dependabot が更新する。プラグインは scripts/review/plugin.sh に commit を記述して固定する
-        # （SHA-256 のリポジトリには SHA-1 の submodule を記録できないため、手動で更新する）。取り出すのは
+        # （SHA-256 のリポジトリには SHA-1 の submodule を記録できないため、review-plugin-update.yml が更新する）。取り出すのは
         # プラグインのディレクトリのみ。
         # いずれもワークスペースの外（RUNNER_TEMP）に配置する（レビューの対象に混入させない）。
         # Python はランナーのもの（setup ジョブと同様）。3.11 以上であればよい（SDK は 3.10 以上を要求し、

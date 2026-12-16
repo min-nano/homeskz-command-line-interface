@@ -1,0 +1,119 @@
+name: review-plugin-update
+
+# 自動レビュー（docs/review.md）の code-review プラグインの commit（scripts/review/plugin.sh の COMMIT）を、
+# 取得元の main の最新の commit に更新する PR を作成する。他のリポジトリでは Dependabot（gitsubmodule）が
+# 行う更新を、SHA-256 の本リポジトリでは submodule を使用できないため、このワークフローが代わりに行う。
+#
+#   1. 取得元の main の commit を取得し、COMMIT と同じであれば終了する。
+#   2. COMMIT を書き換え、plugin.sh でその commit からプラグインを取り出せるかを確認する（置き場所が
+#      変更されていれば、ここで失敗し、PR は作成しない）。
+#   3. ブランチ（BRANCH）に push し、PR が無ければ作成する（あれば本文を更新する）。
+#   4. ci.yml を workflow_dispatch で実行する。GITHUB_TOKEN による push と PR の作成は、他のワークフローを
+#      起動しない（GitHub の仕様）ため。workflow_dispatch はその例外であり、ブランチの head に必須の
+#      チェック（powershell）が付き、マージキューに入れられるようになる。
+#
+# PR の作成者は github-actions[bot] となるため、自動レビュー（review.yml）の対象外である（bot の PR）。
+# PR の作成には Settings → Actions → General の「Allow GitHub Actions to create and approve pull requests」
+# が必要である（自動レビューの Approve と同じ設定。docs/review.md「初回の設定」）。
+on:
+  schedule:
+    # 毎週月曜 9:00（日本時間）。上流は 1 日に複数回更新されるため、週 1 回とする（Dependabot と同様）。
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-plugin-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # ブランチの push。
+      contents: write
+      # PR の作成と本文の更新。
+      pull-requests: write
+      # ci.yml の workflow_dispatch。
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: automation/review-plugin-update
+      SCRIPT: scripts/review/plugin.sh
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update the pinned commit
+        id: update
+        run: |
+          set -euo pipefail
+          url="$(sed -n 's/^URL=//p' "$SCRIPT")"
+          current="$(sed -n 's/^COMMIT=//p' "$SCRIPT")"
+          latest="$(git ls-remote "$url" refs/heads/main | cut -f1)"
+          if ! [[ "$latest" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::could not read the main commit of $url (got '$latest')"
+            exit 1
+          fi
+          if [ "$latest" = "$current" ]; then
+            echo "the code-review plugin is up to date ($current)"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          sed -i "s/^COMMIT=.*/COMMIT=$latest/" "$SCRIPT"
+          # 置き場所が変更されていれば plugin.sh が失敗し、PR は作成しない。
+          "$SCRIPT" "$RUNNER_TEMP/plugins" > /dev/null
+          repo="${url%.git}"
+          repo="${repo#https://github.com/}"
+          {
+            echo "changed=true"
+            echo "current=$current"
+            echo "latest=$latest"
+            echo "repo=$repo"
+          } >> "$GITHUB_OUTPUT"
+      - name: Push the branch and open the pull request
+        if: steps.update.outputs.changed == 'true'
+        env:
+          CURRENT: ${{ steps.update.outputs.current }}
+          LATEST: ${{ steps.update.outputs.latest }}
+          UPSTREAM: ${{ steps.update.outputs.repo }}
+        run: |
+          set -euo pipefail
+          # プラグイン自体が変更されたか（compare の files。300 件で打ち切られるため、見つからなければ
+          # 「不明」とする）。
+          compare="https://github.com/$UPSTREAM/compare/$CURRENT...$LATEST"
+          touched="$(gh api "repos/$UPSTREAM/compare/$CURRENT...$LATEST" \
+            --jq '[.files[]?.filename | select(startswith("plugins/code-review/"))] | length' || echo '')"
+          case "$touched" in
+            0) note='この範囲の変更のうち、表示された一覧には `plugins/code-review/` に触れるものはありません（一覧は 300 件までのため、多い場合は compare で確認してください）。' ;;
+            '') note='変更の一覧を取得できませんでした。compare で `plugins/code-review/` の変更を確認してください。' ;;
+            *) note="\`plugins/code-review/\` のファイルが ${touched} 件変更されています。compare で内容を確認してください。" ;;
+          esac
+          title="自動レビューの code-review プラグインを ${LATEST:0:7} に更新する"
+          body="$(printf '%s\n\n%s\n\n%s\n\n%s\n' \
+            "\`scripts/review/plugin.sh\` の \`COMMIT\` を \`${CURRENT:0:7}\` から \`${LATEST:0:7}\` に更新します（\`.github/workflows/review-plugin-update.yml\` が作成。docs/review.md「固定」）。" \
+            "- 変更: ${compare}" \
+            "- ${note}" \
+            "新しい commit からプラグインを取り出せることは、このワークフローで確認済みです。")"
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -B "$BRANCH"
+          git commit -q -am "$title" -m "$compare"
+          # このブランチはこのワークフローのみが使用する。以前の更新の PR が残っていれば置き換える。
+          git push -f origin "$BRANCH"
+
+          number="$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:${BRANCH}" --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$number" -f title="$title" -f body="$body" > /dev/null
+            echo "updated #$number"
+          else
+            number="$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f body="$body" \
+              -f head="$BRANCH" -f base="${{ github.event.repository.default_branch }}" --jq .number)"
+            echo "opened #$number"
+          fi
+          echo "::notice::pull request #$number updates the code-review plugin to $LATEST"
+
+          # GITHUB_TOKEN の push では ci.yml が起動しないため、workflow_dispatch で実行する。
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" -f ref="$BRANCH"
