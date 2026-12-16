@@ -22,3 +22,8 @@ charset = utf-8-bom
 [{LICENSE,NOTICE}]
 indent_style = unset
 indent_size = unset
+
+# The automated review scripts are shared with vectorworks-plugin-command-line-interface
+# (docs/review.md) and keep its tab indentation.
+[scripts/review/*.{sh,py}]
+indent_style = tab
