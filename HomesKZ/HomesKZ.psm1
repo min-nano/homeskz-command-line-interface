@@ -84,12 +84,36 @@ function Test-HkzButton($Child) { return ($Child.Visible -and $Child.Class -like
 # given, that shows a label starting with $Label (a message box puts its whole
 # message in one label). Returns the window; throws after the timeout, naming
 # the windows shown then.
-function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$TimeoutSeconds = 60, [string[]]$StopOn = @()) {
+function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$TimeoutSeconds = 60, [string[]]$StopOn = @(), [hashtable]$Answer = @{}, [hashtable]$Decline = @{}) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     do {
         foreach ($w in @(Get-HkzTopWindow -Title $Title -ProcessId $ProcessId)) {
             if (-not $Label) { return $w }
             if (@(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.StartsWith($Label, [StringComparison]::Ordinal) }).Count -gt 0) { return $w }
+        }
+        # A message whose labels contain a key of $Answer: press the button
+        # given for it, and go on waiting.
+        if ($Answer.Count -gt 0) {
+            foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId)) {
+                $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ') -replace '\s+', ' '
+                foreach ($t in $Answer.Keys) {
+                    if ($text.Contains($t)) { Write-Verbose "$($text.Trim()) -> $($Answer[$t])"; $null = Invoke-HkzButton $w $Answer[$t]; break }
+                }
+            }
+        }
+        # A message whose labels contain a key of $Decline: press the button
+        # given for it (one that stops the work), then throw with its text.
+        if ($Decline.Count -gt 0) {
+            foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId)) {
+                $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ') -replace '\s+', ' '
+                foreach ($t in $Decline.Keys) {
+                    if ($text.Contains($t)) {
+                        Write-Verbose "$($text.Trim()) -> $($Decline[$t])"
+                        $null = Invoke-HkzButton $w $Decline[$t]
+                        throw (New-HkzError "HomesKZ2 asked '$($text.Trim())' ('$($w.Title)'); answered $($Decline[$t])")
+                    }
+                }
+            }
         }
         # A window of HomesKZ2 with a label that contains one of $StopOn: throw
         # with its text at once, leaving it for the user to answer.
@@ -554,6 +578,15 @@ function Enter-HkzMenuScreen($Main, [int]$TimeoutSeconds) {
 # HasNot: buttons that are not there), the radio button to choose on it (by the
 # start of its text: 「判定方法」 of 壁の配置, 「検討方法」 of 柱の小径), and the
 # window of the judgement that ［判定］ opens.
+# Messages HomesKZ2 may show before 「印刷選択」, and the button that goes on printing
+# (the keys are parts of their text, white space folded).
+$script:ReportNotices = @{
+    '設計者情報が未設定です。' = 'いいえ(&N)'
+    '認定番号は表記されません。' = 'OK'
+}
+# The question of Export-HkzPermitReport when an input is not set (part of its text).
+$script:UnsetNotice = 'このまま帳票を出力してよろしいですか'
+
 $script:Calculations = @{
     '壁量計算' = @{ Name = '建築基準法 壁量計算'; Button = '壁量'; Image = @(110, 55, 14, 198); Has = @('判定'); HasNot = @('四分割法', '① 座屈の検定式'); Radio = $null; Table = '判定表' }
     '偏心率'   = @{ Name = '建築基準法 偏心率'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '偏心率'; Table = '壁の配置判定表' }
@@ -1175,8 +1208,8 @@ function Test-HkzMessagePath([string]$Text, [string]$Path) {
 # しました。」 of 梁せい計算書). Checks the file is a whole PDF. Returns the path and
 # the size. HomesKZ2 then opens the PDF in the default PDF viewer, which is
 # another app and is left as it is.
-function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '') {
-    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds
+function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '', [hashtable]$Answer = @{}, [hashtable]$Decline = @{}) {
+    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds -Answer $Answer -Decline $Decline
     # ［キャンセル］ of the save dialog also closes the report window (Ver.5.16A).
     Remove-HkzOldOutput $Path $save
     Set-HkzFileName $save $Path
@@ -1273,7 +1306,9 @@ function Export-HkzReport {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $calc
         $procId = $main.ProcessId
         $null = Invoke-HkzButton $main '印刷'
-        $select = Wait-HkzWindow -Title '印刷選択' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        # HomesKZ2 may first ask 「設計者情報が未設定です。設定を行いますか？」 (いいえ)
+        # and tell that the program's certification number is not printed (OK).
+        $select = Wait-HkzWindow -Title '印刷選択' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $script:ReportNotices
         $null = Invoke-HkzButton $select 'PDF出力'
         Save-HkzPdf $Path $procId $TimeoutSeconds
     } finally { Exit-HkzLock $lock }
@@ -1302,6 +1337,13 @@ The reports to print, by the names of their check boxes, such as
 '計算条件', '壁量計算表 兼 耐力壁図', '柱頭柱脚金物算定', '柱の小径', '基礎'.
 An unknown name is an error that lists the names.
 
+.PARAMETER AllowUnset
+When HomesKZ2 asks 「…が未設定です。このまま帳票を出力してよろしいですか？」 (such as
+居室毎の機械換気設備), answer はい and print. Without it, the command answers いいえ
+and throws with the question: whether to print with an input not set is the
+designer's decision. 「設計者情報が未設定です。設定を行いますか？」 is always answered
+いいえ (printed without the designer, as Export-HkzReport).
+
 .PARAMETER Force
 Replace the file if it exists (it is deleted first). Without it, an existing file is an error.
 
@@ -1318,6 +1360,7 @@ function Export-HkzPermitReport {
         [Parameter(Mandatory = $true, Position = 0)]
         [string]$Path,
         [string[]]$Include,
+        [switch]$AllowUnset,
         [switch]$Force,
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
@@ -1325,6 +1368,12 @@ function Export-HkzPermitReport {
     )
     $ErrorActionPreference = 'Stop'
     $Path = Test-HkzOutputPath $Path '.pdf' $Force.IsPresent
+    # 「設計者情報が未設定です。設定を行いますか？」: いいえ, as Export-HkzReport.
+    # 「…未設定です。このまま帳票を出力してよろしいですか？」 (such as 居室毎の機械換気設備):
+    # はい with -AllowUnset, else いいえ and throw.
+    $answer = $script:ReportNotices.Clone()
+    $decline = @{}
+    if ($AllowUnset) { $answer[$script:UnsetNotice] = 'はい(&Y)' } else { $decline[$script:UnsetNotice] = 'いいえ(&N)' }
 
     $lock = Enter-HkzLock
     try {
@@ -1339,7 +1388,7 @@ function Export-HkzPermitReport {
         $print = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -and $_.Text.Trim() -ceq '印刷・PDF' -and $_.Rect[1] -gt $top -and $_.Rect[1] -lt $bottom } | Sort-Object { $_.Rect[1] })
         if ($print.Count -eq 0) { throw (New-HkzError "no button '印刷・PDF' under '▼計算書' in '$($main.Title)'") }
         $null = Invoke-HkzPress $print[0].Hwnd
-        $dialog = Wait-HkzWindow -Title '計算書  印刷・PDF' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        $dialog = Wait-HkzWindow -Title '計算書  印刷・PDF' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $answer -Decline $decline
         $close = { try { $null = Invoke-HkzButton $dialog '閉じる' } catch { Write-Verbose "could not close: $_" } }
 
         # The reports: the check boxes (MSAA role 44) but the option 「印刷時刻を表示しない」.
@@ -1375,7 +1424,7 @@ function Export-HkzPermitReport {
         Write-Verbose "reports: $($on -join ', ')"
 
         $null = Invoke-HkzButton $dialog 'PDF出力'
-        $r = Save-HkzPdf $Path $procId $TimeoutSeconds
+        $r = Save-HkzPdf $Path $procId $TimeoutSeconds -Answer $answer -Decline $decline
         [pscustomobject]@{
             Path    = $r.Path
             Length  = $r.Length
@@ -1873,6 +1922,13 @@ function Export-HkzBeamReport {
                 $confirm = @(Find-HkzWindowWithText $procId '一括印刷を行います。')
                 if ($confirm.Count -gt 0) { Write-Verbose (Get-HkzWindowText $confirm[0]); $null = Invoke-HkzButton $confirm[0] 'OK'; break }
                 $msg = @(Get-HkzMessage $procId)
+                # 「設計者情報が未設定です。設定を行いますか？」: いいえ, and go on.
+                if ($msg.Count -gt 0 -and $msg[0].Text.Contains('設計者情報が未設定です。')) {
+                    Write-Verbose "$($msg[0].Text) -> いいえ"
+                    $null = Invoke-HkzButton (Get-HkzTopWindow -ProcessId $procId | Where-Object { $_.Hwnd -eq $msg[0].Hwnd } | Select-Object -First 1) 'いいえ(&N)'
+                    Start-Sleep -Milliseconds 300
+                    continue
+                }
                 if ($msg.Count -gt 0) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
                 if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "no confirmation of 一括印刷 within $TimeoutSeconds s") }
                 Start-Sleep -Milliseconds 300
@@ -2095,7 +2151,8 @@ function Export-HkzAllowableStressReport {
                 $press = $null
                 if ($buttons -ccontains '印刷に進む') { $press = '印刷に進む' }
                 elseif ($text.Contains('設計者情報が未設定です。')) { $press = 'いいえ(&N)' }
-                elseif ($text.Contains('プログラム認定番号は表記されません。')) { $press = 'OK' }
+                # 「…プログラム認定番号は表記されません。」, 「平面不整形建築物の計算は…計算書に認定番号は表記されません。」
+                elseif ($text.Contains('認定番号は表記されません。')) { $press = 'OK' }
                 elseif ($text.Contains('基礎梁開口部') -and $buttons -ccontains '閉じる') { $press = '閉じる' }
                 if ($press) { Write-Verbose "$text -> $press"; $null = Invoke-HkzButton $w $press; break }
             }
