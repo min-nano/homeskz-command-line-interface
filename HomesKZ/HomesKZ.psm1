@@ -1428,7 +1428,10 @@ function Export-HkzPermitReport {
         Write-Verbose "reports: $($on -join ', ')"
 
         $null = Invoke-HkzButton $dialog 'PDF出力'
-        $r = Save-HkzPdf $Path $procId $TimeoutSeconds -Answer $answer -Decline $decline
+        # After いいえ to 「このまま帳票を出力してよろしいですか」 the window stays: close it
+        # (best effort; HomesKZ2 closes it itself once the PDF is written).
+        try { $r = Save-HkzPdf $Path $procId $TimeoutSeconds -Answer $answer -Decline $decline }
+        catch { if ([HomesKZ.Native]::IsWindow($dialog.Hwnd)) { & $close }; throw }
         [pscustomobject]@{
             Path    = $r.Path
             Length  = $r.Length
