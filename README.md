@@ -88,6 +88,7 @@ Get-Help Import-HkzIfc -Full
 | [docs/tools.md](docs/tools.md) | コマンドの一覧と、実機で確認した画面の手順 |
 | [docs/roadmap.md](docs/roadmap.md) | 未実装・未確認の項目 |
 | [docs/survey.md](docs/survey.md) | 実機で画面の手順を調べる方法 |
+| [docs/review.md](docs/review.md) | PR の自動レビュー（Claude。`review.yml`）の動作と初回の設定 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 開発への参加方法 |
 
 ## ライセンス

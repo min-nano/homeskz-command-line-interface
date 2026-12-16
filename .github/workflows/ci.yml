@@ -1,15 +1,30 @@
 name: ci
 
+# テストと、PR の自動レビュー（review.yml。docs/review.md）の起点。PR では powershell ジョブの後に
+# review.yml を呼び出す（needs）。自動レビューがテストの完了を待機できるよう、1 つのワークフローとする。
+#
+# pull_request は、既定の 3 つ（opened・synchronize・reopened）に ready_for_review を追加する（下書き
+# からレビュー準備完了の状態に変更した場合にレビューを実行する。テストも実行し直す）。
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # The ruleset of main merges through a merge queue, which needs the required
   # check (powershell) on the queued commit.
   merge_group:
+  # review-plugin-update.yml が、GITHUB_TOKEN で push したブランチの CI を実行するために使用する。
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# PR では新しい push が実行中のもの（自動レビューを含む）を停止する（古い head のレビューに意味は無い。
+# 自動レビューは PR に書き込むジョブを分けているため、レビューの途中で停止しても判定は残らない）。
+# main への push とマージキューは停止しない。
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The HomesKZ module (HomesKZ/) on Windows PowerShell 5.1. HomesKZ is not
@@ -42,3 +57,22 @@ jobs:
           $config.Run.Exit = $true
           $config.Output.Verbosity = 'Detailed'
           Invoke-Pester -Configuration $config
+
+  review:
+    # PR のみ。テストの成否に関わらず呼び出し（成功しなかった場合は、以前の Approve の取り下げのため）、
+    # 成否は checks で渡す。取り消された場合（新しい push など）は呼び出さない。
+    needs: powershell
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    uses: ./.github/workflows/review.yml
+    # review.yml の各ジョブの権限の和（review ジョブの読み取りと WIF・verdict ジョブの書き込み）。各
+    # ジョブは、その内の必要なもののみを持つ。
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+      id-token: write
+    with:
+      checks: ${{ needs.powershell.result == 'success' && 'passed' || 'failed' }}
+    # 渡す Secret は review.yml が使用するもののみとする（inherit にしない）。
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
