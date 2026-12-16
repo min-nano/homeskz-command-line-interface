@@ -111,8 +111,9 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
                 foreach ($t in $Decline.Keys) {
                     if ($text.Contains($t) -and $buttons -ccontains $Decline[$t]) {
                         Write-Verbose "$($text.Trim()) -> $($Decline[$t])"
-                        try { $null = Invoke-HkzButton $w $Decline[$t] } catch { Write-Verbose "could not answer: $_" }
-                        throw (New-HkzError "HomesKZ2 asked '$($text.Trim())' ('$($w.Title)'); answered $($Decline[$t])")
+                        $pressed = $true
+                        try { $null = Invoke-HkzButton $w $Decline[$t] } catch { Write-Verbose "could not answer: $_"; $pressed = $false }
+                        if ($pressed) { throw (New-HkzError "HomesKZ2 asked '$($text.Trim())' ('$($w.Title)'); answered $($Decline[$t])") }
                     }
                 }
             }
@@ -481,7 +482,7 @@ function Get-HkzMessage([int]$ProcessId, [switch]$IncludeRepeated) {
 }
 
 # Closes a message of Get-HkzMessage with the button that changes the least:
-# OK, else キャンセル, else いいえ(&N). Best effort: never throws, so that the
+# キャンセル, else OK, else いいえ(&N). Best effort: never throws, so that the
 # caller can throw the message's own text.
 # HomesKZ2 can show the same OK-only message again in a new window right after
 # it was closed (Ver.5.16A: 「一括印刷を完了しました。」 of 梁せい計算書, also
@@ -490,7 +491,9 @@ function Get-HkzMessage([int]$ProcessId, [switch]$IncludeRepeated) {
 # command does not take it for its own message.
 function Close-HkzMessage($Message) {
     $buttons = @(Get-HkzChild $Message.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
-    foreach ($name in @('OK', 'キャンセル', 'いいえ(&N)', 'いいえ')) {
+    # キャンセル before OK: on a question such as 「このまま帳票を出力してよろしいですか？」
+    # (OK, キャンセル), OK would go on.
+    foreach ($name in @('キャンセル', 'OK', 'いいえ(&N)', 'いいえ')) {
         if ($buttons -ccontains $name) {
             try { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $Message.Hwnd; Title = $Message.Title }) $name } catch { Write-Verbose "could not close the message: $_"; return }
             # Callers also pass @{ Hwnd; Title } only (Set-StrictMode: no Text then).
@@ -1212,8 +1215,8 @@ function Test-HkzMessagePath([string]$Text, [string]$Path) {
 # しました。」 of 梁せい計算書). Checks the file is a whole PDF. Returns the path and
 # the size. HomesKZ2 then opens the PDF in the default PDF viewer, which is
 # another app and is left as it is.
-function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '', [hashtable]$Answer = @{}, [hashtable]$Decline = @{}) {
-    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds -Answer $Answer -Decline $Decline
+function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '') {
+    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds
     # ［キャンセル］ of the save dialog also closes the report window (Ver.5.16A).
     Remove-HkzOldOutput $Path $save
     Set-HkzFileName $save $Path
@@ -1343,7 +1346,7 @@ An unknown name is an error that lists the names.
 
 .PARAMETER AllowUnset
 When HomesKZ2 asks 「…が未設定です。このまま帳票を出力してよろしいですか？」 (such as
-居室毎の機械換気設備), answer はい and print. Without it, the command answers いいえ
+居室毎の機械換気設備), answer OK and print. Without it, the command answers キャンセル
 and throws with the question: whether to print with an input not set is the
 designer's decision. 「設計者情報が未設定です。設定を行いますか？」 is always answered
 いいえ (printed without the designer, as Export-HkzReport).
@@ -1374,10 +1377,11 @@ function Export-HkzPermitReport {
     $Path = Test-HkzOutputPath $Path '.pdf' $Force.IsPresent
     # 「設計者情報が未設定です。設定を行いますか？」: いいえ, as Export-HkzReport.
     # 「…未設定です。このまま帳票を出力してよろしいですか？」 (such as 居室毎の機械換気設備):
-    # はい with -AllowUnset, else いいえ and throw.
+    # OK with -AllowUnset, else キャンセル and throw. Both come after ［ 印刷・PDF］,
+    # before 「確認申請  計算書  印刷・PDF」 (Ver.5.20).
     $answer = $script:ReportNotices.Clone()
     $decline = @{}
-    if ($AllowUnset) { $answer[$script:UnsetNotice] = 'はい(&Y)' } else { $decline[$script:UnsetNotice] = 'いいえ(&N)' }
+    if ($AllowUnset) { $answer[$script:UnsetNotice] = 'OK' } else { $decline[$script:UnsetNotice] = 'キャンセル' }
 
     $lock = Enter-HkzLock
     try {
@@ -1428,10 +1432,7 @@ function Export-HkzPermitReport {
         Write-Verbose "reports: $($on -join ', ')"
 
         $null = Invoke-HkzButton $dialog 'PDF出力'
-        # After いいえ to 「このまま帳票を出力してよろしいですか」 the window stays: close it
-        # (best effort; HomesKZ2 closes it itself once the PDF is written).
-        try { $r = Save-HkzPdf $Path $procId $TimeoutSeconds -Answer $answer -Decline $decline }
-        catch { if ([HomesKZ.Native]::IsWindow($dialog.Hwnd)) { & $close }; throw }
+        $r = Save-HkzPdf $Path $procId $TimeoutSeconds
         [pscustomobject]@{
             Path    = $r.Path
             Length  = $r.Length
