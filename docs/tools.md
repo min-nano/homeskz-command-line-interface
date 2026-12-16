@@ -8,7 +8,7 @@
 | `Import-HkzIfc` | `-Path`: .ifc の絶対パス、`-Storeys`: 階数 1〜3（既定 1）、`-Levels`: 高さごとの階の名前（既定は下記）、`-DiscardChanges`、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `Path`・`Title` |
 | `Invoke-HkzCalc` | `-Calculation`: `壁量計算`（既定）・`偏心率`・`柱小径`、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `Calculation`（`建築基準法 壁量計算` など）・`Table`・`Title` |
 | `Export-HkzReport` | `-Path`: .pdf の絶対パス（フォルダは既存）、`-Calculation`: `壁量計算`（既定）・`偏心率`・`柱小径`、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Path`・`Length` |
-| `Export-HkzPermitReport` | `-Path`: .pdf の絶対パス（フォルダは既存）、`-Include`: 出力する帳票の名前（省略すると画面の選択のまま）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Path`・`Length`・`Reports`（出力した帳票の名前） |
+| `Export-HkzPermitReport` | `-Path`: .pdf の絶対パス（フォルダは既存）、`-Include`: 出力する帳票の名前（省略すると画面の選択のまま）、`-AllowUnset`: 未設定の項目があっても出力する（下記）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Path`・`Length`・`Reports`（出力した帳票の名前） |
 | `Set-HkzLoadSetting` | `-DeadLoadPattern`: 部位 → 荷重パターン の hashtable、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `DeadLoadPattern` |
 | `Set-HkzExternalForce` | `-AverageHeight`: 建物の最高高さと軒高さの平均（m）、`-ProcessId`、`-TimeoutSeconds` | `AverageHeight`（HomesKZ2 が保った値） |
 | `Set-HkzRoofSetting` | `-RoofingSpec`: 屋根葺き材の仕様、`-UpliftCapacity`: 短期許容引き上げ荷重（N/㎡）、`-ProcessId`、`-TimeoutSeconds` | `RoofingSpec`・`UpliftCapacity` |
@@ -152,6 +152,7 @@ IFC に求められること:
 - 帳票の名前（Ver.5.16A のサンプル）: 「計算条件」「床面積・見付面積計算表」「階の床面積に乗ずる数値」「壁量計算表 兼 耐力壁図」「四分割法」「柱頭柱脚金物算定」「柱の小径」「基礎」「換気・採光計算表」。壁の配置の判定方法などで変わります。
 - IFC から読み込んだだけのデータでは「壁量計算や柱の小径判定のための条件が未設定です。」で止まります（例外）。
 - PDF を出力すると、HomesKZ2 が既定の PDF のビューアでその PDF を開きます（`Export-HkzReport` も同じ）。ビューアは他のアプリなので、このモジュールは閉じません。
+- 出力の前に出るメッセージ（#27）: 「設計者情報が未設定です。設定を行いますか？」には常に［いいえ(&N)］で答える（`Export-HkzReport` と同じ）。「居室毎の機械換気設備…未設定です。このまま帳票を出力してよろしいですか？」のような「このまま帳票を出力してよろしいですか」を含む確認には、`-AllowUnset` があれば［はい(&Y)］、無ければ［いいえ(&N)］で答えて例外にする（未設定のまま出すかは設計者が決めること）。どちらも「計算書 印刷・PDF」の窓が出るまでと、［PDF出力］から「名前を付けて保存」までの間で答える。実機での確認はまだ（[ロードマップ](roadmap.md)）。
 
 ## 許容応力度計算の入力
 

@@ -118,6 +118,10 @@ Describe 'Export-HkzPermitReport' {
     It 'fails without a HomesKZ2 main window' {
         { Export-HkzPermitReport -Path (Join-Path $TestDrive 'permit.pdf') -Include '柱の小径' -ProcessId 1 } | Should -Throw '*no main window*'
     }
+
+    It 'takes -AllowUnset (#27)' {
+        { Export-HkzPermitReport -Path (Join-Path $TestDrive 'permit.pdf') -AllowUnset -ProcessId 1 } | Should -Throw '*no main window*'
+    }
 }
 
 Describe 'input of 許容応力度計算' {
