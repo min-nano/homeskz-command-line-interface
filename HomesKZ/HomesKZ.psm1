@@ -669,6 +669,14 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
             }
             $msg = @(Get-HkzMessage $Main.ProcessId)
             if ($msg.Count -gt 0) {
+                # 「[許容：基礎]モードへ切り替わったため、構造計算(の一部)の結果がリセットされ、
+                # 「未計算」の状態になりました。」 (Ver.5.20, after 梁せい計算): a notice, OK.
+                $buttons = @(Get-HkzChild $msg[0].Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
+                if ($msg[0].Text.Contains('モードへ切り替わったため') -and $buttons -ccontains 'OK') {
+                    Write-Verbose "$($msg[0].Text) -> OK"
+                    try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
+                    continue
+                }
                 Close-HkzMessage $msg[0]
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
@@ -1501,10 +1509,13 @@ The phone and fax.
 The URL.
 
 .PARAMETER ShowInFooter
-Turn on 「設計者情報をフッターに表示する」.
+Turn on 「設計者情報をフッターに表示する」. This is a setting of HomesKZ2, not of the
+project (C:\HomesKZ\Def2): it applies to every project opened afterwards, and
+stays even if the project is closed without saving.
 
 .PARAMETER HideInFooter
-Turn on 「設計者情報をフッターに表示しない」. Without either, the radio buttons are left as they are.
+Turn on 「設計者情報をフッターに表示しない」 (a setting of HomesKZ2 as above).
+Without either, the radio buttons are left as they are.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -1618,6 +1629,22 @@ The HomesKZ2 to use, when more than one runs.
 .PARAMETER TimeoutSeconds
 How long to wait for each screen. Default: 120.
 #>
+# The edit box just below the heading $Label (in another window than the
+# heading's, Ver.5.20 「建物概要」: heading 71 x 24 at 140,438, box 38 x 19 at
+# 145,461): a visible edit box whose left is within half the heading's width of
+# the heading's left, and whose top is between the middle of the heading and
+# half a heading below it (screen coordinates).
+function Get-HkzEditBelow($Window, $Label) {
+    $lr = $Label.Rect   # left, top, width, height
+    $e = @(Get-HkzChild $Window.Hwnd | Where-Object {
+            $_.Visible -and ($_.Class -ceq 'Edit' -or $_.Class -like '*.EDIT.*') -and
+            [Math]::Abs($_.Rect[0] - $lr[0]) -le $lr[2] / 2 -and
+            $_.Rect[1] -ge $lr[1] + $lr[3] / 2 -and $_.Rect[1] -le $lr[1] + $lr[3] * 1.5
+        })
+    if ($e.Count -ne 1) { throw (New-HkzError "expected 1 edit box below '$($Label.Text)' in '$($Window.Title)', found $($e.Count)") }
+    return $e[0].Hwnd
+}
+
 function Set-HkzClearHeight {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -1641,8 +1668,7 @@ function Set-HkzClearHeight {
         $null = Invoke-HkzButtonAt $main -Width 94 -Height 50 -Offset 17, 81
         Wait-HkzWindow -Title '建物概要 -' -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds -FailOnMessage
     }
-    # The edit box on the line of the heading (two lines of text, 38 x 19 box; not the nearest box below).
-    $field = { param($d, $label) Get-HkzEditOnLine $d (Get-HkzLabelLoose $d $label) }
+    $field = { param($d, $label) Get-HkzEditBelow $d (Get-HkzLabelLoose $d $label) }
     $lock = Enter-HkzLock
     try {
         $dialog = & $open

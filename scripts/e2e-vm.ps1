@@ -69,7 +69,7 @@ if ($opened) {
     $null = Invoke-Step 'Invoke-HkzCalc 柱小径' { Invoke-HkzCalc -Calculation 柱小径 }
     $null = Invoke-Step 'Export-HkzReport 柱小径' { Export-HkzReport -Calculation 柱小径 -Path (Join-Path $OutDir 'column.pdf') -Force }
     $null = Invoke-Step 'Export-HkzPermitReport' { Export-HkzPermitReport -Path (Join-Path $OutDir 'permit.pdf') -Force }
-    $null = Invoke-Step 'Set-HkzDesignerInfo' { Set-HkzDesignerInfo -Line1 'e2e 設計事務所　一級建築士事務所' -Line2 '一級建築士 e2e' -PostalCode '000-0000' -Address 'e2e' -Phone '00-0000-0000' -Url 'example.com' -ShowInFooter }
+    $null = Invoke-Step 'Set-HkzDesignerInfo' { Set-HkzDesignerInfo -Line1 'e2e 設計事務所　一級建築士事務所' -Line2 '一級建築士 e2e' -PostalCode '000-0000' -Address 'e2e' -Phone '00-0000-0000' -Url 'example.com' }
     $null = Invoke-Step 'Export-HkzPermitReport -Include' { Export-HkzPermitReport -Path (Join-Path $OutDir '確認申請　計算書（e2e）.pdf') -Include '壁量計算表 兼 耐力壁図', '柱頭柱脚金物算定', '柱の小径' -Force }
     # 梁せい計算 resets the results of 基礎 and 許容応力度計算: it comes first.
     $null = Invoke-Step 'Invoke-HkzBeamCalc' { Invoke-HkzBeamCalc }
