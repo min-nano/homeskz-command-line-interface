@@ -895,88 +895,129 @@ function Read-HkzCountRightOf($Window, [string]$Head) {
 
 # The drawings of the CAD input and 伏図 screens are drawn by HomesKZ2 itself:
 # nothing in them can be chosen by name. The commands below click them at a
-# point worked out from the grid numbers (docs/survey-results.md 16, 18),
-# with messages posted to the drawing's window only (PostMessage).
+# point worked out from the grid numbers (docs/survey-results.md 16, 18), with
+# messages posted to the drawing's window only (PostMessage).
 
 # The size of one grid of the drawings, in mm (モジュール 910).
 $script:GridMm = 910
 
 # Messages HomesKZ2 shows after an edit of the drawing that only tell what it
-# reset (parts of their text): OK.
-$script:EditNotices = @('梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。')
+# reset (parts of their text): OK. Each must be closed before the next click
+# (docs/survey-results.md 18: clicks sent while one is open are lost).
+$script:EditNotices = @('梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。', '許容応力度計算の結果がリセットされました。')
 
-# The drawing of the screen shown in the main window $Main: the window that
-# holds two scroll bars, whose positions are the grid numbers at its left and
-# top edges, and the scale chosen in the combo box 「1/…」 (1/20 to 1/250).
-# Returns Hwnd, ProcessId, Scale (the denominator), PixelsPerGrid, Left and
-# Top (the grid numbers at the edges) and Width and Height (the pixels of the
-# drawing, without the scroll bars).
+# The drawing of the screen shown in the main window $Main: the window next to
+# the two scroll bars (one across as wide as it, one down as high as it; their
+# parent is the drawing's parent), whose positions are the grid numbers at its
+# left and top edges, and the scale chosen in the combo box of 1/20 to 1/250
+# (not the one of the grid division, which also shows 1/…). Returns Hwnd,
+# Parent, HBar, VBar, ProcessId, Scale (the denominator), PixelsPerGrid, Left,
+# Top (the grid numbers at the edges), HPage, VPage, HMax, VMax (of the scroll
+# bars) and Width and Height (pixels).
 function Get-HkzPlanView($Main) {
     $kids = @(Get-HkzChild $Main.Hwnd)
-    $bars = @($kids | Where-Object { $_.Visible -and $_.Class -like '*SCROLLBAR*' })
-    $views = @($kids | Where-Object { $_.Visible -and $_.Class -like 'WindowsForms10.Window.8.*' } | Where-Object {
-            $h = $_.Hwnd
-            @($bars | Where-Object { $_.Parent -eq $h }).Count -eq 2
-        })
-    if ($views.Count -ne 1) { throw (New-HkzError "expected 1 drawing (a window with 2 scroll bars) in '$($Main.Title)', found $($views.Count)") }
-    $view = $views[0]
-    $own = @($bars | Where-Object { $_.Parent -eq $view.Hwnd })
-    $hbar = @($own | Where-Object { $_.Rect[2] -gt $_.Rect[3] })
-    $vbar = @($own | Where-Object { $_.Rect[3] -gt $_.Rect[2] })
-    if ($hbar.Count -ne 1 -or $vbar.Count -ne 1) { throw (New-HkzError 'the scroll bars of the drawing are not one across and one down') }
-    $hs = [HomesKZ.Native]::ScrollInfo($hbar[0].Hwnd)
-    $vs = [HomesKZ.Native]::ScrollInfo($vbar[0].Hwnd)
+    $found = @()
+    foreach ($g in @($kids | Where-Object { $_.Visible -and $_.Class -like '*SCROLLBAR*' } | Group-Object { $_.Parent })) {
+        $hbar = @($g.Group | Where-Object { $_.Rect[2] -gt $_.Rect[3] })
+        $vbar = @($g.Group | Where-Object { $_.Rect[3] -gt $_.Rect[2] })
+        if ($hbar.Count -ne 1 -or $vbar.Count -ne 1) { continue }
+        $parent = $hbar[0].Parent
+        foreach ($v in @($kids | Where-Object { $_.Visible -and $_.Parent -eq $parent -and $_.Class -like 'WindowsForms10.Window.8.*' -and $_.Rect[2] -eq $hbar[0].Rect[2] -and $_.Rect[3] -eq $vbar[0].Rect[3] })) {
+            $found += , @($v, $hbar[0], $vbar[0])
+        }
+    }
+    if ($found.Count -ne 1) { throw (New-HkzError "expected 1 drawing (a window beside 2 scroll bars) in '$($Main.Title)', found $($found.Count)") }
+    $view, $hbar, $vbar = $found[0]
+    $hs = [HomesKZ.Native]::ScrollInfo($hbar.Hwnd)
+    $vs = [HomesKZ.Native]::ScrollInfo($vbar.Hwnd)
     if (-not $hs -or -not $vs) { throw (New-HkzError 'cannot read the scroll bars of the drawing') }
     $scales = @($kids | Where-Object { $_.Visible -and $_.Class -like '*COMBOBOX*' } | ForEach-Object {
             $items = @([HomesKZ.Native]::ComboItems($_.Hwnd))
             $cur = [HomesKZ.Native]::ComboCur($_.Hwnd)
-            if ($cur -ge 0 -and $cur -lt $items.Count -and $items[$cur] -match '^1/(\d+)$') { [int]$Matches[1] }
+            if ($items -ccontains '1/100' -and $cur -ge 0 -and $cur -lt $items.Count -and $items[$cur] -match '^1/(\d+)$') { [int]$Matches[1] }
         })
-    if ($scales.Count -ne 1) { throw (New-HkzError "expected 1 scale (a combo box showing 1/…) in '$($Main.Title)', found $($scales.Count)") }
+    if ($scales.Count -ne 1) { throw (New-HkzError "expected 1 scale (a combo box of 1/20 to 1/250) in '$($Main.Title)', found $($scales.Count)") }
     $size = [HomesKZ.Native]::ClientSize($view.Hwnd)
     [pscustomobject]@{
         Hwnd          = $view.Hwnd
+        Parent        = $view.Parent
+        HBar          = $hbar.Hwnd
+        VBar          = $vbar.Hwnd
         ProcessId     = $Main.ProcessId
         Scale         = $scales[0]
         PixelsPerGrid = $script:GridMm / $scales[0] * [HomesKZ.Native]::Dpi($view.Hwnd) / 25.4
         Left          = $hs[3]
         Top           = $vs[3]
-        Width         = $size[0] - $vbar[0].Rect[2]
-        Height        = $size[1] - $hbar[0].Rect[3]
+        HPage         = $hs[2]
+        VPage         = $vs[2]
+        HMax          = $hs[1]
+        VMax          = $vs[1]
+        Width         = $size[0]
+        Height        = $size[1]
     }
 }
 
-# The point (client pixels of the drawing $View) of the grid numbers $X
-# (across) and $Y (down), moved by $Shift pixels (x, y). Throws an
-# ArgumentException if it is not in the part of the drawing shown.
+# Whether grid ($X, $Y) is shown in $View at least $Margin pixels from its edges.
+function Test-HkzPlanShows($View, [double]$X, [double]$Y, [int]$Margin) {
+    $px = ($X - $View.Left) * $View.PixelsPerGrid
+    $py = ($Y - $View.Top) * $View.PixelsPerGrid
+    return ($px -ge $Margin -and $py -ge $Margin -and $px -lt $View.Width - $Margin -and $py -lt $View.Height - $Margin)
+}
+
+# Scrolls the drawing of $Main, if needed, so that grid ($X, $Y) is shown (a
+# page around it), and returns the drawing (Get-HkzPlanView). Throws an
+# ArgumentException for a grid outside the drawing.
+function Show-HkzPlanPoint($Main, [double]$X, [double]$Y) {
+    $view = Get-HkzPlanView $Main
+    $margin = [int][Math]::Ceiling($view.PixelsPerGrid / 2)
+    if (Test-HkzPlanShows $view $X $Y $margin) { return $view }
+    if ($X -lt 0 -or $Y -lt 0 -or $X -gt $view.HMax + 1 -or $Y -gt $view.VMax + 1) {
+        throw (New-Object System.ArgumentException "grid ($X, $Y) is outside the drawing (0–$($view.HMax + 1), 0–$($view.VMax + 1))")
+    }
+    $want = @(
+        [int][Math]::Max(0, [Math]::Min($view.HMax - $view.HPage + 1, [Math]::Floor($X - $view.HPage / 2)))
+        [int][Math]::Max(0, [Math]::Min($view.VMax - $view.VPage + 1, [Math]::Floor($Y - $view.VPage / 2)))
+    )
+    if ($want[0] -ne $view.Left) { [HomesKZ.Native]::ScrollTo($view.Parent, $view.HBar, $true, $want[0]) }
+    if ($want[1] -ne $view.Top) { [HomesKZ.Native]::ScrollTo($view.Parent, $view.VBar, $false, $want[1]) }
+    $deadline = [DateTime]::UtcNow.AddSeconds(3)
+    while ($true) {
+        Start-Sleep -Milliseconds 300
+        $view = Get-HkzPlanView $Main
+        if ($view.Left -eq $want[0] -and $view.Top -eq $want[1]) { break }
+        if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the drawing did not scroll to $($want -join ', ') (it is at $($view.Left), $($view.Top))") }
+    }
+    if (-not (Test-HkzPlanShows $view $X $Y 0)) { throw (New-HkzError "grid ($X, $Y) is not shown after scrolling") }
+    return $view
+}
+
+# The point (client pixels of the drawing $View) of grid ($X, $Y), moved by
+# $Shift pixels (x, y). Throws if it is not in the part of the drawing shown.
 function Get-HkzPlanPoint($View, [double]$X, [double]$Y, [int[]]$Shift = @(0, 0)) {
     $px = [int][Math]::Round(($X - $View.Left) * $View.PixelsPerGrid) + $Shift[0]
     $py = [int][Math]::Round(($Y - $View.Top) * $View.PixelsPerGrid) + $Shift[1]
     if ($px -lt 0 -or $py -lt 0 -or $px -ge $View.Width -or $py -ge $View.Height) {
-        $right = $View.Left + $View.Width / $View.PixelsPerGrid
-        $bottom = $View.Top + $View.Height / $View.PixelsPerGrid
-        throw (New-Object System.ArgumentException ("grid ($X, $Y) is not in the part of the drawing shown (across {0}–{1:0.#}, down {2}–{3:0.#})" -f $View.Left, $right, $View.Top, $bottom))
+        throw (New-HkzError "grid ($X, $Y) is not in the part of the drawing shown (from $($View.Left), $($View.Top))")
     }
     return @($px, $py)
 }
 
-# The context menu open in process $ProcId (UI Automation: a top-level Menu),
-# with its items, or $null.
+# The context menu of HomesKZ2's drawings open in process $ProcId: a top-level
+# window of the class WindowsForms10.Window.20808.* (UI Automation does not
+# list it under the desktop), with the names of its visible items (MSAA). Or $null.
 function Get-HkzContextMenu([int]$ProcId) {
-    $AE = [System.Windows.Automation.AutomationElement]
-    $cond = New-Object System.Windows.Automation.AndCondition(
-        (New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $ProcId)),
-        (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Menu)))
-    $menu = $AE::RootElement.FindFirst('Children', $cond)
-    if (-not $menu) { return $null }
-    $itemCond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
-    $items = @($menu.FindAll('Descendants', $itemCond) | ForEach-Object { $_ })
-    [pscustomobject]@{ Element = $menu; Items = $items; Names = @($items | ForEach-Object { $_.Current.Name }) }
+    foreach ($h in [HomesKZ.Native]::TopWindows([uint32]$ProcId)) {
+        if ([HomesKZ.Native]::Cls($h) -like 'WindowsForms10.Window.20808.*') {
+            return [pscustomobject]@{ Hwnd = $h; Names = @([HomesKZ.Native]::MenuItemNames($h)) }
+        }
+    }
+    return $null
 }
 
 # Right-clicks the drawing $View at $Point and returns the context menu that
-# opens (Get-HkzContextMenu), or $null if none opens within 2 s. The menu is
-# left open: choose an item (Invoke-HkzContextMenuItem) or close it (Close-HkzContextMenu).
+# opens (Get-HkzContextMenu), or $null if none opens within 2 s (nothing there
+# has one). The menu is left open: choose an item (Invoke-HkzContextMenuItem)
+# or close it (Close-HkzContextMenu).
 function Open-HkzContextMenu($View, [int[]]$Point) {
     if (Get-HkzContextMenu $View.ProcessId) { throw (New-HkzError 'a context menu of HomesKZ2 is already open') }
     [HomesKZ.Native]::PostRightClick($View.Hwnd, $Point[0], $Point[1])
@@ -984,28 +1025,26 @@ function Open-HkzContextMenu($View, [int[]]$Point) {
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 200
         $menu = Get-HkzContextMenu $View.ProcessId
-        if ($menu -and $menu.Items.Count -gt 0) { return $menu }
+        if ($menu -and $menu.Names.Count -gt 0) { return $menu }
     }
     return $null
 }
 
-# Chooses the item $Name of the context menu $Menu (UI Automation Invoke).
+# Chooses the item $Name of the context menu $Menu (MSAA default action).
 function Invoke-HkzContextMenuItem($Menu, [string]$Name) {
-    $item = @($Menu.Items | Where-Object { $_.Current.Name -ceq $Name })
-    if ($item.Count -ne 1) { throw (New-HkzError "expected 1 item '$Name' in the context menu, found $($item.Count) (items: $($Menu.Names -join ', '))") }
-    $p = $item[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-    return [HomesKZ.Native]::InvokeWithin($p, $script:ActionWaitMs)
+    if (-not [HomesKZ.Native]::MenuChoose($Menu.Hwnd, $Name, $script:ActionWaitMs)) {
+        throw (New-HkzError "no item '$Name' in the context menu (items: $($Menu.Names -join ', '))")
+    }
 }
 
 # Closes the context menu $Menu without changing anything: its item
 # 「キャンセル」 if it has one, else Esc. Best effort.
-function Close-HkzContextMenu($Menu, [int]$ProcId) {
+function Close-HkzContextMenu($Menu) {
     if (-not $Menu) { return }
     try {
-        if ($Menu.Names -ccontains 'キャンセル') { $null = Invoke-HkzContextMenuItem $Menu 'キャンセル' }
-        else { [HomesKZ.Native]::PostKey([IntPtr]$Menu.Element.Current.NativeWindowHandle, 0x1B) }
+        if ($Menu.Names -ccontains 'キャンセル') { Invoke-HkzContextMenuItem $Menu 'キャンセル' }
+        else { [HomesKZ.Native]::PostKey($Menu.Hwnd, 0x1B) }
         Start-Sleep -Milliseconds 300
-        if (Get-HkzContextMenu $ProcId) { Write-Verbose 'the context menu is still open' }
     } catch { Write-Verbose "could not close the context menu: $_" }
 }
 
@@ -1015,13 +1054,13 @@ function Read-HkzContextMenu($View, [int[]]$Point) {
     $menu = Open-HkzContextMenu $View $Point
     if (-not $menu) { return @() }
     $names = $menu.Names
-    Close-HkzContextMenu $menu $View.ProcessId
+    Close-HkzContextMenu $menu
     return $names
 }
 
 # Waits $Ms for the messages that follow an edit of the drawing: those that
-# only tell what was reset ($script:EditNotices) are closed with OK; any other
-# is closed and thrown.
+# only tell what was reset ($script:EditNotices) are closed with OK (and the
+# wait starts again); any other is closed and thrown.
 function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500) {
     $deadline = [DateTime]::UtcNow.AddMilliseconds($Ms)
     while ([DateTime]::UtcNow -lt $deadline) {
@@ -1039,14 +1078,41 @@ function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500) {
     }
 }
 
-# The CAD input screen (【ＣＡＤ入力】) and how to show a storey on it: not
-# surveyed yet (docs/survey.md 18).
-$script:CadScreen = $null
+# The CAD input screen (Ver.5.20, 100 %; docs/survey-results.md 18): ［CAD］ of
+# the input screens, else the image button 「CAD基本入力」 (104 x 50 at 272,81)
+# of the menu screen; it has ［壁材種］ ［筋かい］ ［柱］.
+$script:CadScreen = @{ Name = 'CAD入力'; Button = 'CAD'; Image = @(104, 50, 272, 81); Has = @('壁材種', '筋かい', '柱'); HasNot = @() }
 
-# Shows the storey $Storey of the CAD input screen. Returns the main window.
+# Shows the CAD input screen with no kind of input going on, and the storey
+# $Storey (1 to 3; 0: as it is). Returns the main window.
 function Enter-HkzCadScreen($Main, [int]$Storey, [int]$TimeoutSeconds) {
-    if (-not $script:CadScreen) { throw (New-Object System.NotImplementedException 'showing the CAD input screen and its storeys is not surveyed yet (docs/survey.md 18)') }
-    throw (New-Object System.NotImplementedException "storey $Storey")
+    $Main = Enter-HkzCalcScreen $Main $TimeoutSeconds $script:CadScreen
+    Exit-HkzCadInput $Main $TimeoutSeconds
+    if ($Storey) { Select-HkzStorey $Main $Storey }
+    return $Main
+}
+
+# Ends the kind of input chosen on the CAD input screen (such as ［柱］, which
+# goes on until another is chosen): Esc and right clicks do not end it, closing
+# the window 「壁材種」 does (docs/survey-results.md 18). So opens it with
+# ［壁材種］ and closes it (WM_CLOSE).
+function Exit-HkzCadInput($Main, [int]$TimeoutSeconds) {
+    $null = Invoke-HkzButton $Main '壁材種'
+    $w = Wait-HkzExactWindow '壁材種' $Main.ProcessId $TimeoutSeconds
+    Close-HkzWindow $w
+}
+
+# Chooses the storey $Storey with the radio buttons 「1階 」 「2階 」 「3階 」
+# above the drawing (disabled for a storey the building does not have).
+function Select-HkzStorey($Main, [int]$Storey) {
+    $r = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.Trim() -ceq "${Storey}階" })
+    if ($r.Count -ne 1) { throw (New-HkzError "expected 1 radio button '${Storey}階' in '$($Main.Title)', found $($r.Count)") }
+    if (-not $r[0].Enabled) { throw (New-Object System.ArgumentException "the building has no storey $Storey") }
+    $on = { $s = [HomesKZ.Native]::AccState($r[0].Hwnd); $s -ge 0 -and ($s -band 0x10) -ne 0 }
+    if (& $on) { return }
+    $null = Invoke-HkzPress $r[0].Hwnd
+    Start-Sleep -Milliseconds 500
+    if (-not (& $on)) { throw (New-HkzError "storey $Storey is not chosen after its radio button was pressed") }
 }
 
 # ---------------------------------------------------------------- lock (#11)
@@ -2959,5 +3025,287 @@ function Export-HkzIfc {
     } finally { Exit-HkzLock $lock }
 }
 
-Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport
+<#
+.SYNOPSIS
+Reads the grid lines (通り芯) of the project: their names and grid numbers.
+
+.DESCRIPTION
+The commands that edit the drawings (Remove-HkzBearingWall, Set-HkzBrace)
+take a place as grid numbers: the numbers HomesKZ2 shows along the top and
+left edges of its drawings (910 mm apart, across to the right and down). The
+grid lines named X1, Y1, … sit at grid numbers set per project. This command
+shows the CAD input screen, opens 「編集(E)」 > 「通芯設定」, reads the range of the
+grid lines (「表示範囲」) and the first name (「開始記号」), and closes it with
+［キャンセル］ (nothing is changed).
+
+Only the origin 「左下」 for both directions is surveyed (X from left to right,
+Y from bottom to top); with another origin the command throws.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 60.
+
+.OUTPUTS
+One object per grid line: Axis (X or Y), Index (from the origin, from 0), Name
+(such as X1; $null for names that are not a letter and a number) and Grid
+(the grid number). A line between two grids (such as X3' of the reports of
+梁せい計算) is not listed.
+#>
+function Get-HkzGridLine {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $lock = Enter-HkzLock
+    try {
+        $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) 0 $TimeoutSeconds
+        $procId = $main.ProcessId
+        # The menu command does not return until the window closes.
+        $null = Invoke-HkzMenu $main @('編集(E)', '通芯設定')
+        $w = Wait-HkzExactWindow '通芯設定' $procId $TimeoutSeconds
+        try {
+            $kids = @(Get-HkzChild $w.Hwnd)
+            # 「表示範囲」: X from, to, Y from, to (24 x 19, in one row; disabled with ［自動］ but filled).
+            $boxes = @($kids | Where-Object { $_.Visible -and $_.Class -like '*EDIT*' -and $_.Rect[2] -eq 24 -and $_.Rect[3] -eq 19 } | Sort-Object { $_.Rect[0] })
+            if ($boxes.Count -ne 4) { throw (New-HkzError "expected 4 boxes of 「表示範囲」 in '通芯設定', found $($boxes.Count)") }
+            $range = @($boxes | ForEach-Object {
+                    $t = $_.Text.Trim(); $n = 0
+                    if (-not [int]::TryParse($t, [ref]$n)) { throw (New-HkzError "a box of 「表示範囲」 shows '$t', not a number") }
+                    $n
+                })
+            # 「通り芯の原点」: X 左下 (a radio button with text); Y: four radio buttons
+            # without text (14 x 13), from the left 左上, 左下, 右上, 右下.
+            if (-not (Test-HkzOn $w '左下')) { throw (New-Object System.NotImplementedException 'the X grid lines do not start at the bottom left (通芯設定); only 左下 is surveyed') }
+            $yOrigin = @($kids | Where-Object { (Test-HkzButton $_) -and -not $_.Text -and $_.Rect[2] -eq 14 -and $_.Rect[3] -eq 13 } | Sort-Object { $_.Rect[0] })
+            if ($yOrigin.Count -ne 4) { throw (New-HkzError "expected 4 radio buttons of the Y origin in '通芯設定', found $($yOrigin.Count)") }
+            $st = [HomesKZ.Native]::AccState($yOrigin[1].Hwnd)
+            if ($st -lt 0 -or ($st -band 0x10) -eq 0) { throw (New-Object System.NotImplementedException 'the Y grid lines do not start at the bottom left (通芯設定); only 左下 is surveyed') }
+            # 「開始記号」: the combo boxes of the chosen kind of names are enabled (such as 「X1～」).
+            $first = @($kids | Where-Object { $_.Visible -and $_.Enabled -and $_.Class -like '*COMBOBOX*' } | Sort-Object { $_.Rect[1] }, { $_.Rect[0] } | ForEach-Object {
+                    $items = @([HomesKZ.Native]::ComboItems($_.Hwnd)); $cur = [HomesKZ.Native]::ComboCur($_.Hwnd)
+                    if ($cur -ge 0 -and $cur -lt $items.Count) { $items[$cur] }
+                })
+            Write-Verbose "通芯設定: range $($range -join ', '); first names $($first -join ', ')"
+        } finally {
+            try { $null = Invoke-HkzButton $w 'キャンセル' } catch { Write-Verbose "could not cancel: $_" }
+        }
+        $name = {
+            param([int]$Axis, [int]$Index)
+            if ($first.Count -ne 2 -or $first[$Axis] -notmatch '^(\D*)(\d+)～$') { return $null }
+            return ('{0}{1}' -f $Matches[1], ([int]$Matches[2] + $Index))
+        }
+        for ($i = 0; $i -le $range[1] - $range[0]; $i++) {
+            [pscustomobject]@{ Axis = 'X'; Index = $i; Name = (& $name 0 $i); Grid = $range[0] + $i }
+        }
+        for ($i = 0; $i -le $range[3] - $range[2]; $i++) {
+            [pscustomobject]@{ Axis = 'Y'; Index = $i; Name = (& $name 1 $i); Grid = $range[3] - $i }
+        }
+    } finally { Exit-HkzLock $lock }
+}
+
+# The shift (pixels) from the center line of a wall to its board (面材), on
+# the side $Face (docs/survey-results.md 16: 4 to 14 px at 1/100, 96 DPI).
+function Get-HkzFaceShift($View, [string]$Face) {
+    $d = [int][Math]::Round(9 * $View.PixelsPerGrid / 34.39)
+    switch ($Face) {
+        '上' { return @(0, -$d) }
+        '下' { return @(0, $d) }
+        '左' { return @(-$d, 0) }
+        '右' { return @($d, 0) }
+        default { return @(0, 0) }
+    }
+}
+
+<#
+.SYNOPSIS
+Removes a bearing wall (耐力壁) at a place of the CAD input drawing.
+
+.DESCRIPTION
+Shows the storey on the CAD input screen, scrolls the drawing to the place
+if needed, right-clicks it, and chooses 「耐力壁削除」 of the menu (HomesKZ2
+asks nothing). Messages that tell that results were reset (梁せい計算,
+許容応力度計算) are closed with OK. Then right-clicks the place again to check
+that no bearing wall is left there.
+
+Throws an ArgumentException if there is no bearing wall at the place (no
+menu, or one without 「耐力壁削除」). Undo-HkzEdit puts the wall back.
+
+.PARAMETER Storey
+The storey: 1 to 3.
+
+.PARAMETER GridX
+The place across, as a grid number (Get-HkzGridLine): a point on the wall.
+
+.PARAMETER GridY
+The place down, as a grid number.
+
+.PARAMETER Face
+For a board (面材), the side of the center line it is on: 上, 下, 左 or 右 (the
+click is 9 px that way at 1/100). Braces (筋かい) are on the center line.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 60.
+#>
+function Remove-HkzBearingWall {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 3)]
+        [int]$Storey,
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [ValidateSet('上', '下', '左', '右')]
+        [string]$Face,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $lock = Enter-HkzLock
+    try {
+        $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
+        $view = Show-HkzPlanPoint $main $GridX $GridY
+        $point = Get-HkzPlanPoint $view $GridX $GridY (Get-HkzFaceShift $view $Face)
+        $menu = Open-HkzContextMenu $view $point
+        if (-not $menu -or $menu.Names -cnotcontains '耐力壁削除') {
+            Close-HkzContextMenu $menu
+            throw (New-Object System.ArgumentException "no bearing wall at grid ($GridX, $GridY) of storey $Storey")
+        }
+        Invoke-HkzContextMenuItem $menu '耐力壁削除'
+        Complete-HkzEdit $main.ProcessId
+        if ((Read-HkzContextMenu $view $point) -ccontains '耐力壁削除') {
+            throw (New-HkzError "a bearing wall is still at grid ($GridX, $GridY) after 耐力壁削除 (another wall there?)")
+        }
+        [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Removed = $true }
+    } finally { Exit-HkzLock $lock }
+}
+
+<#
+.SYNOPSIS
+Makes a brace (筋かい) single (シングル) or double (ダブル, crossed).
+
+.DESCRIPTION
+Shows the storey on the CAD input screen, right-clicks the brace and chooses
+「耐力壁変更」 of the menu; in the window 「耐力壁変更」 presses ［シングル］ or
+［ダブル］ and OK. Messages that tell that results were reset are closed with
+OK. Then right-clicks it again: the menu has 「筋かい向き反転」 for a single
+brace only, which tells which it is now.
+
+Throws an ArgumentException if there is no bearing wall at the place, or if
+it is not a brace (the window of a board has no ［シングル］).
+
+.PARAMETER Storey
+The storey: 1 to 3.
+
+.PARAMETER GridX
+The place across, as a grid number (Get-HkzGridLine): a point on the brace.
+
+.PARAMETER GridY
+The place down, as a grid number.
+
+.PARAMETER Type
+シングル or ダブル.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 60.
+#>
+function Set-HkzBrace {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 3)]
+        [int]$Storey,
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('シングル', 'ダブル')]
+        [string]$Type,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $lock = Enter-HkzLock
+    try {
+        $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
+        $procId = $main.ProcessId
+        $view = Show-HkzPlanPoint $main $GridX $GridY
+        $point = Get-HkzPlanPoint $view $GridX $GridY
+        $menu = Open-HkzContextMenu $view $point
+        if (-not $menu -or $menu.Names -cnotcontains '耐力壁変更') {
+            Close-HkzContextMenu $menu
+            throw (New-Object System.ArgumentException "no bearing wall at grid ($GridX, $GridY) of storey $Storey")
+        }
+        Invoke-HkzContextMenuItem $menu '耐力壁変更'
+        $dialog = Wait-HkzExactWindow '耐力壁変更' $procId $TimeoutSeconds
+        $b = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq $Type })
+        if ($b.Count -ne 1) {
+            Stop-HkzInputDialog $dialog
+            throw (New-Object System.ArgumentException "the bearing wall at grid ($GridX, $GridY) is not a brace (no ［$Type］ in '耐力壁変更')")
+        }
+        $null = Invoke-HkzPress $b[0].Hwnd
+        Start-Sleep -Milliseconds 300
+        if ([HomesKZ.Native]::AccRole($b[0].Hwnd) -eq 45) {
+            $st = [HomesKZ.Native]::AccState($b[0].Hwnd)
+            if (($st -band 0x10) -eq 0) { Stop-HkzInputDialog $dialog; throw (New-HkzError "［$Type］ is not on after it was pressed") }
+        }
+        Close-HkzInputDialog $dialog $script:EditNotices $TimeoutSeconds
+        Complete-HkzEdit $procId
+        $names = @(Read-HkzContextMenu $view $point)
+        if ($names -cnotcontains '耐力壁変更') { throw (New-HkzError "no bearing wall at grid ($GridX, $GridY) after 耐力壁変更") }
+        $single = $names -ccontains '筋かい向き反転'
+        if ($single -ne ($Type -ceq 'シングル')) { throw (New-HkzError "the brace at grid ($GridX, $GridY) is not $Type after 耐力壁変更") }
+        [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Type = $Type }
+    } finally { Exit-HkzLock $lock }
+}
+
+<#
+.SYNOPSIS
+Undoes the last edit of the drawings (「編集(E)」 > 「元に戻す」).
+
+.DESCRIPTION
+Chooses 「元に戻す」 of the menu 「編集(E)」 of the screen shown, which undoes
+one edit of the CAD input or 伏図 drawings (such as Remove-HkzBearingWall).
+Results of calculations that the edit reset are not brought back. Throws if
+there is nothing to undo (the item is disabled).
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+#>
+function Undo-HkzEdit {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [int]$ProcessId
+    )
+    $ErrorActionPreference = 'Stop'
+    $lock = Enter-HkzLock
+    try {
+        $main = Get-HkzMainWindow $ProcessId
+        Clear-HkzStaleMessage $main.ProcessId
+        $null = Invoke-HkzMenu $main @('編集(E)', '元に戻す')
+        Complete-HkzEdit $main.ProcessId
+        [pscustomobject]@{ Undone = $true; Title = (Get-HkzMainWindow $main.ProcessId).Title }
+    } finally { Exit-HkzLock $lock }
+}
+
+Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit
 

@@ -9,7 +9,8 @@
     CompatiblePSEditions = @('Desktop')
     FunctionsToExport = @('Open-HkzProject', 'Import-HkzIfc', 'Invoke-HkzCalc', 'Export-HkzReport', 'Export-HkzPermitReport', 'Set-HkzDesignerInfo', 'Set-HkzClearHeight', 'Close-HkzProject', 'Save-HkzProject', 'Export-HkzIfc',
                           'Set-HkzLoadSetting', 'Set-HkzExternalForce', 'Set-HkzRoofSetting', 'Set-HkzFoundationSpec', 'Invoke-HkzAutoInput',
-                          'Invoke-HkzBeamCalc', 'Export-HkzBeamReport', 'Invoke-HkzAllowableStressCalc', 'Export-HkzAllowableStressReport')
+                          'Invoke-HkzBeamCalc', 'Export-HkzBeamReport', 'Invoke-HkzAllowableStressCalc', 'Export-HkzAllowableStressReport',
+                          'Get-HkzGridLine', 'Remove-HkzBearingWall', 'Set-HkzBrace', 'Undo-HkzEdit')
     CmdletsToExport   = @()
     VariablesToExport = @()
     AliasesToExport   = @()

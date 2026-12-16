@@ -184,6 +184,57 @@ public static class Native {
     public static void PostMove(IntPtr h, int x, int y) {
         PostMessage(h, 0x0200, IntPtr.Zero, (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF)));
     }
+    [DllImport("oleacc.dll")] static extern int AccessibleChildren(IAccessible a, int start, int count, [Out] object[] children, out int obtained);
+    // The menu items (MSAA role 12) of a window's client object and its
+    // descendants (2 levels), without the invisible ones (STATE_SYSTEM_INVISIBLE):
+    // a WinForms context menu lists the items it hides for the clicked thing
+    // too (UI Automation even shows them), MSAA marks them.
+    static void MenuItems(IAccessible a, int depth, List<KeyValuePair<IAccessible, object>> r) {
+        int n = a.accChildCount; if (n <= 0) return;
+        var kids = new object[n]; int got;
+        if (AccessibleChildren(a, 0, n, kids, out got) != 0) return;
+        for (int i = 0; i < got; i++) {
+            IAccessible ca = kids[i] as IAccessible;
+            IAccessible owner = ca ?? a; object id = ca != null ? (object)0 : kids[i];
+            int role = -1, state = 0;
+            try { role = Convert.ToInt32(owner.get_accRole(id)); state = Convert.ToInt32(owner.get_accState(id)); } catch (Exception) { continue; }
+            if (role == 12) { if ((state & 0x8000) == 0) r.Add(new KeyValuePair<IAccessible, object>(owner, id)); }
+            else if (ca != null && depth > 0) MenuItems(ca, depth - 1, r);
+        }
+    }
+    static List<KeyValuePair<IAccessible, object>> MenuItemList(IntPtr h) {
+        var r = new List<KeyValuePair<IAccessible, object>>();
+        var a = Acc(h); if (a != null) MenuItems(a, 2, r);
+        return r;
+    }
+    // The names of the visible menu items of a menu window (MSAA).
+    public static string[] MenuItemNames(IntPtr h) {
+        var r = new List<string>();
+        foreach (var kv in MenuItemList(h)) { string n = null; try { n = kv.Key.get_accName(kv.Value); } catch (Exception) { } r.Add(n ?? ""); }
+        return r.ToArray();
+    }
+    // Chooses the visible item named name of a menu window (MSAA default
+    // action), waited for at most ms as in Within. False if there is no such item.
+    // The lookup runs on the same thread as the action (the MSAA objects of
+    // another process belong to the apartment that got them).
+    public static bool MenuChoose(IntPtr h, string name, int ms) {
+        bool found = false;
+        Within(() => {
+            foreach (var kv in MenuItemList(h)) {
+                string n = null; try { n = kv.Key.get_accName(kv.Value); } catch (Exception) { }
+                if (n == name) { found = true; kv.Key.accDoDefaultAction(kv.Value); return; }
+            }
+        }, ms);
+        return found;
+    }
+    [DllImport("user32.dll")] static extern int SetScrollPos(IntPtr h, int bar, int pos, bool redraw);
+    // Scrolls a view whose scroll bar is the control bar, a child of parent:
+    // sets the bar's pos and tells the parent (WM_HSCROLL or WM_VSCROLL with
+    // SB_THUMBPOSITION and the bar), which redraws the view at that pos.
+    public static void ScrollTo(IntPtr parent, IntPtr bar, bool across, int pos) {
+        SetScrollPos(bar, 2, pos, true); // SB_CTL
+        PostMessage(parent, across ? 0x0114u : 0x0115u, (IntPtr)(((pos & 0xFFFF) << 16) | 4), bar); // SB_THUMBPOSITION
+    }
     [StructLayout(LayoutKind.Sequential)] struct SCROLLINFO { public uint cbSize, fMask; public int nMin, nMax; public uint nPage; public int nPos, nTrackPos; }
     [DllImport("user32.dll")] static extern bool GetScrollInfo(IntPtr h, int bar, ref SCROLLINFO si);
     // A scroll bar control (SB_CTL): { min, max, page, pos }, or null if it does not tell.

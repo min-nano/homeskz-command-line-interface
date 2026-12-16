@@ -15,6 +15,10 @@
 | `Set-HkzFoundationSpec` | `-ShearRebarTie`: `フックあり`・`ユニット鉄筋等`・`設計者判断`・`フックなし`、`-BearingCapacity`: 地盤の長期許容応力度 qa（kN/㎡）、`-SlabRebarShort`・`-SlabRebarLong`: 底盤の補強筋の径（`D13` など）、`-SlabRebarShortPitch`・`-SlabRebarLongPitch`: そのピッチ（mm）、`-ProcessId`、`-TimeoutSeconds`（どれか 1 つ以上を指定） | 指定した項目の、開き直して読んだ値 |
 | `Set-HkzClearHeight` | `-Storey1`・`-Storey2`: 1 階・2 階の横架材間内法寸法（mm。どちらか 1 つ以上）、`-ProcessId`、`-TimeoutSeconds` | `Storey1`・`Storey2`（開き直して読んだ値） |
 | `Set-HkzDesignerInfo` | `-Line1`・`-Line2`: 幅の広い 2 行（事務所名・登録番号・氏名など）、`-PostalCode`、`-Address`、`-Phone`、`-Url`（省略した欄はそのまま。改行は不可）、`-ShowInFooter`・`-HideInFooter`（省略するとそのまま）、`-ProcessId`、`-TimeoutSeconds` | 6 つの欄の値と `ShowInFooter` |
+| `Get-HkzGridLine` | `-ProcessId`、`-TimeoutSeconds`（既定 60） | 通り芯ごとに `Axis`（X・Y）・`Index`・`Name`（X1 など）・`Grid`（グリッド番号） |
+| `Remove-HkzBearingWall` | `-Storey`: 1〜3、`-GridX`・`-GridY`: 耐力壁の上の点（グリッド番号。小数可）、`-Face`: 面材の側 `上`・`下`・`左`・`右`、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Removed` |
+| `Set-HkzBrace` | `-Storey`、`-GridX`・`-GridY`: 筋かいの上の点、`-Type`: `シングル`・`ダブル`、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Type` |
+| `Undo-HkzEdit` | `-ProcessId` | `Undone`・`Title` |
 | `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
 | `Invoke-HkzBeamCalc` | `-ResetManualDepth`（手入力の梁せいをリセット。省略すると残す）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Total`・`NG`・`OverRatio`（検定結果一覧の件数。一覧が無いデータでは空）・`ManualDepth`・`Title` |
 | `Export-HkzBeamReport` | `-Path`: .pdf の絶対パス、`-Report`: `計算書`（既定）・`計算結果一覧表`、`-All`（計算書を「すべて印刷」で）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length` |
@@ -181,6 +185,22 @@ IFC に求められること:
 - 欄は 1 行なので改行は入れられません（改行を含む値は `ArgumentException`）。
 - 一度も設定していない新しいデータでは、帳票の出力の前に「設計者情報が未設定です。」が出ます。設定した後に出なくなるかは未確認です。
 - Ver.5.20 で確認しました（2026-12-17。e2e と、既存の物件のコピーで `-Line2` だけを変え、ほかの欄とラジオが変わらないこと）。
+
+## 図の編集（#24）
+
+CAD 入力の図は HomesKZ2 が独自に描画しており、部材を名前や一覧で選ぶ手段がありません。図の窓へのメッセージ（`PostMessage`）で、位置を計算してクリック・右クリックします（[調査の結果](survey-results.md) 16・18）。
+
+- 位置は**グリッド番号**で指定します。図の上端・左端に出る番号で、910 mm ごと、横は右へ、縦は下へ増えます。通り名（X1・Y1 など）との対応は物件ごとの設定なので、`Get-HkzGridLine` で読みます（メニュー「編集(E)」>「通芯設定」の「表示範囲」と「開始記号」を読み、［キャンセル］で閉じる）。通り芯の原点が X・Y とも「左下」の物件だけに対応します（ほかは例外）。
+- 換算: 図の窓（スクロールバーの隣の窓）の client 座標 x = (グリッド番号 − 横のスクロールバーの pos) × 910 ÷ 縮尺の分母 × DPI ÷ 25.4（1/100・96 DPI で 34.39 px）。y も同じ。点が見えていなければ、スクロールバーの pos を変えて（`SetScrollPos` と `SB_THUMBPOSITION` を親の窓へ）見えるようにします。
+- 画面: CAD 入力の画面（入力の画面の［CAD］、またはメニューの画面の画像ボタン「CAD基本入力」104×50 @272,81）、階はラジオ「1階 」〜「3階 」。入力の種類（［柱］など）が選ばれたままだとクリックが入力になるので、先に［壁材種］の窓を開いて閉じ（`WM_CLOSE`）、入力を抜けます（Esc・右クリックでは抜けない）。この後、図に耐力壁線が表示されたままになります。
+- 右クリックのメニューは `WindowsForms10.Window.20808.*` のトップレベルの窓で、UI Automation では見つからない（隠れた項目も出る）ので MSAA で読み、選びます。
+- 編集の後の「梁せい計算の結果がリセットされました。」などのリセットの知らせは、1 回ごとに OK で閉じます（残したまま次のクリックを送ると、編集が図に現れないことがある）。
+- `Undo-HkzEdit` は「編集(E)」>「元に戻す」で、1 回で 1 つの編集を戻します。計算結果のリセットは戻りません。
+
+- `Remove-HkzBearingWall`: 点を右クリック → 「耐力壁削除」（確認なし）。もう一度右クリックして耐力壁が残っていないことを確かめます。面材は取り付いた側を右クリックするので `-Face` で側を指定します（中心線から 9 px。1/100）。
+- `Set-HkzBrace`: 点を右クリック → 「耐力壁変更」→ 窓「耐力壁変更」の［シングル］・［ダブル］→［OK］。もう一度右クリックし、「筋かい向き反転」（シングルの筋かいだけに出る）の有無で確かめます。
+
+- 実機での確認はまだです（[ロードマップ](roadmap.md)）。柱の追加は、既に柱があるところをクリックすると確認なしで柱が消え、柱の有無を読む手段がまだ無いため未実装です。
 
 ## 許容応力度計算の入力
 

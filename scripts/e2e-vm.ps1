@@ -7,6 +7,8 @@ For the Windows machine where HomesKZ2 is installed and licensed, run in the
 logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
 
    1. Open-HkzProject  -Project (a copy of a project of yours)
+      Get-HkzGridLine; with -Brace, Set-HkzBrace ダブル there and Undo-HkzEdit; with
+      -Wall, Remove-HkzBearingWall there and Undo-HkzEdit (the drawing is as before)
    2. Set-HkzClearHeight -Storey1 2800, Invoke-HkzCalc, Export-HkzReport (壁量計算) into -OutDir
    3. Invoke-HkzCalc, Export-HkzReport -Calculation 偏心率, then 柱小径
       Export-HkzPermitReport: as it is, Set-HkzDesignerInfo, then with -Include (3 reports) into a
@@ -36,7 +38,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e-vm.ps1 -Project 
 param(
     [Parameter(Mandatory = $true)]
     [string]$Project,
-    [string]$OutDir = (Join-Path ([System.IO.Path]::GetTempPath()) 'hkz-e2e')
+    [string]$OutDir = (Join-Path ([System.IO.Path]::GetTempPath()) 'hkz-e2e'),
+    # A single brace of the project: @{ Storey = 1; GridX = 41; GridY = 28 } (grid numbers, Get-HkzGridLine).
+    [hashtable]$Brace,
+    # A bearing wall of the project: @{ Storey = 1; GridX = 41; GridY = 28 } (and Face = '上' for a board).
+    [hashtable]$Wall
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -61,6 +67,15 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
 $opened = Invoke-Step 'Open-HkzProject' { Open-HkzProject -Path $Project }
 if ($opened) {
     $fixture = { param($Name) Join-Path $root "HomesKZ\tests\fixtures\$Name" }
+    $null = Invoke-Step 'Get-HkzGridLine' { $g = @(Get-HkzGridLine); if ($g.Count -eq 0) { throw 'no grid lines' }; $g | Select-Object -First 2 }
+    if ($Brace) {
+        $braced = Invoke-Step 'Set-HkzBrace' { Set-HkzBrace @Brace -Type ダブル }
+        if ($braced) { $null = Invoke-Step 'Undo-HkzEdit (brace)' { Undo-HkzEdit } }
+    }
+    if ($Wall) {
+        $removed = Invoke-Step 'Remove-HkzBearingWall' { Remove-HkzBearingWall @Wall }
+        if ($removed) { $null = Invoke-Step 'Undo-HkzEdit (wall)' { Undo-HkzEdit } }
+    }
     $null = Invoke-Step 'Set-HkzClearHeight' { Set-HkzClearHeight -Storey1 2800 }
     $null = Invoke-Step 'Invoke-HkzCalc' { Invoke-HkzCalc }
     $null = Invoke-Step 'Export-HkzReport' { Export-HkzReport -Path (Join-Path $OutDir 'report.pdf') -Force }
