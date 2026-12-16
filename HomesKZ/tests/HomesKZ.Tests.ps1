@@ -145,6 +145,7 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzFoundationSpec'; why = 'no setting'; params = @{} }
         @{ name = 'Set-HkzFoundationSpec'; why = 'a bar that is not D..'; params = @{ SlabRebarLong = '13' } }
         @{ name = 'Set-HkzDesignerInfo'; why = 'a line feed'; params = @{ Line1 = "a`nb" } }
+        @{ name = 'Set-HkzDesignerInfo'; why = 'both -ShowInFooter and -HideInFooter'; params = @{ ShowInFooter = $true; HideInFooter = $true } }
         @{ name = 'Invoke-HkzAutoInput'; why = 'an unknown target'; params = @{ Target = '伏図' } }
     ) {
         $err = $null

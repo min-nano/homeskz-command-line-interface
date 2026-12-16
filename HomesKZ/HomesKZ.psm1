@@ -1473,8 +1473,8 @@ Sets the designer's information (設計者情報) printed in the footer of the r
 .DESCRIPTION
 Shows the screen 「確認申請」 and opens ［設計者情報設定］. In the group
 「フッター情報」 sets the given boxes, turns on 「設計者情報をフッターに表示する」
-(or 「…表示しない」 with -HideInFooter), and presses OK. Boxes that are not given
-are left as they are. The dialog is opened again to check what was kept.
+with -ShowInFooter (「…表示しない」 with -HideInFooter), and presses OK. Boxes
+and the radio buttons that are not given are left as they are. The dialog is opened again to check what was kept.
 
 The six boxes have no headings (Ver.5.20); they are told apart by their place:
 two wide lines (Line1, Line2: such as the office, its registration and the
@@ -1499,8 +1499,11 @@ The phone and fax.
 .PARAMETER Url
 The URL.
 
+.PARAMETER ShowInFooter
+Turn on 「設計者情報をフッターに表示する」.
+
 .PARAMETER HideInFooter
-Turn on 「設計者情報をフッターに表示しない」. Without it, 「…表示する」 is turned on.
+Turn on 「設計者情報をフッターに表示しない」. Without either, the radio buttons are left as they are.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -1518,6 +1521,7 @@ function Set-HkzDesignerInfo {
         [AllowEmptyString()][string]$Address,
         [AllowEmptyString()][string]$Phone,
         [AllowEmptyString()][string]$Url,
+        [switch]$ShowInFooter,
         [switch]$HideInFooter,
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
@@ -1528,7 +1532,8 @@ function Set-HkzDesignerInfo {
     foreach ($n in $names) {
         if ($PSBoundParameters.ContainsKey($n) -and $PSBoundParameters[$n] -match '[\r\n]') { throw (New-Object System.ArgumentException "$n has a line feed; each box is one line.") }
     }
-    $radio = if ($HideInFooter) { '設計者情報をフッターに表示しない' } else { '設計者情報をフッターに表示する' }
+    if ($ShowInFooter -and $HideInFooter) { throw (New-Object System.ArgumentException 'Give -ShowInFooter or -HideInFooter, not both.') }
+    $radio = if ($HideInFooter) { '設計者情報をフッターに表示しない' } elseif ($ShowInFooter) { '設計者情報をフッターに表示する' } else { $null }
     $lock = Enter-HkzLock
     try {
         $open = {
@@ -1544,7 +1549,7 @@ function Set-HkzDesignerInfo {
             foreach ($n in $names) {
                 if ($PSBoundParameters.ContainsKey($n)) { Set-HkzEditText $boxes[$n] ([string]$PSBoundParameters[$n]) $n }
             }
-            Set-HkzRadio $dialog $radio
+            if ($radio) { Set-HkzRadio $dialog $radio }
         } catch { Stop-HkzInputDialog $dialog; throw }
         Close-HkzInputDialog $dialog @() $TimeoutSeconds
 
@@ -1557,7 +1562,7 @@ function Set-HkzDesignerInfo {
         } finally { Stop-HkzInputDialog $dialog }
         $bound = $PSBoundParameters   # a script block of Where-Object has its own
         $bad = @($names | Where-Object { $bound.ContainsKey($_) -and $kept[$_] -cne [string]$bound[$_] } | ForEach-Object { "$_ shows '$($kept[$_])'" })
-        if ($kept.ShowInFooter -eq [bool]$HideInFooter) { $bad += "'$radio' is not on" }
+        if ($radio -and $kept.ShowInFooter -ne [bool]$ShowInFooter) { $bad += "'$radio' is not on" }
         if ($bad.Count -gt 0) { throw (New-HkzError ("「設計者情報設定」 did not keep the values: {0}" -f ($bad -join '; '))) }
         [pscustomobject]$kept
     } finally { Exit-HkzLock $lock }
@@ -1568,7 +1573,8 @@ function Set-HkzDesignerInfo {
 # and Address (on the left, top first), Phone and Url (on the right, top first).
 function Get-HkzDesignerBox($Dialog) {
     $kids = @(Get-HkzChild $Dialog.Hwnd | Where-Object { $_.Visible })
-    $group = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq 'フッター情報' })
+    # A panel (WindowsForms10.Window.8, Ver.5.20) with the text, not a group box.
+    $group = @($kids | Where-Object { $_.Text -ceq 'フッター情報' })
     if ($group.Count -ne 1) { throw (New-HkzError "expected 1 group 'フッター情報' in '$($Dialog.Title)', found $($group.Count)") }
     $g = $group[0].Rect   # left, top, width, height
     $edits = @($kids | Where-Object { $_.Class -like '*EDIT*' -and $_.Rect[0] -ge $g[0] -and $_.Rect[1] -ge $g[1] -and $_.Rect[0] + $_.Rect[2] -le $g[0] + $g[2] -and $_.Rect[1] + $_.Rect[3] -le $g[1] + $g[3] })
@@ -1846,7 +1852,11 @@ function Set-HkzFoundationSpec {
             if ($SlabRebarShortPitch) { Set-HkzEditText $pitch[0] ([string]$SlabRebarShortPitch) '短辺のピッチ' }
             if ($SlabRebarLongPitch) { Set-HkzEditText $pitch[1] ([string]$SlabRebarLongPitch) '長辺のピッチ' }
         } catch { Stop-HkzInputDialog $dialog; throw }
-        Close-HkzInputDialog $dialog @('［基礎梁のせん断補強筋と主筋の緊結］が', '梁せい計算の結果がリセットされました。') $TimeoutSeconds
+        # Notes: the width of the beam for フックあり; a change of the tie (「[基礎梁の…緊結]\nの設定が
+        # 変更されています。…よろしいですか？」, OK/キャンセル); the results reset (Ver.5.20).
+        # The caution of フックなし (「▼留意事項 ：…プログラム認定の対象外になります。…」) is the
+        # designer's to read: it is thrown.
+        Close-HkzInputDialog $dialog @('［基礎梁のせん断補強筋と主筋の緊結］が', '[基礎梁のせん断補強筋と主筋の緊結]', '梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。') $TimeoutSeconds
 
         # Read back what HomesKZ2 kept.
         $dialog = & $open
