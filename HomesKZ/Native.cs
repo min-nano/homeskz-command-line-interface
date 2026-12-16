@@ -172,6 +172,35 @@ public static class Native {
         PostMessage(h, 0x0201, (IntPtr)0x0001, lp);    // WM_LBUTTONDOWN, MK_LBUTTON
         PostMessage(h, 0x0202, IntPtr.Zero, lp);       // WM_LBUTTONUP
     }
+    // A right click at a point of one window (client coordinates), posted to it
+    // only, as PostClick: opens the context menu of what is under the point.
+    public static void PostRightClick(IntPtr h, int x, int y) {
+        IntPtr lp = (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
+        PostMessage(h, 0x0200, IntPtr.Zero, lp);       // WM_MOUSEMOVE
+        PostMessage(h, 0x0204, (IntPtr)0x0002, lp);    // WM_RBUTTONDOWN, MK_RBUTTON
+        PostMessage(h, 0x0205, IntPtr.Zero, lp);       // WM_RBUTTONUP
+    }
+    // The mouse moved to a point of one window (client coordinates), posted to it.
+    public static void PostMove(IntPtr h, int x, int y) {
+        PostMessage(h, 0x0200, IntPtr.Zero, (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF)));
+    }
+    [StructLayout(LayoutKind.Sequential)] struct SCROLLINFO { public uint cbSize, fMask; public int nMin, nMax; public uint nPage; public int nPos, nTrackPos; }
+    [DllImport("user32.dll")] static extern bool GetScrollInfo(IntPtr h, int bar, ref SCROLLINFO si);
+    // A scroll bar control (SB_CTL): { min, max, page, pos }, or null if it does not tell.
+    public static int[] ScrollInfo(IntPtr h) {
+        var si = new SCROLLINFO(); si.cbSize = (uint)Marshal.SizeOf(typeof(SCROLLINFO)); si.fMask = 0x17; // SIF_RANGE | SIF_PAGE | SIF_POS
+        if (!GetScrollInfo(h, 2, ref si)) return null;
+        return new int[] { si.nMin, si.nMax, (int)si.nPage, si.nPos };
+    }
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+    // The size of a window's client area: { width, height }.
+    public static int[] ClientSize(IntPtr h) { RECT r; GetClientRect(h, out r); return new int[] { r.R - r.L, r.B - r.T }; }
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+    // The DPI of a window (Windows 10 1607 and later), else 96.
+    public static int Dpi(IntPtr h) {
+        try { uint d = GetDpiForWindow(h); return d == 0 ? 96 : (int)d; }
+        catch (EntryPointNotFoundException) { return 96; }
+    }
     // A key pressed on one window (WM_KEYDOWN / WM_KEYUP posted to it).
     public static void PostKey(IntPtr h, int vk) {
         PostMessage(h, 0x0100, (IntPtr)vk, (IntPtr)1);

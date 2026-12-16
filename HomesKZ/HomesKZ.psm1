@@ -891,6 +891,164 @@ function Read-HkzCountRightOf($Window, [string]$Head) {
 }
 
 
+# ---------------------------------------------------------------- drawings (#24, #26)
+
+# The drawings of the CAD input and 伏図 screens are drawn by HomesKZ2 itself:
+# nothing in them can be chosen by name. The commands below click them at a
+# point worked out from the grid numbers (docs/survey-results.md 16, 18),
+# with messages posted to the drawing's window only (PostMessage).
+
+# The size of one grid of the drawings, in mm (モジュール 910).
+$script:GridMm = 910
+
+# Messages HomesKZ2 shows after an edit of the drawing that only tell what it
+# reset (parts of their text): OK.
+$script:EditNotices = @('梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。')
+
+# The drawing of the screen shown in the main window $Main: the window that
+# holds two scroll bars, whose positions are the grid numbers at its left and
+# top edges, and the scale chosen in the combo box 「1/…」 (1/20 to 1/250).
+# Returns Hwnd, ProcessId, Scale (the denominator), PixelsPerGrid, Left and
+# Top (the grid numbers at the edges) and Width and Height (the pixels of the
+# drawing, without the scroll bars).
+function Get-HkzPlanView($Main) {
+    $kids = @(Get-HkzChild $Main.Hwnd)
+    $bars = @($kids | Where-Object { $_.Visible -and $_.Class -like '*SCROLLBAR*' })
+    $views = @($kids | Where-Object { $_.Visible -and $_.Class -like 'WindowsForms10.Window.8.*' } | Where-Object {
+            $h = $_.Hwnd
+            @($bars | Where-Object { $_.Parent -eq $h }).Count -eq 2
+        })
+    if ($views.Count -ne 1) { throw (New-HkzError "expected 1 drawing (a window with 2 scroll bars) in '$($Main.Title)', found $($views.Count)") }
+    $view = $views[0]
+    $own = @($bars | Where-Object { $_.Parent -eq $view.Hwnd })
+    $hbar = @($own | Where-Object { $_.Rect[2] -gt $_.Rect[3] })
+    $vbar = @($own | Where-Object { $_.Rect[3] -gt $_.Rect[2] })
+    if ($hbar.Count -ne 1 -or $vbar.Count -ne 1) { throw (New-HkzError 'the scroll bars of the drawing are not one across and one down') }
+    $hs = [HomesKZ.Native]::ScrollInfo($hbar[0].Hwnd)
+    $vs = [HomesKZ.Native]::ScrollInfo($vbar[0].Hwnd)
+    if (-not $hs -or -not $vs) { throw (New-HkzError 'cannot read the scroll bars of the drawing') }
+    $scales = @($kids | Where-Object { $_.Visible -and $_.Class -like '*COMBOBOX*' } | ForEach-Object {
+            $items = @([HomesKZ.Native]::ComboItems($_.Hwnd))
+            $cur = [HomesKZ.Native]::ComboCur($_.Hwnd)
+            if ($cur -ge 0 -and $cur -lt $items.Count -and $items[$cur] -match '^1/(\d+)$') { [int]$Matches[1] }
+        })
+    if ($scales.Count -ne 1) { throw (New-HkzError "expected 1 scale (a combo box showing 1/…) in '$($Main.Title)', found $($scales.Count)") }
+    $size = [HomesKZ.Native]::ClientSize($view.Hwnd)
+    [pscustomobject]@{
+        Hwnd          = $view.Hwnd
+        ProcessId     = $Main.ProcessId
+        Scale         = $scales[0]
+        PixelsPerGrid = $script:GridMm / $scales[0] * [HomesKZ.Native]::Dpi($view.Hwnd) / 25.4
+        Left          = $hs[3]
+        Top           = $vs[3]
+        Width         = $size[0] - $vbar[0].Rect[2]
+        Height        = $size[1] - $hbar[0].Rect[3]
+    }
+}
+
+# The point (client pixels of the drawing $View) of the grid numbers $X
+# (across) and $Y (down), moved by $Shift pixels (x, y). Throws an
+# ArgumentException if it is not in the part of the drawing shown.
+function Get-HkzPlanPoint($View, [double]$X, [double]$Y, [int[]]$Shift = @(0, 0)) {
+    $px = [int][Math]::Round(($X - $View.Left) * $View.PixelsPerGrid) + $Shift[0]
+    $py = [int][Math]::Round(($Y - $View.Top) * $View.PixelsPerGrid) + $Shift[1]
+    if ($px -lt 0 -or $py -lt 0 -or $px -ge $View.Width -or $py -ge $View.Height) {
+        $right = $View.Left + $View.Width / $View.PixelsPerGrid
+        $bottom = $View.Top + $View.Height / $View.PixelsPerGrid
+        throw (New-Object System.ArgumentException ("grid ($X, $Y) is not in the part of the drawing shown (across {0}–{1:0.#}, down {2}–{3:0.#})" -f $View.Left, $right, $View.Top, $bottom))
+    }
+    return @($px, $py)
+}
+
+# The context menu open in process $ProcId (UI Automation: a top-level Menu),
+# with its items, or $null.
+function Get-HkzContextMenu([int]$ProcId) {
+    $AE = [System.Windows.Automation.AutomationElement]
+    $cond = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $ProcId)),
+        (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Menu)))
+    $menu = $AE::RootElement.FindFirst('Children', $cond)
+    if (-not $menu) { return $null }
+    $itemCond = New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
+    $items = @($menu.FindAll('Descendants', $itemCond) | ForEach-Object { $_ })
+    [pscustomobject]@{ Element = $menu; Items = $items; Names = @($items | ForEach-Object { $_.Current.Name }) }
+}
+
+# Right-clicks the drawing $View at $Point and returns the context menu that
+# opens (Get-HkzContextMenu), or $null if none opens within 2 s. The menu is
+# left open: choose an item (Invoke-HkzContextMenuItem) or close it (Close-HkzContextMenu).
+function Open-HkzContextMenu($View, [int[]]$Point) {
+    if (Get-HkzContextMenu $View.ProcessId) { throw (New-HkzError 'a context menu of HomesKZ2 is already open') }
+    [HomesKZ.Native]::PostRightClick($View.Hwnd, $Point[0], $Point[1])
+    $deadline = [DateTime]::UtcNow.AddSeconds(2)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 200
+        $menu = Get-HkzContextMenu $View.ProcessId
+        if ($menu -and $menu.Items.Count -gt 0) { return $menu }
+    }
+    return $null
+}
+
+# Chooses the item $Name of the context menu $Menu (UI Automation Invoke).
+function Invoke-HkzContextMenuItem($Menu, [string]$Name) {
+    $item = @($Menu.Items | Where-Object { $_.Current.Name -ceq $Name })
+    if ($item.Count -ne 1) { throw (New-HkzError "expected 1 item '$Name' in the context menu, found $($item.Count) (items: $($Menu.Names -join ', '))") }
+    $p = $item[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+    return [HomesKZ.Native]::InvokeWithin($p, $script:ActionWaitMs)
+}
+
+# Closes the context menu $Menu without changing anything: its item
+# 「キャンセル」 if it has one, else Esc. Best effort.
+function Close-HkzContextMenu($Menu, [int]$ProcId) {
+    if (-not $Menu) { return }
+    try {
+        if ($Menu.Names -ccontains 'キャンセル') { $null = Invoke-HkzContextMenuItem $Menu 'キャンセル' }
+        else { [HomesKZ.Native]::PostKey([IntPtr]$Menu.Element.Current.NativeWindowHandle, 0x1B) }
+        Start-Sleep -Milliseconds 300
+        if (Get-HkzContextMenu $ProcId) { Write-Verbose 'the context menu is still open' }
+    } catch { Write-Verbose "could not close the context menu: $_" }
+}
+
+# The names of the items of the context menu at $Point of the drawing $View
+# (empty if none opens); the menu is closed again.
+function Read-HkzContextMenu($View, [int[]]$Point) {
+    $menu = Open-HkzContextMenu $View $Point
+    if (-not $menu) { return @() }
+    $names = $menu.Names
+    Close-HkzContextMenu $menu $View.ProcessId
+    return $names
+}
+
+# Waits $Ms for the messages that follow an edit of the drawing: those that
+# only tell what was reset ($script:EditNotices) are closed with OK; any other
+# is closed and thrown.
+function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500) {
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($Ms)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 300
+        foreach ($m in @(Get-HkzMessage $ProcId)) {
+            if (@($script:EditNotices | Where-Object { $m.Text.Contains($_) }).Count -gt 0) {
+                Write-Verbose "$($m.Text) -> OK"
+                $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $m.Hwnd; Title = $m.Title }) 'OK'
+                $deadline = [DateTime]::UtcNow.AddMilliseconds($Ms)
+                continue
+            }
+            Close-HkzMessage $m
+            throw (New-HkzError "HomesKZ2 says: $($m.Text)")
+        }
+    }
+}
+
+# The CAD input screen (【ＣＡＤ入力】) and how to show a storey on it: not
+# surveyed yet (docs/survey.md 18).
+$script:CadScreen = $null
+
+# Shows the storey $Storey of the CAD input screen. Returns the main window.
+function Enter-HkzCadScreen($Main, [int]$Storey, [int]$TimeoutSeconds) {
+    if (-not $script:CadScreen) { throw (New-Object System.NotImplementedException 'showing the CAD input screen and its storeys is not surveyed yet (docs/survey.md 18)') }
+    throw (New-Object System.NotImplementedException "storey $Storey")
+}
+
 # ---------------------------------------------------------------- lock (#11)
 
 # HomesKZ2 shows one screen at a time, so two commands operating it at once
