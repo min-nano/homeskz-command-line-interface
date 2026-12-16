@@ -812,17 +812,19 @@ function Get-HkzButtonLoose($Window, [string]$Text) {
 
 # Waits for the window titled exactly $Title. A window whose text contains one
 # of $Notes is closed with OK and the wait goes on; a message of HomesKZ2
-# (Get-HkzMessage) is closed and thrown.
+# (Get-HkzMessage) that stays 2 s is closed and thrown.
 function Wait-HkzExactWindow([string]$Title, [int]$ProcId, [int]$TimeoutSeconds, [string[]]$Notes = @()) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $unread = 0   # turns with another message: its text can come a moment after its window
     while ($true) {
         foreach ($n in $Notes) {
             foreach ($w in @(Find-HkzWindowWithText $ProcId $n)) { $null = Invoke-HkzButton $w 'OK'; Write-Verbose "closed '$n'" }
         }
         $w = @(Get-HkzTopWindow -Title $Title -ProcessId $ProcId | Where-Object { $_.Title -ceq $Title })
         if ($w.Count -gt 0) { return $w[0] }
-        $msg = @(Get-HkzMessage $ProcId)
-        if ($msg.Count -gt 0) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
+        $msg = @(Get-HkzMessage $ProcId | Where-Object { $t = $_.Text; @($Notes | Where-Object { $t.Contains($_) }).Count -eq 0 })
+        if ($msg.Count -eq 0) { $unread = 0 }
+        elseif (++$unread -ge 7) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }   # 2 s
         if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "no window '$Title' within $TimeoutSeconds s") }
         Start-Sleep -Milliseconds 300
     }
