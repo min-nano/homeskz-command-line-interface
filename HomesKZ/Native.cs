@@ -184,9 +184,13 @@ public static class Native {
         IntPtr lp = (IntPtr)(((screenY & 0xFFFF) << 16) | (screenX & 0xFFFF));
         PostMessage(h, 0x020A, wp, lp);
     }
-    // Text typed into one window: WM_CHAR for each character, sent to it.
+    // Text typed into one window: WM_CHAR for each UTF-16 code unit, sent to it.
+    // The Unicode SendMessageW: the default SendMessage above resolves to the
+    // ANSI SendMessageA, which turns a character outside ASCII (Japanese) into
+    // the code page's bytes, so the box shows other characters.
+    [DllImport("user32.dll", EntryPoint="SendMessageW")] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
     public static void SendChars(IntPtr h, string text) {
-        foreach (char c in text) SendMessage(h, 0x0102, (IntPtr)c, (IntPtr)1);
+        foreach (char c in text) SendMessageW(h, 0x0102, (IntPtr)c, (IntPtr)1);
     }
     // List box items.
     public static string[] ListItems(IntPtr h) {

@@ -118,6 +118,10 @@ Describe 'Export-HkzPermitReport' {
     It 'fails without a HomesKZ2 main window' {
         { Export-HkzPermitReport -Path (Join-Path $TestDrive 'permit.pdf') -Include '柱の小径' -ProcessId 1 } | Should -Throw '*no main window*'
     }
+
+    It 'takes -AllowUnset (#27)' {
+        { Export-HkzPermitReport -Path (Join-Path $TestDrive 'permit.pdf') -AllowUnset -ProcessId 1 } | Should -Throw '*no main window*'
+    }
 }
 
 Describe 'input of 許容応力度計算' {
@@ -427,5 +431,12 @@ Describe 'Native' {
     It 'sets and reads the text of an edit box' {
         [HomesKZ.Native]::SetText($script:Right.Handle, 'C:\hkz-work\箱.ifc')
         [HomesKZ.Native]::Text($script:Right.Handle) | Should -BeExactly 'C:\hkz-work\箱.ifc'
+    }
+
+    It 'types Japanese characters into an edit box (#28)' {
+        $name = 'C:\hkz-work\（仮称）　テスト邸新築工事_20261215_確認申請_6.pdf'
+        [HomesKZ.Native]::SetText($script:Below.Handle, '')
+        [HomesKZ.Native]::SendChars($script:Below.Handle, $name)
+        [HomesKZ.Native]::Text($script:Below.Handle) | Should -BeExactly $name
     }
 }
