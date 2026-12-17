@@ -262,10 +262,11 @@ public static class Native {
         PostMessage(parent, across ? 0x0114u : 0x0115u, (IntPtr)code, bar);
     }
     // Whether the thread of a window has handled the messages posted to it
-    // before: WM_NULL sent and answered within ms (SMTO_ABORTIFHUNG).
+    // before: WM_NULL sent and answered within ms (SMTO_NORMAL: a thread busy
+    // for long, which Windows calls hung, is still waited for until ms).
     public static bool Idle(IntPtr h, int ms) {
         IntPtr r;
-        return SendMessageTimeout(h, 0x0000, IntPtr.Zero, null, 0x0002, (uint)ms, out r) != IntPtr.Zero;
+        return SendMessageTimeout(h, 0x0000, IntPtr.Zero, null, 0x0000, (uint)ms, out r) != IntPtr.Zero;
     }
     [StructLayout(LayoutKind.Sequential)] struct SCROLLINFO { public uint cbSize, fMask; public int nMin, nMax; public uint nPage; public int nPos, nTrackPos; }
     [DllImport("user32.dll")] static extern bool GetScrollInfo(IntPtr h, int bar, ref SCROLLINFO si);
@@ -288,7 +289,13 @@ public static class Native {
     // SetThreadDpiAwarenessContext), what the process is told.
     public static int SystemDpi() {
         IntPtr old = IntPtr.Zero; bool set = false;
-        try { old = SetThreadDpiAwarenessContext((IntPtr)(-4)); set = old != IntPtr.Zero; } // PER_MONITOR_AWARE_V2
+        // PER_MONITOR_AWARE_V2, else PER_MONITOR_AWARE, else SYSTEM_AWARE (Windows 10 1607, 1703).
+        try {
+            foreach (int ctx in new int[] { -4, -3, -2 }) {
+                old = SetThreadDpiAwarenessContext((IntPtr)ctx);
+                if (old != IntPtr.Zero) { set = true; break; }
+            }
+        }
         catch (EntryPointNotFoundException) { }
         try {
             IntPtr dc = GetDC(IntPtr.Zero);

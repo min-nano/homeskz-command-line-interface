@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzGridLine', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Remove-HkzBearingWall', 'Save-HkzProject', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
+            Should -Be @('Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzGridLine', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Remove-HkzBearingWall', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
     }
 
     It 'has a valid manifest' {
@@ -456,6 +456,8 @@ Describe 'drawings (#24)' {
         @{ name = 'Remove-HkzBearingWall'; params = @{ Storey = 2; GridX = 41.5; GridY = 28; Face = '上' } }
         @{ name = 'Set-HkzBrace'; params = @{ Storey = 1; GridX = 41; GridY = 28; Type = 'ダブル' } }
         @{ name = 'Undo-HkzEdit'; params = @{} }
+        @{ name = 'Get-HkzBeam'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28 } }
+        @{ name = 'Set-HkzBeamLevel'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28; Offset = -100 } }
     ) {
         { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
     }
@@ -464,6 +466,8 @@ Describe 'drawings (#24)' {
         @{ name = 'Remove-HkzBearingWall'; why = 'storey 4'; params = @{ Storey = 4; GridX = 41; GridY = 28 } }
         @{ name = 'Remove-HkzBearingWall'; why = 'an unknown face'; params = @{ Storey = 1; GridX = 41; GridY = 28; Face = '表' } }
         @{ name = 'Set-HkzBrace'; why = 'an unknown type'; params = @{ Storey = 1; GridX = 41; GridY = 28; Type = 'たすき' } }
+        @{ name = 'Get-HkzBeam'; why = 'the plan 基礎'; params = @{ Plan = '基礎'; GridX = 41.5; GridY = 28 } }
+        @{ name = 'Set-HkzBeamLevel'; why = 'an offset out of range'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28; Offset = 10000 } }
     ) {
         $err = $null
         try { & $name @params -ProcessId 1 } catch { $err = $_ }

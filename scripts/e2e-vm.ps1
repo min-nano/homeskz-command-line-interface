@@ -8,7 +8,9 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
 
    1. Open-HkzProject  -Project (a copy of a project of yours)
       Get-HkzGridLine; with -Brace, Set-HkzBrace ダブル there and Undo-HkzEdit; with
-      -Wall, Remove-HkzBearingWall there and Undo-HkzEdit (the drawing is as before)
+      -Wall, Remove-HkzBearingWall there and Undo-HkzEdit (the drawing is as before); with
+      -Beam, Get-HkzBeam there, Set-HkzBeamLevel -100 and +100, each undone, and
+      Get-HkzBeam again (the same)
    2. Set-HkzClearHeight -Storey1 2800, Invoke-HkzCalc, Export-HkzReport (壁量計算) into -OutDir
    3. Invoke-HkzCalc, Export-HkzReport -Calculation 偏心率, then 柱小径
       Export-HkzPermitReport: as it is, Set-HkzDesignerInfo, then with -Include (3 reports) into a
@@ -34,7 +36,7 @@ HomesKZ2 opens each PDF in the default PDF viewer: close those windows yourself.
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e-vm.ps1 -Project C:\work\sample.HK5
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e-vm.ps1 -Project C:\work\sample.HK5 -Brace 1,41.5,28 -Wall 1,43,30.5,上
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e-vm.ps1 -Project C:\work\sample.HK5 -Brace 1,41.5,28 -Wall 1,43,30.5,上 -Beam 2階床,41.5,28
 #>
 param(
     [Parameter(Mandatory = $true)]
@@ -44,7 +46,9 @@ param(
     # (grid numbers, Get-HkzGridLine; a point away from its ends).
     [string]$Brace,
     # A bearing wall of the project: 'storey,gridX,gridY[,face]' such as '1,41.5,28,上' (face for a board).
-    [string]$Wall
+    [string]$Wall,
+    # A beam of the project: 'plan,gridX,gridY' such as '2階床,41.5,28' (plan 2階小屋, 2階床 or 1階床).
+    [string]$Beam
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -88,6 +92,23 @@ if ($opened) {
     if ($Wall) {
         $removed = Invoke-Step 'Remove-HkzBearingWall' { $w = & $place $Wall; Remove-HkzBearingWall @w }
         if ($removed) { $null = Invoke-Step 'Undo-HkzEdit (wall)' { Undo-HkzEdit } } else { & $undoAfterFailure }
+    }
+    if ($Beam) {
+        $p = $Beam -split ','
+        $at = @{ Plan = $p[0]; GridX = [double]::Parse($p[1], [Globalization.CultureInfo]::InvariantCulture); GridY = [double]::Parse($p[2], [Globalization.CultureInfo]::InvariantCulture) }
+        $script:beamBefore = $null
+        $null = Invoke-Step 'Get-HkzBeam' { $script:beamBefore = Get-HkzBeam @at; $script:beamBefore }
+        foreach ($o in @(-100, 100)) {
+            $moved = Invoke-Step "Set-HkzBeamLevel $o" { Set-HkzBeamLevel @at -Offset $o }
+            if ($moved) { $null = Invoke-Step "Undo-HkzEdit (beam $o)" { Undo-HkzEdit } } else { & $undoAfterFailure }
+        }
+        $null = Invoke-Step 'Get-HkzBeam (after)' {
+            $b = Get-HkzBeam @at
+            # The edit resets 梁せい計算 (undo does not bring it back): AutoDepth and Depth are left out.
+            $same = { param($x) $x | Select-Object -Property * -ExcludeProperty AutoDepth, Depth | ConvertTo-Json -Compress }
+            if ($script:beamBefore -and ((& $same $b) -cne (& $same $script:beamBefore))) { throw "the beam reads otherwise: $(& $same $b)" }
+            $b
+        }
     }
     $null = Invoke-Step 'Set-HkzClearHeight' { Set-HkzClearHeight -Storey1 2800 }
     $null = Invoke-Step 'Invoke-HkzCalc' { Invoke-HkzCalc }

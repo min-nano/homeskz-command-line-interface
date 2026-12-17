@@ -18,7 +18,9 @@
 | `Get-HkzGridLine` | `-ProcessId`、`-TimeoutSeconds`（既定 60） | 通り芯ごとに `Axis`（X・Y）・`Index`・`Name`（X1 など）・`Grid`（グリッド番号） |
 | `Remove-HkzBearingWall` | `-Storey`: 1〜3、`-GridX`・`-GridY`: 耐力壁の上の、端から離れた点（グリッド番号。41.5 など）、`-Face`: 面材の側 `上`・`下`・`左`・`右`、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Removed` |
 | `Set-HkzBrace` | `-Storey`、`-GridX`・`-GridY`: 筋かいの上の点、`-Type`: `シングル`・`ダブル`、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Type` |
-| `Undo-HkzEdit` | `-ProcessId` | `Undone`・`Title` |
+| `Undo-HkzEdit` | `-ProcessId`、`-TimeoutSeconds`（既定 60） | `Undone`・`Title` |
+| `Get-HkzBeam` | `-Plan`: `2階小屋`・`2階床`・`1階床`、`-GridX`・`-GridY`: 梁の上の、端と他の梁から離れた点（グリッド番号）、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `Plan`・`GridX`・`GridY`・`Part`（部位）・`Width`（梁幅 mm）・`AutoDepth`（自動算定値。梁せい計算の前は空）・`EditDepth`（編集値）・`Depth`（使う方）・`DepthSource`（`自動算定値`・`編集値`）・`Species`（樹種名）・`Material`・`Grade`・`Note` |
+| `Set-HkzBeamLevel` | `-Plan`、`-GridX`・`-GridY`、`-Offset`: 基準高さからの mm（負は下、正は上、0 で基準高さ）、`-ProcessId`、`-TimeoutSeconds` | `Plan`・`GridX`・`GridY`・`Part`・`Offset` |
 | `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
 | `Invoke-HkzBeamCalc` | `-ResetManualDepth`（手入力の梁せいをリセット。省略すると残す）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Total`・`NG`・`OverRatio`（検定結果一覧の件数。一覧が無いデータでは空）・`ManualDepth`・`Title` |
 | `Export-HkzBeamReport` | `-Path`: .pdf の絶対パス、`-Report`: `計算書`（既定）・`計算結果一覧表`、`-All`（計算書を「すべて印刷」で）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length` |
@@ -203,6 +205,19 @@ CAD 入力の図は HomesKZ2 が独自に描画しており、部材を名前や
 - `Set-HkzBrace`: 点を右クリック → 「耐力壁変更」→ 窓「耐力壁変更」の［シングル］・［ダブル］→［OK］。もう一度右クリックし、「筋かい向き反転」（シングルの筋かいだけに出る）の有無で確かめます。
 
 - 実機での確認はまだです（[ロードマップ](roadmap.md)）。柱の追加は、既に柱があるところをクリックすると確認なしで柱が消え、柱の有無を読む手段がまだ無いため未実装です。
+
+## 梁（#26）
+
+伏図の図も CAD 入力と同じ窓で、位置の指定と換算は「図の編集」と同じです（[調査の結果](survey-results.md) 20）。
+
+- 画面: メニューの画面の画像ボタン「伏図 梁せい算定」（110×49 @429,365）で伏図を出し、`-Plan` のボタン（［2階小屋］［2階床］［1階床］）を押します。今の伏図はステータスバーの 1 番目（「【2階床伏図】」など）で確かめます。［基礎］は押すと許容応力度計算の結果がリセットされるので扱いません。2 階建ての物件で調べたもので、3 階建てや平屋のボタンは未調査です。
+- `Get-HkzBeam`: ［梁せい計算］→ 窓「梁せい計算」の［樹種・断面寸法（個別）］→ 案内に OK → 梁をクリック → 窓「樹種・断面寸法（個別）」を読み、［キャンセル］で閉じ（何も変えない）、窓「梁せい計算」を `WM_CLOSE` で閉じて入力を抜けます。クリックで窓が出なければ梁が無いとして `ArgumentException` です。
+- 天端の高さ（配置高）は文字で読む手段が見つかっていません（図の (-100) は画像だけ）。`Get-HkzBeam` は返しません。
+- `Set-HkzBeamLevel`: まず `Get-HkzBeam` と同じ手順で梁があることを確かめます。右のパネルで選ばれている「…伏図」（1階母屋伏図・2階床/1階小屋梁伏図）の下の［横架材　編集］を押し、窓「横架材　編集」で［配置高］を選び（開いた直後は［勝ち負け］が選ばれていて、そのままクリックすると勝ち負けが変わる）、「上に」・「下に」と mm を入れて梁をクリックし、リセットの知らせに OK、窓を `WM_CLOSE` で閉じて入力を抜けます。結果は読み戻せないので、戻すには `Undo-HkzEdit` を使います。
+- 梁を選べるのは、1/100 で梁の線から 7 px ほどまでです。梁の端や、ほかの梁と交わるところは避けます。
+
+- 押す［横架材　編集］は、右のパネルで今選ばれている「…伏図」の下のものです。別の部分に属する梁をクリックしたときに何が起きるか（変わらないなら、それを知る手段）は未調査です（[調査](survey.md) 21）。
+- 実機での確認はまだです（[ロードマップ](roadmap.md)）。「上に」と 0 は調査でも試していません。
 
 ## 許容応力度計算の入力
 
