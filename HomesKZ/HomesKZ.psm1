@@ -3575,11 +3575,13 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
     $b = Find-HkzRetry { Get-HkzButtonLoose $Main $Plan }
     $null = Invoke-HkzPress $b.Hwnd
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $pressed = @{}   # note window -> when OK was pressed (one closing slowly is not pressed again for 2 s)
     while ($true) {
         Start-Sleep -Milliseconds 500
         foreach ($n in @(Get-HkzTopWindow -ProcessId $Main.ProcessId | Where-Object { $_.Title -ceq 'ホームズ君構造EX' })) {
-            $null = Invoke-HkzButton $n 'OK'
-            Write-Verbose 'closed a note (ホームズ君構造EX)'
+            if ($pressed.ContainsKey($n.Hwnd) -and ([DateTime]::UtcNow - $pressed[$n.Hwnd]).TotalSeconds -lt 2) { continue }
+            $pressed[$n.Hwnd] = [DateTime]::UtcNow
+            try { $null = Invoke-HkzButton $n 'OK'; Write-Verbose 'closed a note (ホームズ君構造EX)' } catch { Write-Verbose "could not press OK: $_" }
         }
         $msg = @(Get-HkzMessage $Main.ProcessId)
         if ($msg.Count -gt 0) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
@@ -3652,10 +3654,17 @@ function Read-HkzBeamAt($Main, $View, [int[]]$Point, [int]$TimeoutSeconds) {
         $note = 'クリックした部材'
         $deadline = [DateTime]::UtcNow.AddSeconds(10)
         $seen = $false
+        $pressedAt = [DateTime]::MinValue   # not pressed again for 2 s while it closes
         while ([DateTime]::UtcNow -lt $deadline) {
             $n = @(Find-HkzWindowWithText $procId $note)
             if ($n.Count -eq 0) { if ($seen) { break } }
-            else { $seen = $true; try { $null = Invoke-HkzButton $n[0] 'OK' } catch { Write-Verbose "could not press OK: $_" } }
+            else {
+                $seen = $true
+                if (([DateTime]::UtcNow - $pressedAt).TotalSeconds -ge 2) {
+                    $pressedAt = [DateTime]::UtcNow
+                    try { $null = Invoke-HkzButton $n[0] 'OK' } catch { Write-Verbose "could not press OK: $_" }
+                }
+            }
             Start-Sleep -Milliseconds 300
         }
         if (-not $seen) { throw (New-HkzError "no note '$note…' within 10 s after ［樹種・断面寸法（個別）］") }
