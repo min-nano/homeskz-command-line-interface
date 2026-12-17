@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Save-HkzProject', 'Set-HkzClearHeight', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting')
+            Should -Be @('Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzGridLine', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Remove-HkzBearingWall', 'Save-HkzProject', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
     }
 
     It 'has a valid manifest' {
@@ -446,5 +446,43 @@ Describe 'Native' {
         [HomesKZ.Native]::SetText($script:Below.Handle, '')
         [HomesKZ.Native]::SendChars($script:Below.Handle, $name)
         [HomesKZ.Native]::Text($script:Below.Handle) | Should -BeExactly $name
+    }
+}
+
+Describe 'drawings (#24)' {
+    It '<name> fails without a HomesKZ2 main window' -ForEach @(
+        @{ name = 'Get-HkzGridLine'; params = @{} }
+        @{ name = 'Remove-HkzBearingWall'; params = @{ Storey = 1; GridX = 41; GridY = 28 } }
+        @{ name = 'Remove-HkzBearingWall'; params = @{ Storey = 2; GridX = 41.5; GridY = 28; Face = '上' } }
+        @{ name = 'Set-HkzBrace'; params = @{ Storey = 1; GridX = 41; GridY = 28; Type = 'ダブル' } }
+        @{ name = 'Undo-HkzEdit'; params = @{} }
+    ) {
+        { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'rejects <name> with <why>' -ForEach @(
+        @{ name = 'Remove-HkzBearingWall'; why = 'storey 4'; params = @{ Storey = 4; GridX = 41; GridY = 28 } }
+        @{ name = 'Remove-HkzBearingWall'; why = 'an unknown face'; params = @{ Storey = 1; GridX = 41; GridY = 28; Face = '表' } }
+        @{ name = 'Set-HkzBrace'; why = 'an unknown type'; params = @{ Storey = 1; GridX = 41; GridY = 28; Type = 'たすき' } }
+    ) {
+        $err = $null
+        try { & $name @params -ProcessId 1 } catch { $err = $_ }
+        $err | Should -Not -BeNullOrEmpty
+        "$err" | Should -Not -BeLike '*no main window*'
+    }
+
+    It 'puts grid (<x>, <y>) at <px>, <py> of the drawing' -ForEach @(
+        @{ x = 39; y = 26; px = 0; py = 0 }
+        @{ x = 41; y = 28; px = 69; py = 69 }
+        @{ x = 41.5; y = 30; px = 86; py = 138 }
+    ) {
+        $view = [pscustomobject]@{ Left = 39; Top = 26; PixelsPerGrid = 910 / 100 * 96 / 25.4; Width = 860; Height = 526 }
+        & $script:Module { param($v, $a, $b) Get-HkzPlanPoint $v $a $b } $view $x $y | Should -Be @($px, $py)
+    }
+
+    It 'does not click outside the drawing shown' {
+        $view = [pscustomobject]@{ Left = 39; Top = 26; PixelsPerGrid = 910 / 100 * 96 / 25.4; Width = 860; Height = 526 }
+        { & $script:Module { param($v) Get-HkzPlanPoint $v 38 28 } $view } | Should -Throw '*not in the part*'
+        { & $script:Module { param($v) Get-HkzPlanPoint $v 41 42 } $view } | Should -Throw '*not in the part*'
     }
 }

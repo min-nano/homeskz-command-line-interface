@@ -172,6 +172,137 @@ public static class Native {
         PostMessage(h, 0x0201, (IntPtr)0x0001, lp);    // WM_LBUTTONDOWN, MK_LBUTTON
         PostMessage(h, 0x0202, IntPtr.Zero, lp);       // WM_LBUTTONUP
     }
+    // A right click at a point of one window (client coordinates), posted to it
+    // only, as PostClick: opens the context menu of what is under the point.
+    public static void PostRightClick(IntPtr h, int x, int y) {
+        IntPtr lp = (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
+        PostMessage(h, 0x0200, IntPtr.Zero, lp);       // WM_MOUSEMOVE
+        PostMessage(h, 0x0204, (IntPtr)0x0002, lp);    // WM_RBUTTONDOWN, MK_RBUTTON
+        PostMessage(h, 0x0205, IntPtr.Zero, lp);       // WM_RBUTTONUP
+    }
+    // The mouse moved to a point of one window (client coordinates), posted to it.
+    public static void PostMove(IntPtr h, int x, int y) {
+        PostMessage(h, 0x0200, IntPtr.Zero, (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF)));
+    }
+    [DllImport("oleacc.dll")] static extern int AccessibleChildren(IAccessible a, int start, int count, [Out] object[] children, out int obtained);
+    // The menu items (MSAA role 12) of a window's client object and its
+    // descendants (2 levels), without the invisible ones (STATE_SYSTEM_INVISIBLE):
+    // a WinForms context menu lists the items it hides for the clicked thing
+    // too (UI Automation even shows them), MSAA marks them.
+    static void MenuItems(IAccessible a, int depth, List<KeyValuePair<IAccessible, object>> r) {
+        int n = a.accChildCount; if (n <= 0) return;
+        var kids = new object[n]; int got;
+        if (AccessibleChildren(a, 0, n, kids, out got) < 0) return; // S_FALSE: fewer than counted
+        for (int i = 0; i < got; i++) {
+            IAccessible ca = kids[i] as IAccessible;
+            IAccessible owner = ca ?? a; object id = ca != null ? (object)0 : kids[i];
+            int role = -1, state = 0;
+            try { role = Convert.ToInt32(owner.get_accRole(id)); state = Convert.ToInt32(owner.get_accState(id)); } catch (Exception) { continue; }
+            if (role == 12) { if ((state & 0x8000) == 0) r.Add(new KeyValuePair<IAccessible, object>(owner, id)); }
+            else if (ca != null && depth > 0) MenuItems(ca, depth - 1, r);
+        }
+    }
+    static List<KeyValuePair<IAccessible, object>> MenuItemList(IntPtr h) {
+        var r = new List<KeyValuePair<IAccessible, object>>();
+        var a = Acc(h); if (a != null) MenuItems(a, 2, r);
+        return r;
+    }
+    // The names of the visible menu items of a menu window (MSAA), read on a
+    // thread of its own and given up after ms (MSAA calls to a busy process can
+    // block): null then.
+    public static string[] MenuItemNames(IntPtr h, int ms) {
+        var r = new List<string>();
+        bool done = Within(() => {
+            foreach (var kv in MenuItemList(h)) { string n = null; try { n = kv.Key.get_accName(kv.Value); } catch (Exception) { } lock (r) r.Add(n ?? ""); }
+        }, ms);
+        if (!done) return null;
+        return r.ToArray();
+    }
+    // Chooses the visible item named name of a menu window (MSAA default
+    // action). False if there is no such item. The lookup and the action run on
+    // one thread (the MSAA objects of another process belong to the apartment
+    // that got them): the lookup is waited for up to 10 s (else a
+    // TimeoutException, and the item is not chosen later), the action up to ms
+    // as in Within (it may open a modal window and not return).
+    public static bool MenuChoose(IntPtr h, string name, int ms) {
+        var searched = new System.Threading.ManualResetEvent(false);
+        bool found = false, cancelled = false; Exception err = null; object gate = new object();
+        var t = new System.Threading.Thread(() => {
+            try {
+                foreach (var kv in MenuItemList(h)) {
+                    string n = null; try { n = kv.Key.get_accName(kv.Value); } catch (Exception) { }
+                    if (n != name) continue;
+                    lock (gate) { if (cancelled) return; found = true; }
+                    searched.Set();
+                    // Chosen: an error of the call itself (the menu closing as it runs)
+                    // does not tell that the command did not run; the caller checks.
+                    try { kv.Key.accDoDefaultAction(kv.Value); } catch (Exception) { }
+                    return;
+                }
+            }
+            catch (Exception e) { err = e; }
+            finally { searched.Set(); }
+        });
+        t.IsBackground = true;
+        t.SetApartmentState(System.Threading.ApartmentState.STA);
+        t.Start();
+        if (!searched.WaitOne(10000)) {
+            lock (gate) { if (!found) { cancelled = true; throw new TimeoutException("the menu items could not be read (MSAA) within 10 s"); } }
+        }
+        bool done = t.Join(ms);
+        if (done && err != null) throw err;
+        return found;
+    }
+    // Scrolls a view whose scroll bar is the control bar, a child of parent, by
+    // one step: posts WM_HSCROLL or WM_VSCROLL (lParam: the bar) to the parent
+    // with SB_LINEUP / SB_LINEDOWN (page: SB_PAGEUP / SB_PAGEDOWN). HomesKZ2
+    // moves the bar's pos and redraws the view only when it handles it.
+    public static void ScrollStep(IntPtr parent, IntPtr bar, bool across, bool down, bool page) {
+        int code = (page ? 2 : 0) + (down ? 1 : 0);
+        PostMessage(parent, across ? 0x0114u : 0x0115u, (IntPtr)code, bar);
+    }
+    // Whether the thread of a window has handled the messages posted to it
+    // before: WM_NULL sent and answered within ms (SMTO_NORMAL: a thread busy
+    // for long, which Windows calls hung, is still waited for until ms).
+    public static bool Idle(IntPtr h, int ms) {
+        IntPtr r;
+        return SendMessageTimeout(h, 0x0000, IntPtr.Zero, null, 0x0000, (uint)ms, out r) != IntPtr.Zero;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct SCROLLINFO { public uint cbSize, fMask; public int nMin, nMax; public uint nPage; public int nPos, nTrackPos; }
+    [DllImport("user32.dll")] static extern bool GetScrollInfo(IntPtr h, int bar, ref SCROLLINFO si);
+    // A scroll bar control (SB_CTL): { min, max, page, pos }, or null if it does not tell.
+    public static int[] ScrollInfo(IntPtr h) {
+        var si = new SCROLLINFO(); si.cbSize = (uint)Marshal.SizeOf(typeof(SCROLLINFO)); si.fMask = 0x17; // SIF_RANGE | SIF_PAGE | SIF_POS
+        if (!GetScrollInfo(h, 2, ref si)) return null;
+        return new int[] { si.nMin, si.nMax, (int)si.nPage, si.nPos };
+    }
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+    // The size of a window's client area: { width, height }.
+    public static int[] ClientSize(IntPtr h) { RECT r; GetClientRect(h, out r); return new int[] { r.R - r.L, r.B - r.T }; }
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern int GetDeviceCaps(IntPtr dc, int i);
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+    // The real DPI of the screen (LOGPIXELSX of the screen's DC), read with the
+    // thread made per-monitor DPI-aware for the read: a process that is not
+    // DPI-aware is told 96 at every scaling. On Windows before 10 1607 (no
+    // SetThreadDpiAwarenessContext), what the process is told.
+    public static int SystemDpi() {
+        IntPtr old = IntPtr.Zero; bool set = false;
+        // PER_MONITOR_AWARE_V2, else PER_MONITOR_AWARE, else SYSTEM_AWARE (Windows 10 1607, 1703).
+        try {
+            foreach (int ctx in new int[] { -4, -3, -2 }) {
+                old = SetThreadDpiAwarenessContext((IntPtr)ctx);
+                if (old != IntPtr.Zero) { set = true; break; }
+            }
+        }
+        catch (EntryPointNotFoundException) { }
+        try {
+            IntPtr dc = GetDC(IntPtr.Zero);
+            try { return GetDeviceCaps(dc, 88); } finally { ReleaseDC(IntPtr.Zero, dc); }
+        }
+        finally { if (set) SetThreadDpiAwarenessContext(old); }
+    }
     // A key pressed on one window (WM_KEYDOWN / WM_KEYUP posted to it).
     public static void PostKey(IntPtr h, int vk) {
         PostMessage(h, 0x0100, (IntPtr)vk, (IntPtr)1);

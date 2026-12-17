@@ -7,6 +7,8 @@ For the Windows machine where HomesKZ2 is installed and licensed, run in the
 logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
 
    1. Open-HkzProject  -Project (a copy of a project of yours)
+      Get-HkzGridLine; with -Brace, Set-HkzBrace ダブル there and Undo-HkzEdit; with
+      -Wall, Remove-HkzBearingWall there and Undo-HkzEdit (the drawing is as before)
    2. Set-HkzClearHeight -Storey1 2800, Invoke-HkzCalc, Export-HkzReport (壁量計算) into -OutDir
    3. Invoke-HkzCalc, Export-HkzReport -Calculation 偏心率, then 柱小径
       Export-HkzPermitReport: as it is, Set-HkzDesignerInfo, then with -Include (3 reports) into a
@@ -32,11 +34,17 @@ HomesKZ2 opens each PDF in the default PDF viewer: close those windows yourself.
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e-vm.ps1 -Project C:\work\sample.HK5
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e-vm.ps1 -Project C:\work\sample.HK5 -Brace 1,41.5,28 -Wall 1,43,30.5,上
 #>
 param(
     [Parameter(Mandatory = $true)]
     [string]$Project,
-    [string]$OutDir = (Join-Path ([System.IO.Path]::GetTempPath()) 'hkz-e2e')
+    [string]$OutDir = (Join-Path ([System.IO.Path]::GetTempPath()) 'hkz-e2e'),
+    # A single brace of the project: 'storey,gridX,gridY' such as '1,41.5,28'
+    # (grid numbers, Get-HkzGridLine; a point away from its ends).
+    [string]$Brace,
+    # A bearing wall of the project: 'storey,gridX,gridY[,face]' such as '1,41.5,28,上' (face for a board).
+    [string]$Wall
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -61,6 +69,26 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
 $opened = Invoke-Step 'Open-HkzProject' { Open-HkzProject -Path $Project }
 if ($opened) {
     $fixture = { param($Name) Join-Path $root "HomesKZ\tests\fixtures\$Name" }
+    $null = Invoke-Step 'Get-HkzGridLine' { $g = @(Get-HkzGridLine); if ($g.Count -eq 0) { throw 'no grid lines' }; $g | Select-Object -First 2 }
+    # An edit that failed after it changed the drawing is undone too (best
+    # effort: with nothing to undo, 「元に戻す」 is disabled), so the later steps
+    # run on the project as it was.
+    $place = {
+        param([string]$Text)
+        $p = $Text -split ','
+        $h = @{ Storey = [int]$p[0]; GridX = [double]::Parse($p[1], [Globalization.CultureInfo]::InvariantCulture); GridY = [double]::Parse($p[2], [Globalization.CultureInfo]::InvariantCulture) }
+        if ($p.Count -gt 3) { $h['Face'] = $p[3] }
+        $h
+    }
+    $undoAfterFailure = { try { $null = Undo-HkzEdit; Write-Information -InformationAction Continue '      (undone after the failure)' } catch { Write-Verbose "nothing undone: $_" } }
+    if ($Brace) {
+        $braced = Invoke-Step 'Set-HkzBrace' { $b = & $place $Brace; Set-HkzBrace @b -Type ダブル }
+        if ($braced) { $null = Invoke-Step 'Undo-HkzEdit (brace)' { Undo-HkzEdit } } else { & $undoAfterFailure }
+    }
+    if ($Wall) {
+        $removed = Invoke-Step 'Remove-HkzBearingWall' { $w = & $place $Wall; Remove-HkzBearingWall @w }
+        if ($removed) { $null = Invoke-Step 'Undo-HkzEdit (wall)' { Undo-HkzEdit } } else { & $undoAfterFailure }
+    }
     $null = Invoke-Step 'Set-HkzClearHeight' { Set-HkzClearHeight -Storey1 2800 }
     $null = Invoke-Step 'Invoke-HkzCalc' { Invoke-HkzCalc }
     $null = Invoke-Step 'Export-HkzReport' { Export-HkzReport -Path (Join-Path $OutDir 'report.pdf') -Force }
