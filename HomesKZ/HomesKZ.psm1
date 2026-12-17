@@ -3722,7 +3722,7 @@ function Read-HkzLabelRightOf($Window, [string]$Head, [string[]]$Headings = @())
 
 # The combo box right of the label $Head of $Window on its line, whatever its
 # parent (梁幅 of 「樹種・断面寸法（個別）」 can be in a panel 「Frame1」 of its
-# own, Ver.5.20): the nearest one within 120 px; else FieldNear.
+# own, Ver.5.20): the nearest one within 120 px.
 function Get-HkzComboRightOf($Window, [string]$Head) {
     $kids = @(Get-HkzChild $Window.Hwnd)
     $l = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -ceq $Head })
@@ -3732,11 +3732,8 @@ function Get-HkzComboRightOf($Window, [string]$Head) {
             $_.Visible -and $_.Class -like '*COMBOBOX*' -and $_.Rect[0] -ge $lr[0] + $lr[2] - 4 -and $_.Rect[0] -le $lr[0] + $lr[2] + 120 -and
             [Math]::Abs(($_.Rect[1] + $_.Rect[3] / 2) - ($lr[1] + $lr[3] / 2)) -le [Math]::Max($lr[3], $_.Rect[3]) / 2
         } | Sort-Object { $_.Rect[0] })
-    if ($c.Count -gt 0) { return $c[0].Hwnd }
-    # None on the line (within 120 px): the nearest one of the label's parent, also below it.
-    $f = [HomesKZ.Native]::FieldNear($l[0].Hwnd, $true)
-    if ($f -eq [IntPtr]::Zero) { throw (New-HkzError "no combo box next to '$Head' in '$($Window.Title)'") }
-    return $f
+    if ($c.Count -eq 0) { throw (New-HkzError "no combo box right of '$Head' (within 120 px) in '$($Window.Title)'") }
+    return $c[0].Hwnd
 }
 
 # The text a combo box shows.
@@ -3817,7 +3814,9 @@ function Read-HkzBeamAt($Main, $View, [int[]]$Point, [int]$TimeoutSeconds) {
             # The value 自動算定値: the label between the two radio buttons, right
             # of the left of the first. The value 編集値: the combo box below 編集値を使用.
             $a = $auto[0].Rect; $e = $edit[0].Rect
-            $autoLabel = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Rect[1] + $_.Rect[3] / 2 -gt $a[1] + $a[3] / 2 -and $_.Rect[1] + $_.Rect[3] / 2 -lt $e[1] -and $_.Rect[0] -ge $a[0] -and $_.Text.Trim() -match '^(\d+|未計算)$' } | Sort-Object { $_.Rect[1] })
+            $autoLabel = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Rect[1] -ge $a[1] + $a[3] / 2 -and $_.Rect[1] -lt $e[1] -and $_.Rect[0] -ge $a[0] -and $_.Rect[0] -le $a[0] + 60 } | Sort-Object { $_.Rect[1] })
+            # (Ver.5.20: a number such as 「180」, or 「未計算」.)
+            if ($autoLabel.Count -gt 0 -and $autoLabel[0].Text.Trim() -notmatch '^(\d+|未計算)$') { throw (New-HkzError "the value of 自動算定値 reads '$($autoLabel[0].Text.Trim())', not a number or 未計算") }
             $editBox = [HomesKZ.Native]::FieldNear($edit[0].Hwnd, $true)
             if ($editBox -eq [IntPtr]::Zero) { throw (New-HkzError "no combo box below 編集値を使用 in '$title'") }
             [pscustomobject]@{
