@@ -3636,9 +3636,20 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
         $st = [HomesKZ.Native]::AccState($parts[0].Hwnd)
         if ($st -lt 0 -or ($st -band 0x10) -eq 0) {
             $null = Invoke-HkzPress $parts[0].Hwnd
-            Start-Sleep -Milliseconds 500
-            $st = [HomesKZ.Native]::AccState($parts[0].Hwnd)
-            if ($st -lt 0 -or ($st -band 0x10) -eq 0) { throw (New-HkzError "'$($parts[0].Text)' is not on after it was pressed (MSAA state $st)") }
+            $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+            while ($true) {
+                Start-Sleep -Milliseconds 300
+                foreach ($n in @(Get-HkzTopWindow -ProcessId $procId | Where-Object { $_.Title -ceq 'ホームズ君構造EX' })) {
+                    if ($pressed.ContainsKey($n.Hwnd) -and ([DateTime]::UtcNow - $pressed[$n.Hwnd]).TotalSeconds -lt 2) { continue }
+                    $pressed[$n.Hwnd] = [DateTime]::UtcNow
+                    try { $null = Invoke-HkzButton $n 'OK' } catch { Write-Verbose "could not press OK: $_" }
+                }
+                $msg = @(Get-HkzMessage $procId)
+                if ($msg.Count -gt 0) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
+                $st = [HomesKZ.Native]::AccState($parts[0].Hwnd)
+                if ($st -ge 0 -and ($st -band 0x10) -ne 0) { break }
+                if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "'$($parts[0].Text)' is not on within $TimeoutSeconds s after it was pressed (MSAA state $st)") }
+            }
         }
     }
     return $Main
@@ -3656,26 +3667,28 @@ function Send-HkzPlanClick($View, [int[]]$Point) {
     if (-not [HomesKZ.Native]::Idle($View.Hwnd, 5000)) { throw (New-HkzError 'the drawing does not answer after the click') }
 }
 
-# The text of the label right of the heading starting with $Head on the same
-# line of $Window (「樹種名」 and the like of 「樹種・断面寸法（個別）」): the
-# nearest one starting right of the heading's left (the heading's box can
-# reach under the value); '' if there is none (an empty label is not listed).
-function Read-HkzLabelRightOf($Window, [string]$Head) {
-    # The values may be other than labels (a panel or a read-only box with the
-    # text): any visible window with text that is not a button or a combo box.
+# The value of the heading $Head of $Window (「樹種名」 and the like of
+# 「樹種・断面寸法（個別）」): the heading is a label whose text is $Head, with
+# 「：」 or 「:」 after it or not; a value after the colon in the same label is
+# taken, else the nearest window with text (a label, a panel or a read-only
+# box) on the same line, starting right of the heading's left (the heading's
+# box can reach under it). '' if there is none or it is one of $Headings
+# (an empty value is not listed, so the next heading would be taken).
+function Read-HkzLabelRightOf($Window, [string]$Head, [string[]]$Headings = @()) {
     $kids = @(Get-HkzChild $Window.Hwnd | Where-Object { $_.Visible -and $_.Text -and $_.Class -notlike '*BUTTON*' -and $_.Class -notlike '*COMBOBOX*' })
-    $h = @($kids | Where-Object { $_.Text.Trim().StartsWith($Head, [StringComparison]::Ordinal) })
+    $h = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -match "^$([regex]::Escape($Head))\s*(?:[:：]|$)" })
     if ($h.Count -ne 1) { throw (New-HkzError "expected 1 heading '$Head' in '$($Window.Title)', found $($h.Count)") }
     $hr = $h[0].Rect
-    # A heading that holds its value (「樹種名：べいまつ」): the rest.
-    $rest = ($h[0].Text.Trim().Substring($Head.Length) -replace '^[\s:：]+', '')
+    $rest = ($h[0].Text.Trim() -replace "^$([regex]::Escape($Head))\s*[:：]?\s*", '')
     if ($rest) { return $rest }
     $r = @($kids | Where-Object {
             $_.Hwnd -ne $h[0].Hwnd -and $_.Rect[0] -gt $hr[0] -and $_.Rect[3] -le 2 * $hr[3] -and
             [Math]::Abs(($_.Rect[1] + $_.Rect[3] / 2) - ($hr[1] + $hr[3] / 2)) -le [Math]::Max($hr[3], $_.Rect[3]) / 2
         } | Sort-Object { $_.Rect[0] })
     if ($r.Count -eq 0) { return '' }
-    return $r[0].Text.Trim()
+    $v = $r[0].Text.Trim()
+    if (@($Headings | Where-Object { $v -match "^$([regex]::Escape($_))\s*(?:[:：]|$)" }).Count -gt 0) { return '' }
+    return $v
 }
 
 # The text a combo box shows.
@@ -3745,6 +3758,7 @@ function Read-HkzBeamAt($Main, $View, [int[]]$Point, [int]$TimeoutSeconds) {
                 if (-not $dialog) { return $null }
             }
         }
+        $heads = @('樹種名', '材料', '等級', '備考', '部位', '梁幅', '梁せい')
         $read = Find-HkzRetry {
             $kids = @(Get-HkzChild $dialog.Hwnd)
             $auto = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq '自動算定値を使用' })
@@ -3765,10 +3779,10 @@ function Read-HkzBeamAt($Main, $View, [int[]]$Point, [int]$TimeoutSeconds) {
                 AutoText    = if ($autoLabel.Count -gt 0) { $autoLabel[0].Text.Trim() } else { '' }
                 EditDepth   = ConvertTo-HkzNumber (Read-HkzComboText $editBox)
                 UsesEdit    = Test-HkzOn $dialog '編集値を使用'
-                Species     = Read-HkzLabelRightOf $dialog '樹種名'
-                Material    = Read-HkzLabelRightOf $dialog '材料'
-                Grade       = Read-HkzLabelRightOf $dialog '等級'
-                Note        = Read-HkzLabelRightOf $dialog '備考'
+                Species     = Read-HkzLabelRightOf $dialog '樹種名' $heads
+                Material    = Read-HkzLabelRightOf $dialog '材料' $heads
+                Grade       = Read-HkzLabelRightOf $dialog '等級' $heads
+                Note        = Read-HkzLabelRightOf $dialog '備考' $heads
             }
         }
         return $read
@@ -3931,9 +3945,10 @@ function Set-HkzBeamLevel {
         $kids = @(Get-HkzChild $main.Hwnd)
         # (Enter-HkzFramingPlan chose the part of the beams; ［1階床］ has no parts
         # and one ［横架材　編集］.)
-        $parts = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and [HomesKZ.Native]::AccRole($_.Hwnd) -eq 45 -and $(($st = [HomesKZ.Native]::AccState($_.Hwnd)) -ge 0 -and ($st -band 0x10) -ne 0) })
+        $radios = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and [HomesKZ.Native]::AccRole($_.Hwnd) -eq 45 })
+        $parts = @($radios | Where-Object { $(($st = [HomesKZ.Native]::AccState($_.Hwnd)) -ge 0 -and ($st -band 0x10) -ne 0) })
         $all = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -and ($_.Text -replace '\s', '') -ceq '横架材編集' } | Sort-Object { $_.Rect[1] })
-        if ($parts.Count -eq 0 -and $all.Count -eq 1) { $edits = $all }
+        if ($radios.Count -eq 0 -and $all.Count -eq 1) { $edits = $all }
         else {
             if ($parts.Count -ne 1 -or $parts[0].Text -clike '*母屋*') { throw (New-HkzError "expected the part of the beams chosen in the right panel, found: $(@($parts | ForEach-Object Text) -join ', ')") }
             $pr = $parts[0].Rect
