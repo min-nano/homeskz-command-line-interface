@@ -68,13 +68,17 @@ $opened = Invoke-Step 'Open-HkzProject' { Open-HkzProject -Path $Project }
 if ($opened) {
     $fixture = { param($Name) Join-Path $root "HomesKZ\tests\fixtures\$Name" }
     $null = Invoke-Step 'Get-HkzGridLine' { $g = @(Get-HkzGridLine); if ($g.Count -eq 0) { throw 'no grid lines' }; $g | Select-Object -First 2 }
+    # An edit that failed after it changed the drawing is undone too (best
+    # effort: with nothing to undo, 「元に戻す」 is disabled), so the later steps
+    # run on the project as it was.
+    $undoAfterFailure = { try { $null = Undo-HkzEdit; Write-Information -InformationAction Continue '      (undone after the failure)' } catch { Write-Verbose "nothing undone: $_" } }
     if ($Brace) {
         $braced = Invoke-Step 'Set-HkzBrace' { Set-HkzBrace @Brace -Type ダブル }
-        if ($braced) { $null = Invoke-Step 'Undo-HkzEdit (brace)' { Undo-HkzEdit } }
+        if ($braced) { $null = Invoke-Step 'Undo-HkzEdit (brace)' { Undo-HkzEdit } } else { & $undoAfterFailure }
     }
     if ($Wall) {
         $removed = Invoke-Step 'Remove-HkzBearingWall' { Remove-HkzBearingWall @Wall }
-        if ($removed) { $null = Invoke-Step 'Undo-HkzEdit (wall)' { Undo-HkzEdit } }
+        if ($removed) { $null = Invoke-Step 'Undo-HkzEdit (wall)' { Undo-HkzEdit } } else { & $undoAfterFailure }
     }
     $null = Invoke-Step 'Set-HkzClearHeight' { Set-HkzClearHeight -Storey1 2800 }
     $null = Invoke-Step 'Invoke-HkzCalc' { Invoke-HkzCalc }

@@ -251,13 +251,19 @@ public static class Native {
         if (done && err != null) throw err;
         return found;
     }
-    [DllImport("user32.dll")] static extern int SetScrollPos(IntPtr h, int bar, int pos, bool redraw);
-    // Scrolls a view whose scroll bar is the control bar, a child of parent:
-    // sets the bar's pos and tells the parent (WM_HSCROLL or WM_VSCROLL with
-    // SB_THUMBPOSITION and the bar), which redraws the view at that pos.
-    public static void ScrollTo(IntPtr parent, IntPtr bar, bool across, int pos) {
-        SetScrollPos(bar, 2, pos, true); // SB_CTL
-        PostMessage(parent, across ? 0x0114u : 0x0115u, (IntPtr)(((pos & 0xFFFF) << 16) | 4), bar); // SB_THUMBPOSITION
+    // Scrolls a view whose scroll bar is the control bar, a child of parent, by
+    // one step: posts WM_HSCROLL or WM_VSCROLL (lParam: the bar) to the parent
+    // with SB_LINEUP / SB_LINEDOWN (page: SB_PAGEUP / SB_PAGEDOWN). HomesKZ2
+    // moves the bar's pos and redraws the view only when it handles it.
+    public static void ScrollStep(IntPtr parent, IntPtr bar, bool across, bool down, bool page) {
+        int code = (page ? 2 : 0) + (down ? 1 : 0);
+        PostMessage(parent, across ? 0x0114u : 0x0115u, (IntPtr)code, bar);
+    }
+    // Whether the thread of a window has handled the messages posted to it
+    // before: WM_NULL sent and answered within ms (SMTO_ABORTIFHUNG).
+    public static bool Idle(IntPtr h, int ms) {
+        IntPtr r;
+        return SendMessageTimeout(h, 0x0000, IntPtr.Zero, null, 0x0002, (uint)ms, out r) != IntPtr.Zero;
     }
     [StructLayout(LayoutKind.Sequential)] struct SCROLLINFO { public uint cbSize, fMask; public int nMin, nMax; public uint nPage; public int nPos, nTrackPos; }
     [DllImport("user32.dll")] static extern bool GetScrollInfo(IntPtr h, int bar, ref SCROLLINFO si);

@@ -898,7 +898,8 @@ function Read-HkzCountRightOf($Window, [string]$Head) {
 # point worked out from the grid numbers (docs/survey-results.md 16, 18), with
 # messages posted to the drawing's window only (PostMessage).
 
-# The size of one grid of the drawings, in mm (モジュール 910).
+# The size of one grid of the drawings, in mm (モジュール 910). Projects of
+# another module (such as 1000) are not surveyed: the commands document it.
 $script:GridMm = 910
 
 # Messages HomesKZ2 shows after an edit of the drawing that only tell what it
@@ -978,14 +979,18 @@ function Show-HkzPlanPoint($Main, [double]$X, [double]$Y) {
         [int][Math]::Max(0, [Math]::Min($view.HMax - $view.HPage + 1, [Math]::Floor($X - $view.HPage / 2)))
         [int][Math]::Max(0, [Math]::Min($view.VMax - $view.VPage + 1, [Math]::Floor($Y - $view.VPage / 2)))
     )
-    if ($want[0] -ne $view.Left) { [HomesKZ.Native]::ScrollTo($view.Parent, $view.HBar, $true, $want[0]) }
-    if ($want[1] -ne $view.Top) { [HomesKZ.Native]::ScrollTo($view.Parent, $view.VBar, $false, $want[1]) }
-    $deadline = [DateTime]::UtcNow.AddSeconds(3)
-    while ($true) {
-        Start-Sleep -Milliseconds 300
-        $view = Get-HkzPlanView $Main
-        if ($view.Left -eq $want[0] -and $view.Top -eq $want[1]) { break }
+    # Steps of a page, then of a line, each waited for (the pos read back is
+    # the one HomesKZ2 set when it handled the step and redrew).
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while ($view.Left -ne $want[0] -or $view.Top -ne $want[1]) {
         if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the drawing did not scroll to $($want -join ', ') (it is at $($view.Left), $($view.Top))") }
+        $dx = $want[0] - $view.Left
+        $dy = $want[1] - $view.Top
+        if ($dx -ne 0) { [HomesKZ.Native]::ScrollStep($view.Parent, $view.HBar, $true, $dx -gt 0, [Math]::Abs($dx) -ge $view.HPage) }
+        if ($dy -ne 0) { [HomesKZ.Native]::ScrollStep($view.Parent, $view.VBar, $false, $dy -gt 0, [Math]::Abs($dy) -ge $view.VPage) }
+        $null = [HomesKZ.Native]::Idle($view.Parent, 5000)
+        Start-Sleep -Milliseconds 100
+        $view = Get-HkzPlanView $Main
     }
     if (-not (Test-HkzPlanShows $view $X $Y $margin)) {
         throw (New-Object System.ArgumentException "grid ($X, $Y) is too near the edge of the drawing to be clicked")
@@ -1027,7 +1032,14 @@ function Get-HkzContextMenu([int]$ProcId) {
 # or close it (Close-HkzContextMenu).
 function Open-HkzContextMenu($View, [int[]]$Point) {
     if (Get-HkzContextMenu $View.ProcessId) { throw (New-HkzError 'a context menu of HomesKZ2 is already open') }
+    # The drawing must take the click: its thread answers (it has handled what
+    # was posted before, such as a redraw) and no message of HomesKZ2 is open.
+    if (-not [HomesKZ.Native]::Idle($View.Hwnd, 5000)) { throw (New-HkzError 'the drawing does not answer (HomesKZ2 is busy)') }
+    $m = @(Get-HkzMessage $View.ProcessId)
+    if ($m.Count -gt 0) { throw (New-HkzError "cannot click the drawing while HomesKZ2 shows: $($m[0].Text)") }
     [HomesKZ.Native]::PostRightClick($View.Hwnd, $Point[0], $Point[1])
+    # Answered again: the click has been handled (a menu, if any, is being shown).
+    if (-not [HomesKZ.Native]::Idle($View.Hwnd, 5000)) { throw (New-HkzError 'the drawing does not answer after the right click') }
     $deadline = [DateTime]::UtcNow.AddSeconds(2)
     $menu = $null
     while ([DateTime]::UtcNow -lt $deadline) {
@@ -1064,7 +1076,11 @@ function Close-HkzContextMenu($Menu) {
     try {
         if ($Menu.Names -ccontains 'キャンセル') { $null = [HomesKZ.Native]::MenuChoose($Menu.Hwnd, 'キャンセル', $script:ActionWaitMs) }
         else { [HomesKZ.Native]::PostKey($Menu.Hwnd, 0x1B) }
-        Start-Sleep -Milliseconds 300
+        $deadline = [DateTime]::UtcNow.AddSeconds(3)
+        while ([HomesKZ.Native]::IsWindow($Menu.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Menu.Hwnd)) {
+            if ([DateTime]::UtcNow -gt $deadline) { [HomesKZ.Native]::PostKey($Menu.Hwnd, 0x1B); Write-Verbose 'the context menu is still open'; break }
+            Start-Sleep -Milliseconds 100
+        }
     } catch { Write-Verbose "could not close the context menu: $_" }
 }
 
@@ -1088,7 +1104,12 @@ function Read-HkzContextMenuAfterEdit($View, [int[]]$Point) {
     $empty = 0
     for ($try = 0; $try -lt 4; $try++) {
         Complete-HkzEdit $View.ProcessId
-        $names = @(Read-HkzContextMenu $View $Point)
+        try { $names = @(Read-HkzContextMenu $View $Point) }
+        catch {
+            # A notice came after Complete-HkzEdit: close it on the next turn.
+            if ($_.Exception.Message.StartsWith('cannot click the drawing while', [StringComparison]::Ordinal)) { continue }
+            throw
+        }
         if ($names.Count -gt 0) { return $names }
         if (@(Get-HkzMessage $View.ProcessId).Count -eq 0 -and ++$empty -ge 2) { return $names }
     }
@@ -3079,7 +3100,10 @@ grid lines (「表示範囲」) and the first name (「開始記号」), and clo
 ［キャンセル］ (nothing is changed).
 
 Only the origin 「左下」 for both directions is surveyed (X from left to right,
-Y from bottom to top); with another origin the command throws.
+Y from bottom to top); with another origin the command throws. The commands
+that click the drawings work out the place with a grid of 910 mm: projects of
+another module (such as メーターモジュール) are not supported, and how to read
+the module is not surveyed yet.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -3109,6 +3133,7 @@ function Get-HkzGridLine {
         # The menu command does not return until the window closes.
         $null = Invoke-HkzMenu $main @('編集(E)', '通芯設定')
         $w = Wait-HkzExactWindow '通芯設定' $procId $TimeoutSeconds
+        $failed = $false
         try {
             $kids = @(Get-HkzChild $w.Hwnd)
             # 「表示範囲」: X from, to, Y from, to (24 x 19, in one row; disabled with ［自動］ but filled).
@@ -3134,12 +3159,16 @@ function Get-HkzGridLine {
                 })
             Write-Verbose "通芯設定: range $($range -join ', '); first names $($first -join ', ')"
             if ($first.Count -ne 2) { Write-Warning "the first names of the grid lines (開始記号) could not be read ($($first.Count) combo boxes): Name is left empty" }
-        } finally {
+        } catch { $failed = $true; throw } finally {
             # Wait until it has closed: it is modal, and the next command would find it.
             try { $null = Invoke-HkzButton $w 'キャンセル' } catch { Write-Verbose "could not cancel: $_" }
             $deadline = [DateTime]::UtcNow.AddSeconds(10)
             while ([HomesKZ.Native]::IsWindow($w.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($w.Hwnd)) {
-                if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "'通芯設定' did not close") }
+                if ([DateTime]::UtcNow -gt $deadline) {
+                    # Do not hide the error that came first.
+                    if ($failed) { Write-Warning "'通芯設定' did not close"; break }
+                    throw (New-HkzError "'通芯設定' did not close")
+                }
                 Start-Sleep -Milliseconds 200
             }
         }
@@ -3183,6 +3212,9 @@ that no bearing wall is left there.
 
 Throws an ArgumentException if there is no bearing wall at the place (no
 menu, or one without 「耐力壁削除」). Undo-HkzEdit puts the wall back.
+
+The place is worked out with a grid of 910 mm: projects of another module are
+not supported (Get-HkzGridLine).
 
 .PARAMETER Storey
 The storey: 1 to 3.
@@ -3234,8 +3266,9 @@ function Remove-HkzBearingWall {
             throw (New-Object System.ArgumentException "no bearing wall at grid ($GridX, $GridY) of storey $Storey")
         }
         Invoke-HkzContextMenuItem $menu '耐力壁削除'
-        if ((Read-HkzContextMenuAfterEdit $view $point) -ccontains '耐力壁削除') {
-            throw (New-HkzError "a bearing wall is still at grid ($GridX, $GridY) after 耐力壁削除 (another wall there?). The drawing was changed: Undo-HkzEdit undoes it")
+        $left = try { Read-HkzContextMenuAfterEdit $view $point } catch { throw (New-HkzError "$($_.Exception.Message) (after 耐力壁削除: the drawing may have been changed; Undo-HkzEdit undoes it)") }
+        if (@($left) -ccontains '耐力壁削除') {
+            throw (New-HkzError "a bearing wall is still at grid ($GridX, $GridY) after 耐力壁削除 (another wall there?). The drawing may have been changed: Undo-HkzEdit undoes it")
         }
         [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Removed = $true }
     } finally { Exit-HkzLock $lock }
@@ -3317,8 +3350,10 @@ function Set-HkzBrace {
             $st = [HomesKZ.Native]::AccState($b[0].Hwnd)
             if (($st -band 0x10) -eq 0) { Stop-HkzInputDialog $dialog; throw (New-HkzError "［$Type］ is not on after it was pressed") }
         }
-        Close-HkzInputDialog $dialog $script:EditNotices $TimeoutSeconds
-        $names = @(Read-HkzContextMenuAfterEdit $view $point)
+        $names = try {
+            Close-HkzInputDialog $dialog $script:EditNotices $TimeoutSeconds
+            @(Read-HkzContextMenuAfterEdit $view $point)
+        } catch { throw (New-HkzError "$($_.Exception.Message) (after 耐力壁変更: the drawing may have been changed; Undo-HkzEdit undoes it)") }
         $changed = 'The drawing may have been changed: Undo-HkzEdit undoes it'
         if ($names -cnotcontains '耐力壁変更') { throw (New-HkzError "no bearing wall at grid ($GridX, $GridY) after 耐力壁変更. $changed") }
         $single = $names -ccontains '筋かい向き反転'
