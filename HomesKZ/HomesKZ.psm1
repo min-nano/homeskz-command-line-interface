@@ -1156,7 +1156,11 @@ function Read-HkzContextMenuAfterEdit($View, [int[]]$Point) {
             throw
         }
         if ($names.Count -gt 0) { return $names }
-        if (@(Get-HkzMessage $View.ProcessId).Count -eq 0 -and ++$empty -ge 2) { return $names }
+        # Two empty reads in a row with nothing open: a message or a reset
+        # notice (by its text, whatever its title) makes the read not count.
+        $open = @(Get-HkzMessage $View.ProcessId).Count + @($script:EditNotices | ForEach-Object { Find-HkzWindowWithText $View.ProcessId $_ }).Count
+        if ($open -gt 0) { $empty = 0; continue }
+        if (++$empty -ge 2) { return $names }
     }
     $m = @(Get-HkzMessage $View.ProcessId)
     if ($m.Count -gt 0) { Close-HkzMessage $m[0]; throw (New-HkzError "cannot check the edit: HomesKZ2 says: $($m[0].Text)") }
@@ -3213,8 +3217,11 @@ function Get-HkzGridLine {
             $st = [HomesKZ.Native]::AccState($yOrigin[1].Hwnd)
             if ($st -lt 0 -or ($st -band 0x10) -eq 0) { throw (New-Object System.NotImplementedException 'the Y grid lines do not start at the bottom left (通芯設定); only 左下 is surveyed') }
             # 「開始記号」: the combo boxes of the chosen kind of names are enabled (such as
-            # 「X1～」); X on the left, Y on the right (as the boxes of 「表示範囲」).
-            $first = @($kids | Where-Object { $_.Visible -and $_.Enabled -and $_.Class -like '*COMBOBOX*' } | Sort-Object { $_.Rect[0] } | ForEach-Object {
+            # 「X1～」); X on the left, Y on the right (as the boxes of 「表示範囲」). Two
+            # not clearly side by side are not told apart: no names then.
+            $combos = @($kids | Where-Object { $_.Visible -and $_.Enabled -and $_.Class -like '*COMBOBOX*' } | Sort-Object { $_.Rect[0] })
+            if ($combos.Count -eq 2 -and $combos[1].Rect[0] - $combos[0].Rect[0] -lt $combos[0].Rect[2]) { $combos = @() }
+            $first = @($combos | ForEach-Object {
                     $items = @([HomesKZ.Native]::ComboItems($_.Hwnd)); $cur = [HomesKZ.Native]::ComboCur($_.Hwnd)
                     if ($cur -ge 0 -and $cur -lt $items.Count) { $items[$cur] }
                 })
@@ -3400,12 +3407,34 @@ function Set-HkzBrace {
             Close-HkzContextMenu $menu
             throw (New-Object System.ArgumentException "no bearing wall at grid ($GridX, $GridY) of storey $Storey")
         }
+        $before = @(Get-HkzTopWindow -ProcessId $procId | ForEach-Object Hwnd)
         Invoke-HkzContextMenuItem $menu '耐力壁変更'
-        $dialog = Wait-HkzExactWindow '耐力壁変更' $procId $TimeoutSeconds
-        $b = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq $Type })
+        # The window of a brace is 「耐力壁変更」; that of a board (面材) is
+        # another (its title is not surveyed): take the new window, whatever it is.
+        $dialog = $null
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        while (-not $dialog) {
+            if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "no window opened within $TimeoutSeconds s after 耐力壁変更") }
+            Start-Sleep -Milliseconds 300
+            $dialog = @(Get-HkzTopWindow -ProcessId $procId | Where-Object { $before -notcontains $_.Hwnd } | Where-Object { $_.Title -notlike 'ホームズ君*' })[0]
+            $m = @(Get-HkzMessage $procId | Where-Object { $before -notcontains $_.Hwnd })
+            if (-not $dialog -and $m.Count -gt 0) { Close-HkzMessage $m[0]; throw (New-HkzError "HomesKZ2 says: $($m[0].Text)") }
+        }
+        # The buttons can be made a moment after the window (Find-HkzRetry).
+        $b = @()
+        if ($dialog.Title -ceq '耐力壁変更') {
+            try {
+                $b = @(Find-HkzRetry {
+                        $x = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq $Type })
+                        if ($x.Count -ne 1) { throw (New-HkzError "no ［$Type］") }
+                        $x
+                    })
+            } catch { $b = @() }
+        }
         if ($b.Count -ne 1) {
             Stop-HkzInputDialog $dialog
-            throw (New-Object System.ArgumentException "the bearing wall at grid ($GridX, $GridY) is not a brace (no ［$Type］ in '耐力壁変更')")
+            if ([HomesKZ.Native]::IsWindowVisible($dialog.Hwnd)) { Close-HkzWindow $dialog }
+            throw (New-Object System.ArgumentException "the bearing wall at grid ($GridX, $GridY) is not a brace ('$($dialog.Title)' has no ［$Type］)")
         }
         $null = Invoke-HkzPress $b[0].Hwnd
         Start-Sleep -Milliseconds 300
