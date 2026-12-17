@@ -916,6 +916,10 @@ $script:EditNotices = @('梁せい計算の結果がリセットされました�
 # Top (the grid numbers at the edges), HPage, VPage, HMax, VMax (of the scroll
 # bars) and Width and Height (pixels).
 function Get-HkzPlanView($Main) {
+    # Only 100 % (96 DPI) is surveyed: at other scalings the pixels of the
+    # drawing and those this process reads may not agree (#6).
+    $dpi = [HomesKZ.Native]::SystemDpi()
+    if ($dpi -ne 96) { throw (New-Object System.NotImplementedException "the drawings are surveyed at 100 % (96 DPI) only; this display is at $dpi DPI") }
     $kids = @(Get-HkzChild $Main.Hwnd)
     $found = @()
     foreach ($g in @($kids | Where-Object { $_.Visible -and $_.Class -like '*SCROLLBAR*' } | Group-Object { $_.Parent })) {
@@ -946,7 +950,7 @@ function Get-HkzPlanView($Main) {
         VBar          = $vbar.Hwnd
         ProcessId     = $Main.ProcessId
         Scale         = $scales[0]
-        PixelsPerGrid = $script:GridMm / $scales[0] * [HomesKZ.Native]::Dpi($view.Hwnd) / 25.4
+        PixelsPerGrid = $script:GridMm / $scales[0] * 96 / 25.4
         Left          = $hs[3]
         Top           = $vs[3]
         HPage         = $hs[2]
@@ -1041,11 +1045,19 @@ function Get-HkzContextMenu([int]$ProcId, [IntPtr[]]$Before = @()) {
 # has one). Throws if a menu opens whose items cannot be read (closing it). The menu is left open: choose an item (Invoke-HkzContextMenuItem)
 # or close it (Close-HkzContextMenu).
 function Open-HkzContextMenu($View, [int[]]$Point) {
+    # A menu closed just before may still be fading: wait until it is gone, so
+    # that a new menu shown in the same window is not taken for an old one.
     $before = @(Get-HkzDropDown $View.ProcessId)
+    $deadline = [DateTime]::UtcNow.AddSeconds(2)
+    while ($before.Count -gt 0 -and [DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 100
+        $before = @(Get-HkzDropDown $View.ProcessId)
+    }
     # The drawing must take the click: its thread answers (it has handled what
     # was posted before, such as a redraw) and no message of HomesKZ2 is open.
     if (-not [HomesKZ.Native]::Idle($View.Hwnd, 5000)) { throw (New-HkzError 'the drawing does not answer (HomesKZ2 is busy)') }
     $m = @(Get-HkzMessage $View.ProcessId)
+    $m += @($script:EditNotices | ForEach-Object { Find-HkzWindowWithText $View.ProcessId $_ } | ForEach-Object { [pscustomobject]@{ Text = (Get-HkzWindowText $_) } })
     if ($m.Count -gt 0) { throw (New-HkzError "cannot click the drawing while HomesKZ2 shows: $($m[0].Text)") }
     [HomesKZ.Native]::PostRightClick($View.Hwnd, $Point[0], $Point[1])
     # Answered again: the click has been handled (a menu, if any, is being shown).
@@ -1135,6 +1147,14 @@ function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500) {
     $deadline = [DateTime]::UtcNow.AddMilliseconds($Ms)
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 300
+        # The notices by their text, whatever the title of their window.
+        foreach ($n in $script:EditNotices) {
+            foreach ($w in @(Find-HkzWindowWithText $ProcId $n)) {
+                Write-Verbose "$n -> OK ($($w.Title))"
+                $null = Invoke-HkzButton $w 'OK'
+                $deadline = [DateTime]::UtcNow.AddMilliseconds($Ms)
+            }
+        }
         foreach ($m in @(Get-HkzMessage $ProcId)) {
             if (@($script:EditNotices | Where-Object { $m.Text.Contains($_) }).Count -gt 0) {
                 Write-Verbose "$($m.Text) -> OK"
@@ -3140,11 +3160,12 @@ function Get-HkzGridLine {
     try {
         $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) 0 $TimeoutSeconds
         $procId = $main.ProcessId
-        # The menu command does not return until the window closes.
-        $null = Invoke-HkzMenu $main @('編集(E)', '通芯設定')
-        $w = Wait-HkzExactWindow '通芯設定' $procId $TimeoutSeconds
         $failed = $false
+        $w = $null
         try {
+            # The menu command does not return until the window closes.
+            $null = Invoke-HkzMenu $main @('編集(E)', '通芯設定')
+            $w = Wait-HkzExactWindow '通芯設定' $procId $TimeoutSeconds
             $kids = @(Get-HkzChild $w.Hwnd)
             # 「表示範囲」: X from, to, Y from, to (24 x 19, in one row; disabled with ［自動］ but filled).
             $boxes = @($kids | Where-Object { $_.Visible -and $_.Class -like '*EDIT*' -and $_.Rect[2] -eq 24 -and $_.Rect[3] -eq 19 } | Sort-Object { $_.Rect[0] })
@@ -3172,10 +3193,12 @@ function Get-HkzGridLine {
             Write-Verbose "通芯設定: range $($range -join ', '); first names $($first -join ', ')"
             if ($first.Count -ne 2) { Write-Warning "the first names of the grid lines (開始記号) could not be read ($($first.Count) combo boxes): Name is left empty" }
         } catch { $failed = $true; throw } finally {
+            # Also one that opened after the wait gave up.
+            if (-not $w) { Start-Sleep -Milliseconds 500; $w = @(Get-HkzTopWindow -Title '通芯設定' -ProcessId $procId | Where-Object { $_.Title -ceq '通芯設定' })[0] }
             # Wait until it has closed: it is modal, and the next command would find it.
-            try { $null = Invoke-HkzButton $w 'キャンセル' } catch { Write-Verbose "could not cancel: $_" }
+            if ($w) { try { $null = Invoke-HkzButton $w 'キャンセル' } catch { Write-Verbose "could not cancel: $_" } }
             $deadline = [DateTime]::UtcNow.AddSeconds(10)
-            while ([HomesKZ.Native]::IsWindow($w.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($w.Hwnd)) {
+            while ($w -and [HomesKZ.Native]::IsWindow($w.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($w.Hwnd)) {
                 if ([DateTime]::UtcNow -gt $deadline) {
                     # Do not hide the error that came first.
                     if ($failed) { Write-Warning "'通芯設定' did not close"; break }

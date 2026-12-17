@@ -192,7 +192,7 @@ public static class Native {
     static void MenuItems(IAccessible a, int depth, List<KeyValuePair<IAccessible, object>> r) {
         int n = a.accChildCount; if (n <= 0) return;
         var kids = new object[n]; int got;
-        if (AccessibleChildren(a, 0, n, kids, out got) != 0) return;
+        if (AccessibleChildren(a, 0, n, kids, out got) < 0) return; // S_FALSE: fewer than counted
         for (int i = 0; i < got; i++) {
             IAccessible ca = kids[i] as IAccessible;
             IAccessible owner = ca ?? a; object id = ca != null ? (object)0 : kids[i];
@@ -278,11 +278,13 @@ public static class Native {
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
     // The size of a window's client area: { width, height }.
     public static int[] ClientSize(IntPtr h) { RECT r; GetClientRect(h, out r); return new int[] { r.R - r.L, r.B - r.T }; }
-    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
-    // The DPI of a window (Windows 10 1607 and later), else 96.
-    public static int Dpi(IntPtr h) {
-        try { uint d = GetDpiForWindow(h); return d == 0 ? 96 : (int)d; }
-        catch (EntryPointNotFoundException) { return 96; }
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern int GetDeviceCaps(IntPtr dc, int i);
+    // The DPI of the screen (LOGPIXELSX of the screen's DC).
+    public static int SystemDpi() {
+        IntPtr dc = GetDC(IntPtr.Zero);
+        try { return GetDeviceCaps(dc, 88); } finally { ReleaseDC(IntPtr.Zero, dc); }
     }
     // A key pressed on one window (WM_KEYDOWN / WM_KEYUP posted to it).
     public static void PostKey(IntPtr h, int vk) {
