@@ -1010,7 +1010,9 @@ function Get-HkzPlanPoint($View, [double]$X, [double]$Y, [int[]]$Shift = @(0, 0)
 function Get-HkzContextMenu([int]$ProcId) {
     foreach ($h in [HomesKZ.Native]::TopWindows([uint32]$ProcId)) {
         if ([HomesKZ.Native]::Cls($h) -like 'WindowsForms10.Window.20808.*') {
-            return [pscustomobject]@{ Hwnd = $h; Names = @([HomesKZ.Native]::MenuItemNames($h)) }
+            $names = [HomesKZ.Native]::MenuItemNames($h, 10000)
+            if ($null -eq $names) { throw (New-HkzError 'the items of the context menu could not be read (MSAA) within 10 s') }
+            return [pscustomobject]@{ Hwnd = $h; Names = @($names) }
         }
     }
     return $null
@@ -1041,8 +1043,13 @@ function Open-HkzContextMenu($View, [int[]]$Point) {
 }
 
 # Chooses the item $Name of the context menu $Menu (MSAA default action).
+# On failure the menu is closed (Esc) before throwing, so it does not stay open.
 function Invoke-HkzContextMenuItem($Menu, [string]$Name) {
-    if (-not [HomesKZ.Native]::MenuChoose($Menu.Hwnd, $Name, $script:ActionWaitMs)) {
+    $chosen = $false
+    try { $chosen = [HomesKZ.Native]::MenuChoose($Menu.Hwnd, $Name, $script:ActionWaitMs) }
+    catch { [HomesKZ.Native]::PostKey($Menu.Hwnd, 0x1B); throw }
+    if (-not $chosen) {
+        [HomesKZ.Native]::PostKey($Menu.Hwnd, 0x1B)
         throw (New-HkzError "no item '$Name' in the context menu (items: $($Menu.Names -join ', '))")
     }
 }
@@ -1052,7 +1059,7 @@ function Invoke-HkzContextMenuItem($Menu, [string]$Name) {
 function Close-HkzContextMenu($Menu) {
     if (-not $Menu) { return }
     try {
-        if ($Menu.Names -ccontains 'キャンセル') { Invoke-HkzContextMenuItem $Menu 'キャンセル' }
+        if ($Menu.Names -ccontains 'キャンセル') { $null = [HomesKZ.Native]::MenuChoose($Menu.Hwnd, 'キャンセル', $script:ActionWaitMs) }
         else { [HomesKZ.Native]::PostKey($Menu.Hwnd, 0x1B) }
         Start-Sleep -Milliseconds 300
     } catch { Write-Verbose "could not close the context menu: $_" }
@@ -1071,13 +1078,16 @@ function Read-HkzContextMenu($View, [int[]]$Point) {
 # The names of the items of the context menu at $Point after an edit: first
 # closes the reset notices (Complete-HkzEdit), and if no menu opens while a
 # message has come meanwhile (a click sent while a message is open is lost),
-# closes it and right-clicks again (3 times at most). Throws if a message is
-# still open after that.
+# closes it and right-clicks again (3 times at most). No menu is taken only
+# when two right-clicks in a row open none with no message open. Throws if a
+# message is still open after that.
 function Read-HkzContextMenuAfterEdit($View, [int[]]$Point) {
-    for ($try = 0; $try -lt 3; $try++) {
+    $empty = 0
+    for ($try = 0; $try -lt 4; $try++) {
         Complete-HkzEdit $View.ProcessId
         $names = @(Read-HkzContextMenu $View $Point)
-        if ($names.Count -gt 0 -or @(Get-HkzMessage $View.ProcessId).Count -eq 0) { return $names }
+        if ($names.Count -gt 0) { return $names }
+        if (@(Get-HkzMessage $View.ProcessId).Count -eq 0 -and ++$empty -ge 2) { return $names }
     }
     $m = @(Get-HkzMessage $View.ProcessId)
     if ($m.Count -gt 0) { Close-HkzMessage $m[0]; throw (New-HkzError "cannot check the edit: HomesKZ2 says: $($m[0].Text)") }
@@ -3121,7 +3131,13 @@ function Get-HkzGridLine {
             Write-Verbose "通芯設定: range $($range -join ', '); first names $($first -join ', ')"
             if ($first.Count -ne 2) { Write-Warning "the first names of the grid lines (開始記号) could not be read ($($first.Count) combo boxes): Name is left empty" }
         } finally {
+            # Wait until it has closed: it is modal, and the next command would find it.
             try { $null = Invoke-HkzButton $w 'キャンセル' } catch { Write-Verbose "could not cancel: $_" }
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            while ([HomesKZ.Native]::IsWindow($w.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($w.Hwnd)) {
+                if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "'通芯設定' did not close") }
+                Start-Sleep -Milliseconds 200
+            }
         }
         $name = {
             param([int]$Axis, [int]$Index)
@@ -3168,7 +3184,9 @@ menu, or one without 「耐力壁削除」). Undo-HkzEdit puts the wall back.
 The storey: 1 to 3.
 
 .PARAMETER GridX
-The place across, as a grid number (Get-HkzGridLine): a point on the wall.
+The place across, as a grid number (Get-HkzGridLine): a point on the wall
+away from its ends (such as 41.5 between the grid lines 41 and 42). At a
+crossing of grid lines, the click can take another wall that meets there.
 
 .PARAMETER GridY
 The place down, as a grid number.
@@ -3213,7 +3231,7 @@ function Remove-HkzBearingWall {
         }
         Invoke-HkzContextMenuItem $menu '耐力壁削除'
         if ((Read-HkzContextMenuAfterEdit $view $point) -ccontains '耐力壁削除') {
-            throw (New-HkzError "a bearing wall is still at grid ($GridX, $GridY) after 耐力壁削除 (another wall there?)")
+            throw (New-HkzError "a bearing wall is still at grid ($GridX, $GridY) after 耐力壁削除 (another wall there?). The drawing was changed: Undo-HkzEdit undoes it")
         }
         [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Removed = $true }
     } finally { Exit-HkzLock $lock }
@@ -3237,7 +3255,8 @@ it is not a brace (the window of a board has no ［シングル］).
 The storey: 1 to 3.
 
 .PARAMETER GridX
-The place across, as a grid number (Get-HkzGridLine): a point on the brace.
+The place across, as a grid number (Get-HkzGridLine): a point on the brace
+away from its ends (as for Remove-HkzBearingWall).
 
 .PARAMETER GridY
 The place down, as a grid number.
@@ -3296,9 +3315,10 @@ function Set-HkzBrace {
         }
         Close-HkzInputDialog $dialog $script:EditNotices $TimeoutSeconds
         $names = @(Read-HkzContextMenuAfterEdit $view $point)
-        if ($names -cnotcontains '耐力壁変更') { throw (New-HkzError "no bearing wall at grid ($GridX, $GridY) after 耐力壁変更") }
+        $changed = 'The drawing may have been changed: Undo-HkzEdit undoes it'
+        if ($names -cnotcontains '耐力壁変更') { throw (New-HkzError "no bearing wall at grid ($GridX, $GridY) after 耐力壁変更. $changed") }
         $single = $names -ccontains '筋かい向き反転'
-        if ($single -ne ($Type -ceq 'シングル')) { throw (New-HkzError "the brace at grid ($GridX, $GridY) is not $Type after 耐力壁変更") }
+        if ($single -ne ($Type -ceq 'シングル')) { throw (New-HkzError "the brace at grid ($GridX, $GridY) is not $Type after 耐力壁変更. $changed") }
         [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Type = $Type }
     } finally { Exit-HkzLock $lock }
 }

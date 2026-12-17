@@ -16,7 +16,7 @@
 | `Set-HkzClearHeight` | `-Storey1`・`-Storey2`: 1 階・2 階の横架材間内法寸法（mm。どちらか 1 つ以上）、`-ProcessId`、`-TimeoutSeconds` | `Storey1`・`Storey2`（開き直して読んだ値） |
 | `Set-HkzDesignerInfo` | `-Line1`・`-Line2`: 幅の広い 2 行（事務所名・登録番号・氏名など）、`-PostalCode`、`-Address`、`-Phone`、`-Url`（省略した欄はそのまま。改行は不可）、`-ShowInFooter`・`-HideInFooter`（省略するとそのまま）、`-ProcessId`、`-TimeoutSeconds` | 6 つの欄の値と `ShowInFooter` |
 | `Get-HkzGridLine` | `-ProcessId`、`-TimeoutSeconds`（既定 60） | 通り芯ごとに `Axis`（X・Y）・`Index`・`Name`（X1 など）・`Grid`（グリッド番号） |
-| `Remove-HkzBearingWall` | `-Storey`: 1〜3、`-GridX`・`-GridY`: 耐力壁の上の点（グリッド番号。小数可）、`-Face`: 面材の側 `上`・`下`・`左`・`右`、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Removed` |
+| `Remove-HkzBearingWall` | `-Storey`: 1〜3、`-GridX`・`-GridY`: 耐力壁の上の、端から離れた点（グリッド番号。41.5 など）、`-Face`: 面材の側 `上`・`下`・`左`・`右`、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Removed` |
 | `Set-HkzBrace` | `-Storey`、`-GridX`・`-GridY`: 筋かいの上の点、`-Type`: `シングル`・`ダブル`、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Type` |
 | `Undo-HkzEdit` | `-ProcessId` | `Undone`・`Title` |
 | `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
@@ -197,6 +197,7 @@ CAD 入力の図は HomesKZ2 が独自に描画しており、部材を名前や
 - 編集の後の「梁せい計算の結果がリセットされました。」などのリセットの知らせは、1 回ごとに OK で閉じます（残したまま次のクリックを送ると、編集が図に現れないことがある）。
 - `Undo-HkzEdit` は「編集(E)」>「元に戻す」で、1 回で 1 つの編集を戻します。計算結果のリセットは戻りません。
 
+- 点は耐力壁の端から離れたところにします（41.5 など）。通り芯の交点では、そこで出会う別の耐力壁が選ばれることがあります。編集の後の確かめで例外になったときも、図は変わっていることがあります（`Undo-HkzEdit` で戻す）。
 - `Remove-HkzBearingWall`: 点を右クリック → 「耐力壁削除」（確認なし）。もう一度右クリックして耐力壁が残っていないことを確かめます。面材は取り付いた側を右クリックするので `-Face` で側を指定します（中心線から 9 px。1/100）。
 - `Set-HkzBrace`: 点を右クリック → 「耐力壁変更」→ 窓「耐力壁変更」の［シングル］・［ダブル］→［OK］。もう一度右クリックし、「筋かい向き反転」（シングルの筋かいだけに出る）の有無で確かめます。
 

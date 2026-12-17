@@ -39,9 +39,9 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Project,
     [string]$OutDir = (Join-Path ([System.IO.Path]::GetTempPath()) 'hkz-e2e'),
-    # A single brace of the project: @{ Storey = 1; GridX = 41; GridY = 28 } (grid numbers, Get-HkzGridLine).
+    # A single brace of the project: @{ Storey = 1; GridX = 41.5; GridY = 28 } (grid numbers, Get-HkzGridLine; away from its ends).
     [hashtable]$Brace,
-    # A bearing wall of the project: @{ Storey = 1; GridX = 41; GridY = 28 } (and Face = '上' for a board).
+    # A bearing wall of the project: @{ Storey = 1; GridX = 41.5; GridY = 28 } (and Face = '上' for a board).
     [hashtable]$Wall
 )
 $ErrorActionPreference = 'Stop'

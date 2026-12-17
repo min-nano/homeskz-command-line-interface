@@ -207,10 +207,15 @@ public static class Native {
         var a = Acc(h); if (a != null) MenuItems(a, 2, r);
         return r;
     }
-    // The names of the visible menu items of a menu window (MSAA).
-    public static string[] MenuItemNames(IntPtr h) {
+    // The names of the visible menu items of a menu window (MSAA), read on a
+    // thread of its own and given up after ms (MSAA calls to a busy process can
+    // block): null then.
+    public static string[] MenuItemNames(IntPtr h, int ms) {
         var r = new List<string>();
-        foreach (var kv in MenuItemList(h)) { string n = null; try { n = kv.Key.get_accName(kv.Value); } catch (Exception) { } r.Add(n ?? ""); }
+        bool done = Within(() => {
+            foreach (var kv in MenuItemList(h)) { string n = null; try { n = kv.Key.get_accName(kv.Value); } catch (Exception) { } lock (r) r.Add(n ?? ""); }
+        }, ms);
+        if (!done) return null;
         return r.ToArray();
     }
     // Chooses the visible item named name of a menu window (MSAA default
