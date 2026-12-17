@@ -3620,6 +3620,10 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
                 & $press $o
                 # The first press may still bring the plan: taken then.
                 if (-not (& $wait $o $TimeoutSeconds -Or $Plan)) { throw (New-HkzError "the plan 【$($o)伏図】 was not shown within $TimeoutSeconds s (the status bar shows '$((& $status) -join ' ')')") }
+                # The press of $o may be handled after the plan showed: wait until
+                # HomesKZ2 has handled it, then look again.
+                Start-Sleep -Milliseconds 2000
+                $null = [HomesKZ.Native]::Idle((Get-HkzMainWindow $procId).Hwnd, $TimeoutSeconds * 1000)
                 $done = (& $status) -ccontains "【$($Plan)伏図】"
                 if (-not $done) {
                     & $press $Plan
@@ -3636,7 +3640,12 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
     # does not read and whose ［横架材　編集］ has no ［配置高］ (docs/survey-results.md
     # 21). ［1階床］ has no such radio buttons. Radio buttons only (MSAA role 45):
     # not a heading such as 「1階床伏図」.
-    $parts = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and $_.Text -cnotlike '*母屋*' -and [HomesKZ.Native]::AccRole($_.Hwnd) -eq 45 })
+    # The panel can be made a moment after the status bar changes: waited for
+    # (Find-HkzRetry) on the plans that have parts (not ［1階床］).
+    $findParts = { @(Get-HkzChild (Get-HkzMainWindow $procId).Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and $_.Text -cnotlike '*母屋*' -and [HomesKZ.Native]::AccRole($_.Hwnd) -eq 45 }) }
+    $parts = if ($Plan -ceq '1階床') { @(& $findParts) } else {
+        @(Find-HkzRetry { $p = @(& $findParts); if ($p.Count -eq 0) { throw (New-HkzError "no part of the beams (…伏図, not 母屋) in the right panel of 【$($Plan)伏図】") }; $p })
+    }
     if ($parts.Count -gt 1) { throw (New-HkzError "expected 1 part of the beams (…伏図) in the right panel, found $($parts.Count)") }
     if ($parts.Count -eq 1) {
         $st = [HomesKZ.Native]::AccState($parts[0].Hwnd)
@@ -3678,23 +3687,28 @@ function Send-HkzPlanClick($View, [int[]]$Point) {
 # 「：」 or 「:」 after it or not; a value after the colon in the same label is
 # taken, else the nearest window with text (a label, a panel or a read-only
 # box) on the same line, starting right of the heading's left (the heading's
-# box can reach under it). '' if there is none or it is one of $Headings
+# box can reach under it, but not past its middle). '' if there is none or it is one of $Headings
 # (an empty value is not listed, so the next heading would be taken).
 function Read-HkzLabelRightOf($Window, [string]$Head, [string[]]$Headings = @()) {
     $combos = @(Get-HkzChild $Window.Hwnd | Where-Object { $_.Class -like '*COMBOBOX*' } | ForEach-Object Hwnd)
-    $kids = @(Get-HkzChild $Window.Hwnd | Where-Object { $_.Visible -and $_.Text -and $_.Class -notlike '*BUTTON*' -and $_.Class -notlike '*COMBOBOX*' -and $combos -notcontains $_.Parent })
+    # Labels, panels (WindowsForms10.Window.*) and read-only boxes (ES_READONLY).
+    $kids = @(Get-HkzChild $Window.Hwnd | Where-Object {
+            $_.Visible -and $_.Text -and $combos -notcontains $_.Parent -and (
+                $_.Class -like '*STATIC*' -or $_.Class -like 'WindowsForms10.Window.*' -or
+                (($_.Class -ceq 'Edit' -or $_.Class -like '*.EDIT.*') -and ([HomesKZ.Native]::Style($_.Hwnd) -band 0x0800) -ne 0))
+        })
     $h = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -match "^$([regex]::Escape($Head))\s*(?:[:：]|$)" })
     if ($h.Count -ne 1) { throw (New-HkzError "expected 1 heading '$Head' in '$($Window.Title)', found $($h.Count)") }
     $hr = $h[0].Rect
     $rest = ($h[0].Text.Trim() -replace "^$([regex]::Escape($Head))\s*[:：]?\s*", '')
     if ($rest) { return $rest }
     $r = @($kids | Where-Object {
-            $_.Hwnd -ne $h[0].Hwnd -and $_.Rect[0] -gt $hr[0] -and $_.Rect[3] -le 2 * $hr[3] -and
+            $_.Hwnd -ne $h[0].Hwnd -and $_.Rect[0] -ge $hr[0] + $hr[2] / 2 -and $_.Rect[3] -le 2 * $hr[3] -and
             [Math]::Abs(($_.Rect[1] + $_.Rect[3] / 2) - ($hr[1] + $hr[3] / 2)) -le [Math]::Max($hr[3], $_.Rect[3]) / 2
         } | Sort-Object { $_.Rect[0] })
     if ($r.Count -eq 0) { return '' }
     $v = $r[0].Text.Trim()
-    if (@($Headings | Where-Object { $v -match "^$([regex]::Escape($_))\s*(?:[:：]|$)" }).Count -gt 0) { return '' }
+    if ($v -match '[:：]$' -or @($Headings | Where-Object { $v -match "^$([regex]::Escape($_))\s*(?:[:：]|$)" }).Count -gt 0) { return '' }
     return $v
 }
 

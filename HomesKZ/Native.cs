@@ -156,6 +156,8 @@ public static class Native {
     }
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+    // The style of a window (GWL_STYLE), such as ES_READONLY of an edit box.
+    public static int Style(IntPtr h) { return GetWindowLong(h, -16); }
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
     // The width of the vertical scroll bar a window draws in its frame (WS_VSCROLL), or 0.
     public static int FrameVScrollWidth(IntPtr h) {
