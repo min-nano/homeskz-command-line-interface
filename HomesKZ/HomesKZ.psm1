@@ -3579,7 +3579,8 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
     $wait = {
         param([string]$P, [int]$Seconds, [switch]$Idle, [string]$Or = '')
         $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
-        $quiet = [DateTime]::UtcNow
+        # -Idle gives up no sooner than 5 s after the press.
+        $quiet = [DateTime]::UtcNow.AddSeconds(3)
         while ($true) {
             Start-Sleep -Milliseconds 500
             foreach ($n in @(Get-HkzTopWindow -ProcessId $procId | Where-Object { $_.Title -ceq 'ホームズ君構造EX' })) {
@@ -3687,7 +3688,8 @@ function Send-HkzPlanClick($View, [int[]]$Point) {
 # 「：」 or 「:」 after it or not; a value after the colon in the same label is
 # taken, else the nearest window with text (a label, a panel or a read-only
 # box) on the same line, starting right of the heading's left (the heading's
-# box can reach under it, but not past its middle). '' if there is none or it is one of $Headings
+# box can reach under it, but not past its middle), at least 100 pixels
+# wide. '' if there is none or it is one of $Headings
 # (an empty value is not listed, so the next heading would be taken).
 function Read-HkzLabelRightOf($Window, [string]$Head, [string[]]$Headings = @()) {
     $combos = @(Get-HkzChild $Window.Hwnd | Where-Object { $_.Class -like '*COMBOBOX*' } | ForEach-Object Hwnd)
@@ -3698,13 +3700,18 @@ function Read-HkzLabelRightOf($Window, [string]$Head, [string[]]$Headings = @())
                 (($_.Class -ceq 'Edit' -or $_.Class -like '*.EDIT.*') -and ([HomesKZ.Native]::Style($_.Hwnd) -band 0x0800) -ne 0))
         })
     $h = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -match "^$([regex]::Escape($Head))\s*(?:[:：]|$)" })
+    # Exactly the heading first; a heading with more after it (「備考欄」) only if none is.
+    if ($h.Count -eq 0) { $h = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim().StartsWith($Head, [StringComparison]::Ordinal) }) }
     if ($h.Count -ne 1) { throw (New-HkzError "expected 1 heading '$Head' in '$($Window.Title)', found $($h.Count)") }
     $hr = $h[0].Rect
     $rest = ($h[0].Text.Trim() -replace "^$([regex]::Escape($Head))\s*[:：]?\s*", '')
     if ($rest) { return $rest }
     $r = @($kids | Where-Object {
-            $_.Hwnd -ne $h[0].Hwnd -and $_.Rect[0] -ge $hr[0] + $hr[2] / 2 -and $_.Rect[3] -le 2 * $hr[3] -and
-            [Math]::Abs(($_.Rect[1] + $_.Rect[3] / 2) - ($hr[1] + $hr[3] / 2)) -le [Math]::Max($hr[3], $_.Rect[3]) / 2
+            # The value boxes are 230 x 18 at x 60 (Ver.5.20, docs/survey-results.md
+            # 20): at least 100 wide, which no heading on its line is; their top
+            # on the heading's line (a box of several lines can be taller).
+            $_.Hwnd -ne $h[0].Hwnd -and $_.Rect[0] -ge $hr[0] + $hr[2] / 2 -and $_.Rect[2] -ge 100 -and
+            [Math]::Abs($_.Rect[1] - $hr[1]) -le [Math]::Max(4, $hr[3] / 2)
         } | Sort-Object { $_.Rect[0] })
     if ($r.Count -eq 0) { return '' }
     $v = $r[0].Text.Trim()
