@@ -3569,27 +3569,65 @@ $script:FramingPlans = @('2階小屋', '2階床', '1階床')
 # titled 「ホームズ君構造EX」) is closed with OK.
 function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
     $Main = Enter-HkzCalcScreen $Main $TimeoutSeconds $script:BeamScreen
-    $want = "【$($Plan)伏図】"
-    $shown = { $s = @([HomesKZ.Native]::StatusTexts($Main.Hwnd, 3000)); if ($s.Count -gt 0) { $s[0] } else { '' } }
-    if ((& $shown) -ceq $want) { return $Main }
-    $b = Find-HkzRetry { Get-HkzButtonLoose $Main $Plan }
-    $null = Invoke-HkzPress $b.Hwnd
-    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $procId = $Main.ProcessId
+    # The texts of the status bar (an empty pane is not listed).
+    $status = { @([HomesKZ.Native]::StatusTexts((Get-HkzMainWindow $procId).Hwnd, 3000)) }
     $pressed = @{}   # note window -> when OK was pressed (one closing slowly is not pressed again for 2 s)
-    while ($true) {
-        Start-Sleep -Milliseconds 500
-        foreach ($n in @(Get-HkzTopWindow -ProcessId $Main.ProcessId | Where-Object { $_.Title -ceq 'ホームズ君構造EX' })) {
-            if ($pressed.ContainsKey($n.Hwnd) -and ([DateTime]::UtcNow - $pressed[$n.Hwnd]).TotalSeconds -lt 2) { continue }
-            $pressed[$n.Hwnd] = [DateTime]::UtcNow
-            try { $null = Invoke-HkzButton $n 'OK'; Write-Verbose 'closed a note (ホームズ君構造EX)' } catch { Write-Verbose "could not press OK: $_" }
+    # Presses the button of plan $P and waits up to $Seconds for 「【$P伏図】」;
+    # returns whether it was shown.
+    $show = {
+        param([string]$P, [int]$Seconds)
+        $b = Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) $P }
+        $null = Invoke-HkzPress $b.Hwnd
+        $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+        while ($true) {
+            Start-Sleep -Milliseconds 500
+            foreach ($n in @(Get-HkzTopWindow -ProcessId $procId | Where-Object { $_.Title -ceq 'ホームズ君構造EX' })) {
+                if ($pressed.ContainsKey($n.Hwnd) -and ([DateTime]::UtcNow - $pressed[$n.Hwnd]).TotalSeconds -lt 2) { continue }
+                $pressed[$n.Hwnd] = [DateTime]::UtcNow
+                try { $null = Invoke-HkzButton $n 'OK'; Write-Verbose 'closed a note (ホームズ君構造EX)' } catch { Write-Verbose "could not press OK: $_" }
+            }
+            $msg = @(Get-HkzMessage $procId)
+            if ($msg.Count -gt 0) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
+            if ((& $status) -ccontains "【$($P)伏図】") { return $true }
+            if ([DateTime]::UtcNow -gt $deadline) { return $false }
         }
-        $msg = @(Get-HkzMessage $Main.ProcessId)
-        if ($msg.Count -gt 0) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
-        $Main = Get-HkzMainWindow $Main.ProcessId
-        $now = & $shown
-        if ($now -ceq $want) { return $Main }
-        if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the plan $want was not shown within $TimeoutSeconds s (the status bar shows '$now')") }
     }
+    if ((& $status) -cnotcontains "【$($Plan)伏図】") {
+        # After an input of the plan is left (WM_CLOSE), its name goes from the
+        # status bar and pressing its button again does not bring it back;
+        # another plan and back does (docs/survey-results.md 21).
+        if (-not (& $show $Plan 5)) {
+            $main = Get-HkzMainWindow $procId
+            # The first other plan that has a button (Get-HkzButtonLoose throws otherwise).
+            $other = @($script:FramingPlans | Where-Object { $_ -cne $Plan })
+            $done = $false
+            foreach ($o in $other) {
+                try { $null = Get-HkzButtonLoose $main $o } catch { continue }
+                if (-not (& $show $o $TimeoutSeconds)) { throw (New-HkzError "the plan 【$($o)伏図】 was not shown within $TimeoutSeconds s (the status bar shows '$((& $status) -join ' ')')") }
+                $done = & $show $Plan $TimeoutSeconds
+                break
+            }
+            if (-not $done) { throw (New-HkzError "the plan 【$($Plan)伏図】 was not shown within $TimeoutSeconds s (the status bar shows '$((& $status) -join ' ')')") }
+        }
+    }
+    $Main = Get-HkzMainWindow $procId
+    # The part of the right panel: that of the beams (2階床/1階小屋梁伏図,
+    # 2階小屋梁伏図), not that of the purlins (…母屋伏図), whose beams 梁せい計算
+    # does not read and whose ［横架材　編集］ has no ［配置高］ (docs/survey-results.md
+    # 21). ［1階床］ has no such radio buttons.
+    $parts = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and $_.Text -cnotlike '*母屋*' })
+    if ($parts.Count -gt 1) { throw (New-HkzError "expected 1 part of the beams (…伏図) in the right panel, found $($parts.Count)") }
+    if ($parts.Count -eq 1) {
+        $st = [HomesKZ.Native]::AccState($parts[0].Hwnd)
+        if ($st -lt 0 -or ($st -band 0x10) -eq 0) {
+            $null = Invoke-HkzPress $parts[0].Hwnd
+            Start-Sleep -Milliseconds 500
+            $st = [HomesKZ.Native]::AccState($parts[0].Hwnd)
+            if ($st -lt 0 -or ($st -band 0x10) -eq 0) { throw (New-HkzError "'$($parts[0].Text)' is not on after it was pressed (MSAA state $st)") }
+        }
+    }
+    return $Main
 }
 
 # Left-clicks the drawing $View at $Point (an input mode of HomesKZ2 waits for
@@ -3606,14 +3644,20 @@ function Send-HkzPlanClick($View, [int[]]$Point) {
 
 # The text of the label right of the heading starting with $Head on the same
 # line of $Window (「樹種名」 and the like of 「樹種・断面寸法（個別）」): the
-# nearest one; '' if there is none (an empty label is not listed).
+# nearest one starting right of the heading's left (the heading's box can
+# reach under the value); '' if there is none (an empty label is not listed).
 function Read-HkzLabelRightOf($Window, [string]$Head) {
-    $kids = @(Get-HkzChild $Window.Hwnd | Where-Object { Test-HkzLabel $_ })
+    # The values may be other than labels (a panel or a read-only box with the
+    # text): any visible window with text that is not a button or a combo box.
+    $kids = @(Get-HkzChild $Window.Hwnd | Where-Object { $_.Visible -and $_.Text -and $_.Class -notlike '*BUTTON*' -and $_.Class -notlike '*COMBOBOX*' })
     $h = @($kids | Where-Object { $_.Text.Trim().StartsWith($Head, [StringComparison]::Ordinal) })
     if ($h.Count -ne 1) { throw (New-HkzError "expected 1 heading '$Head' in '$($Window.Title)', found $($h.Count)") }
     $hr = $h[0].Rect
+    # A heading that holds its value (「樹種名：べいまつ」): the rest.
+    $rest = ($h[0].Text.Trim().Substring($Head.Length) -replace '^[\s:：]+', '')
+    if ($rest) { return $rest }
     $r = @($kids | Where-Object {
-            $_.Hwnd -ne $h[0].Hwnd -and $_.Rect[0] -ge $hr[0] + $hr[2] - 4 -and
+            $_.Hwnd -ne $h[0].Hwnd -and $_.Rect[0] -gt $hr[0] -and $_.Rect[3] -le 2 * $hr[3] -and
             [Math]::Abs(($_.Rect[1] + $_.Rect[3] / 2) - ($hr[1] + $hr[3] / 2)) -le [Math]::Max($hr[3], $_.Rect[3]) / 2
         } | Sort-Object { $_.Rect[0] })
     if ($r.Count -eq 0) { return '' }
@@ -3871,11 +3915,17 @@ function Set-HkzBeamLevel {
         # ［横架材　編集］ of the part of the right panel chosen: the one below the
         # radio button 「…伏図」 that is on (MSAA), nearest to it.
         $kids = @(Get-HkzChild $main.Hwnd)
+        # (Enter-HkzFramingPlan chose the part of the beams; ［1階床］ has no parts
+        # and one ［横架材　編集］.)
         $parts = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and $(($st = [HomesKZ.Native]::AccState($_.Hwnd)) -ge 0 -and ($st -band 0x10) -ne 0) })
-        if ($parts.Count -ne 1) { throw (New-HkzError "expected 1 part (…伏図) chosen in the right panel, found $($parts.Count)") }
-        $pr = $parts[0].Rect
-        $edits = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -and ($_.Text -replace '\s', '') -ceq '横架材編集' -and $_.Rect[1] -gt $pr[1] } | Sort-Object { $_.Rect[1] })
-        if ($edits.Count -eq 0) { throw (New-HkzError "no ［横架材　編集］ below '$($parts[0].Text)'") }
+        $all = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -and ($_.Text -replace '\s', '') -ceq '横架材編集' } | Sort-Object { $_.Rect[1] })
+        if ($parts.Count -eq 0 -and $all.Count -eq 1) { $edits = $all }
+        else {
+            if ($parts.Count -ne 1 -or $parts[0].Text -clike '*母屋*') { throw (New-HkzError "expected the part of the beams chosen in the right panel, found: $(@($parts | ForEach-Object Text) -join ', ')") }
+            $pr = $parts[0].Rect
+            $edits = @($all | Where-Object { $_.Rect[1] -gt $pr[1] })
+            if ($edits.Count -eq 0) { throw (New-HkzError "no ［横架材　編集］ below '$($parts[0].Text)'") }
+        }
         $null = Invoke-HkzPress $edits[0].Hwnd
         $title = '横架材　編集'
         $dialog = Wait-HkzExactWindow $title $procId $TimeoutSeconds
