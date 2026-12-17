@@ -1089,15 +1089,16 @@ function Open-HkzContextMenu($View, [int[]]$Point) {
     }
     # A menu shown again reuses its window: one still open would hide the new one.
     if ($before.Count -gt 0) { throw (New-HkzError 'a menu of HomesKZ2 is still open') }
-    # The drawing must take the click: its thread answers (it has handled what
-    # was posted before, such as a redraw) and no message of HomesKZ2 is open.
+    # The drawing must take the click: its thread answers (it is not blocked)
+    # and no message of HomesKZ2 is open.
     if (-not [HomesKZ.Native]::Idle($View.Hwnd, 5000)) { throw (New-HkzError 'the drawing does not answer (HomesKZ2 is busy)') }
     $m = @(Get-HkzMessage $View.ProcessId)
     $m += @($script:EditNotices | ForEach-Object { Find-HkzWindowWithText $View.ProcessId $_ } | ForEach-Object { [pscustomobject]@{ Text = (Get-HkzWindowText $_) } })
     if ($m.Count -gt 0) { throw (New-HkzError "cannot click the drawing while HomesKZ2 shows: $($m[0].Text)") }
     [HomesKZ.Native]::PostRightClick($View.Hwnd, $Point[0], $Point[1])
-    # (A sent WM_NULL can be answered before the posted click is handled: the
-    # menu is waited for 5 s.)
+    # A sent WM_NULL is answered before the posted messages waiting in the queue
+    # are handled, so this does not tell that the click was handled: the menu
+    # is waited for 5 s.
     if (-not [HomesKZ.Native]::Idle($View.Hwnd, 5000)) { throw (New-HkzError 'the drawing does not answer after the right click') }
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     $menu = $null
@@ -1113,6 +1114,9 @@ function Open-HkzContextMenu($View, [int[]]$Point) {
         if ([HomesKZ.Native]::IsWindowVisible($menu.Hwnd)) { throw (New-HkzError 'a context menu opened, but its items could not be read and it did not close') }
         throw (New-HkzError 'a context menu opened, but its items could not be read (MSAA)')
     }
+    # A click handled later still opens its menu: look once more and close it.
+    Start-Sleep -Milliseconds 1000
+    foreach ($h in @(Get-HkzDropDown $View.ProcessId | Where-Object { $before -notcontains $_ })) { [HomesKZ.Native]::PostKey($h, 0x1B) }
     return $null
 }
 
@@ -1200,10 +1204,14 @@ function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500) {
     $tries = @{}   # notice window -> OK pressed, over the turns
     # Presses OK on a notice; the wait starts again. A notice that stays after
     # 3 presses is thrown (the wait would never end).
+    $pressed = @{} # notice window -> when OK was last pressed
     $answer = {
         param($w, [string]$Text)
+        # One just answered may take a moment to close: not pressed again for 2 s.
+        if ($pressed.ContainsKey($w.Hwnd) -and ([DateTime]::UtcNow - $pressed[$w.Hwnd]).TotalSeconds -lt 2) { return }
         $tries[$w.Hwnd] = 1 + $(if ($tries.ContainsKey($w.Hwnd)) { $tries[$w.Hwnd] } else { 0 })
         if ($tries[$w.Hwnd] -gt 3) { throw (New-HkzError "a notice of HomesKZ2 does not close: $Text") }
+        $pressed[$w.Hwnd] = [DateTime]::UtcNow
         Write-Verbose "$Text -> OK ($($w.Title))"
         try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
         Set-Variable -Name deadline -Scope 1 -Value ([DateTime]::UtcNow.AddMilliseconds($Ms))
@@ -3460,7 +3468,12 @@ function Set-HkzBrace {
             $new = @(Get-HkzTopWindow -ProcessId $procId | Where-Object { $before -notcontains $_.Hwnd })
             # A reset notice (whatever its title) is answered, not taken for the dialog.
             foreach ($n in @($new | Where-Object { & $isNotice $_ })) { try { $null = Invoke-HkzButton $n 'OK' } catch { Write-Verbose "could not press OK: $_" } }
-            $dialog = @($new | Where-Object { $_.Title -notlike 'ホームズ君*' -and -not (& $isNotice $_) })[0]
+            # 「耐力壁変更」 at once; another window (that of a board) only after
+            # 3 s without it, so that another window that comes first is not taken.
+            $dialog = @($new | Where-Object { $_.Title -ceq '耐力壁変更' })[0]
+            if (-not $dialog -and [DateTime]::UtcNow -gt $deadline.AddSeconds(3 - $TimeoutSeconds)) {
+                $dialog = @($new | Where-Object { $_.Title -notlike 'ホームズ君*' -and -not (& $isNotice $_) })[0]
+            }
             $m = @(Get-HkzMessage $procId | Where-Object { $before -notcontains $_.Hwnd -and -not (& $isNotice $_) })
             if (-not $dialog -and $m.Count -gt 0) { Close-HkzMessage $m[0]; throw (New-HkzError "HomesKZ2 says: $($m[0].Text)") }
         }
@@ -3527,6 +3540,9 @@ function Undo-HkzEdit {
     try {
         $main = Get-HkzMainWindow $ProcessId
         Clear-HkzStaleMessage $main.ProcessId
+        # A reset notice left open (after an edit that failed) would block the
+        # menu: close it first (any other message is thrown).
+        Complete-HkzEdit $main.ProcessId 300
         # Only on a screen with a drawing (CAD input, 伏図): another screen's
         # 「元に戻す」 would undo something else.
         $null = Get-HkzPlanView $main

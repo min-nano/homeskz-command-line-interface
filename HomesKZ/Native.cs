@@ -289,7 +289,13 @@ public static class Native {
     // SetThreadDpiAwarenessContext), what the process is told.
     public static int SystemDpi() {
         IntPtr old = IntPtr.Zero; bool set = false;
-        try { old = SetThreadDpiAwarenessContext((IntPtr)(-4)); set = old != IntPtr.Zero; } // PER_MONITOR_AWARE_V2
+        // PER_MONITOR_AWARE_V2, else PER_MONITOR_AWARE, else SYSTEM_AWARE (Windows 10 1607, 1703).
+        try {
+            foreach (int ctx in new int[] { -4, -3, -2 }) {
+                old = SetThreadDpiAwarenessContext((IntPtr)ctx);
+                if (old != IntPtr.Zero) { set = true; break; }
+            }
+        }
         catch (EntryPointNotFoundException) { }
         try {
             IntPtr dc = GetDC(IntPtr.Zero);
