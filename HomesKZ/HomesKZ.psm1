@@ -3573,16 +3573,17 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
     # The texts of the status bar (an empty pane is not listed).
     $status = { @([HomesKZ.Native]::StatusTexts((Get-HkzMainWindow $procId).Hwnd, 3000)) }
     $pressed = @{}   # note window -> when OK was pressed (one closing slowly is not pressed again for 2 s)
-    # Presses the button of plan $P and waits up to $Seconds for 「【$P伏図】」;
-    # returns whether it was shown.
-    $show = {
-        param([string]$P, [int]$Seconds)
-        $b = Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) $P }
-        $null = Invoke-HkzPress $b.Hwnd
+    # Waits up to $Seconds for 「【$P伏図】」, closing the notes (「ホームズ君構造EX」)
+    # meanwhile; with -Idle, once the main window answers and no note has been
+    # open for 2 s, gives up early. Returns whether it was shown.
+    $wait = {
+        param([string]$P, [int]$Seconds, [switch]$Idle)
         $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+        $quiet = [DateTime]::UtcNow
         while ($true) {
             Start-Sleep -Milliseconds 500
             foreach ($n in @(Get-HkzTopWindow -ProcessId $procId | Where-Object { $_.Title -ceq 'ホームズ君構造EX' })) {
+                $quiet = [DateTime]::UtcNow
                 if ($pressed.ContainsKey($n.Hwnd) -and ([DateTime]::UtcNow - $pressed[$n.Hwnd]).TotalSeconds -lt 2) { continue }
                 $pressed[$n.Hwnd] = [DateTime]::UtcNow
                 try { $null = Invoke-HkzButton $n 'OK'; Write-Verbose 'closed a note (ホームズ君構造EX)' } catch { Write-Verbose "could not press OK: $_" }
@@ -3591,21 +3592,33 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
             if ($msg.Count -gt 0) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
             if ((& $status) -ccontains "【$($P)伏図】") { return $true }
             if ([DateTime]::UtcNow -gt $deadline) { return $false }
+            if ($Idle -and ([DateTime]::UtcNow - $quiet).TotalSeconds -ge 2 -and [HomesKZ.Native]::Idle((Get-HkzMainWindow $procId).Hwnd, 1000)) {
+                if ((& $status) -ccontains "【$($P)伏図】") { return $true }
+                return $false
+            }
         }
     }
+    $press = {
+        param([string]$P)
+        $b = Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) $P }
+        $null = Invoke-HkzPress $b.Hwnd
+    }
     if ((& $status) -cnotcontains "【$($Plan)伏図】") {
+        & $press $Plan
         # After an input of the plan is left (WM_CLOSE), its name goes from the
         # status bar and pressing its button again does not bring it back;
-        # another plan and back does (docs/survey-results.md 21).
-        if (-not (& $show $Plan 5)) {
+        # another plan and back does (docs/survey-results.md 21). Another plan is
+        # pressed only once HomesKZ2 has finished with this press (it answers,
+        # no note for 2 s) and the name is still missing.
+        if (-not (& $wait $Plan $TimeoutSeconds -Idle)) {
             $main = Get-HkzMainWindow $procId
-            # The first other plan that has a button (Get-HkzButtonLoose throws otherwise).
-            $other = @($script:FramingPlans | Where-Object { $_ -cne $Plan })
             $done = $false
-            foreach ($o in $other) {
-                try { $null = Get-HkzButtonLoose $main $o } catch { continue }
-                if (-not (& $show $o $TimeoutSeconds)) { throw (New-HkzError "the plan 【$($o)伏図】 was not shown within $TimeoutSeconds s (the status bar shows '$((& $status) -join ' ')')") }
-                $done = & $show $Plan $TimeoutSeconds
+            foreach ($o in @($script:FramingPlans | Where-Object { $_ -cne $Plan })) {
+                try { $null = Get-HkzButtonLoose $main $o } catch { continue }   # not in this project
+                & $press $o
+                if (-not (& $wait $o $TimeoutSeconds)) { throw (New-HkzError "the plan 【$($o)伏図】 was not shown within $TimeoutSeconds s (the status bar shows '$((& $status) -join ' ')')") }
+                & $press $Plan
+                $done = & $wait $Plan $TimeoutSeconds
                 break
             }
             if (-not $done) { throw (New-HkzError "the plan 【$($Plan)伏図】 was not shown within $TimeoutSeconds s (the status bar shows '$((& $status) -join ' ')')") }
@@ -3615,8 +3628,9 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
     # The part of the right panel: that of the beams (2階床/1階小屋梁伏図,
     # 2階小屋梁伏図), not that of the purlins (…母屋伏図), whose beams 梁せい計算
     # does not read and whose ［横架材　編集］ has no ［配置高］ (docs/survey-results.md
-    # 21). ［1階床］ has no such radio buttons.
-    $parts = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and $_.Text -cnotlike '*母屋*' })
+    # 21). ［1階床］ has no such radio buttons. Radio buttons only (MSAA role 45):
+    # not a heading such as 「1階床伏図」.
+    $parts = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and $_.Text -cnotlike '*母屋*' -and [HomesKZ.Native]::AccRole($_.Hwnd) -eq 45 })
     if ($parts.Count -gt 1) { throw (New-HkzError "expected 1 part of the beams (…伏図) in the right panel, found $($parts.Count)") }
     if ($parts.Count -eq 1) {
         $st = [HomesKZ.Native]::AccState($parts[0].Hwnd)
@@ -3917,7 +3931,7 @@ function Set-HkzBeamLevel {
         $kids = @(Get-HkzChild $main.Hwnd)
         # (Enter-HkzFramingPlan chose the part of the beams; ［1階床］ has no parts
         # and one ［横架材　編集］.)
-        $parts = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and $(($st = [HomesKZ.Native]::AccState($_.Hwnd)) -ge 0 -and ($st -band 0x10) -ne 0) })
+        $parts = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and [HomesKZ.Native]::AccRole($_.Hwnd) -eq 45 -and $(($st = [HomesKZ.Native]::AccState($_.Hwnd)) -ge 0 -and ($st -band 0x10) -ne 0) })
         $all = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -and ($_.Text -replace '\s', '') -ceq '横架材編集' } | Sort-Object { $_.Rect[1] })
         if ($parts.Count -eq 0 -and $all.Count -eq 1) { $edits = $all }
         else {
