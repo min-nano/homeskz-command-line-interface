@@ -234,7 +234,9 @@ public static class Native {
                     if (n != name) continue;
                     lock (gate) { if (cancelled) return; found = true; }
                     searched.Set();
-                    kv.Key.accDoDefaultAction(kv.Value);
+                    // Chosen: an error of the call itself (the menu closing as it runs)
+                    // does not tell that the command did not run; the caller checks.
+                    try { kv.Key.accDoDefaultAction(kv.Value); } catch (Exception) { }
                     return;
                 }
             }

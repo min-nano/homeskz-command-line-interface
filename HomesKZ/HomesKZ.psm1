@@ -968,7 +968,7 @@ function Test-HkzPlanShows($View, [double]$X, [double]$Y, [int]$Margin) {
 # Scrolls the drawing of $Main, if needed, so that grid ($X, $Y) is shown (a
 # page around it), and returns the drawing (Get-HkzPlanView). Throws an
 # ArgumentException for a grid outside the drawing.
-function Show-HkzPlanPoint($Main, [double]$X, [double]$Y) {
+function Show-HkzPlanPoint($Main, [double]$X, [double]$Y, [int]$TimeoutSeconds = 60) {
     $view = Get-HkzPlanView $Main
     $margin = [int][Math]::Ceiling($view.PixelsPerGrid / 2)
     if (Test-HkzPlanShows $view $X $Y $margin) { return $view }
@@ -981,17 +981,19 @@ function Show-HkzPlanPoint($Main, [double]$X, [double]$Y) {
     )
     # Steps of a page, then of a line, each waited for (the pos read back is
     # the one HomesKZ2 set when it handled the step and redrew).
-    $deadline = [DateTime]::UtcNow.AddSeconds(15)
-    while ($view.Left -ne $want[0] -or $view.Top -ne $want[1]) {
-        if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the drawing did not scroll to $($want -join ', ') (it is at $($view.Left), $($view.Top))") }
-        $dx = $want[0] - $view.Left
-        $dy = $want[1] - $view.Top
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $pos = @($view.Left, $view.Top)
+    while ($pos[0] -ne $want[0] -or $pos[1] -ne $want[1]) {
+        if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the drawing did not scroll to $($want -join ', ') within $TimeoutSeconds s (it is at $($pos -join ', '))") }
+        $dx = $want[0] - $pos[0]
+        $dy = $want[1] - $pos[1]
         if ($dx -ne 0) { [HomesKZ.Native]::ScrollStep($view.Parent, $view.HBar, $true, $dx -gt 0, [Math]::Abs($dx) -ge $view.HPage) }
         if ($dy -ne 0) { [HomesKZ.Native]::ScrollStep($view.Parent, $view.VBar, $false, $dy -gt 0, [Math]::Abs($dy) -ge $view.VPage) }
         $null = [HomesKZ.Native]::Idle($view.Parent, 5000)
-        Start-Sleep -Milliseconds 100
-        $view = Get-HkzPlanView $Main
+        # Only the scroll bars between the steps (Get-HkzPlanView reads every child).
+        $pos = @([HomesKZ.Native]::ScrollInfo($view.HBar)[3], [HomesKZ.Native]::ScrollInfo($view.VBar)[3])
     }
+    $view = Get-HkzPlanView $Main
     if (-not (Test-HkzPlanShows $view $X $Y $margin)) {
         throw (New-Object System.ArgumentException "grid ($X, $Y) is too near the edge of the drawing to be clicked")
     }
@@ -1009,12 +1011,20 @@ function Get-HkzPlanPoint($View, [double]$X, [double]$Y, [int[]]$Shift = @(0, 0)
     return @($px, $py)
 }
 
-# The context menu of HomesKZ2's drawings open in process $ProcId: a top-level
-# window of the class WindowsForms10.Window.20808.* (UI Automation does not
-# list it under the desktop), with the names of its visible items (MSAA). Or $null.
-function Get-HkzContextMenu([int]$ProcId) {
-    foreach ($h in [HomesKZ.Native]::TopWindows([uint32]$ProcId)) {
-        if ([HomesKZ.Native]::Cls($h) -like 'WindowsForms10.Window.20808.*') {
+# The drop-down windows of process $ProcId: visible top-level windows of the
+# class WindowsForms10.Window.20808.* (WinForms ToolStripDropDown: the context
+# menu of the drawings, also the drop-downs of the menu bar; UI Automation
+# does not list them under the desktop).
+function Get-HkzDropDown([int]$ProcId) {
+    @([HomesKZ.Native]::TopWindows([uint32]$ProcId) | Where-Object { [HomesKZ.Native]::Cls($_) -like 'WindowsForms10.Window.20808.*' })
+}
+
+# The context menu that opened in process $ProcId: a drop-down window
+# (Get-HkzDropDown) other than those in $Before (open before the click), with
+# the names of its visible items (MSAA). Or $null.
+function Get-HkzContextMenu([int]$ProcId, [IntPtr[]]$Before = @()) {
+    foreach ($h in @(Get-HkzDropDown $ProcId)) {
+        if ($Before -notcontains $h) {
             $names = [HomesKZ.Native]::MenuItemNames($h, 10000)
             if ($null -eq $names) {
                 [HomesKZ.Native]::PostKey($h, 0x1B)   # do not leave it open
@@ -1031,7 +1041,7 @@ function Get-HkzContextMenu([int]$ProcId) {
 # has one). Throws if a menu opens whose items cannot be read (closing it). The menu is left open: choose an item (Invoke-HkzContextMenuItem)
 # or close it (Close-HkzContextMenu).
 function Open-HkzContextMenu($View, [int[]]$Point) {
-    if (Get-HkzContextMenu $View.ProcessId) { throw (New-HkzError 'a context menu of HomesKZ2 is already open') }
+    $before = @(Get-HkzDropDown $View.ProcessId)
     # The drawing must take the click: its thread answers (it has handled what
     # was posted before, such as a redraw) and no message of HomesKZ2 is open.
     if (-not [HomesKZ.Native]::Idle($View.Hwnd, 5000)) { throw (New-HkzError 'the drawing does not answer (HomesKZ2 is busy)') }
@@ -1044,14 +1054,14 @@ function Open-HkzContextMenu($View, [int[]]$Point) {
     $menu = $null
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 200
-        $menu = Get-HkzContextMenu $View.ProcessId
+        $menu = Get-HkzContextMenu $View.ProcessId $before
         if ($menu -and $menu.Names.Count -gt 0) { return $menu }
     }
     # A menu whose items could not be read: close it, so it does not stay.
     if ($menu) {
         [HomesKZ.Native]::PostKey($menu.Hwnd, 0x1B)
         Start-Sleep -Milliseconds 300
-        if (Get-HkzContextMenu $View.ProcessId) { throw (New-HkzError 'a context menu opened, but its items could not be read and it did not close') }
+        if ([HomesKZ.Native]::IsWindowVisible($menu.Hwnd)) { throw (New-HkzError 'a context menu opened, but its items could not be read and it did not close') }
         throw (New-HkzError 'a context menu opened, but its items could not be read (MSAA)')
     }
     return $null
@@ -3144,6 +3154,8 @@ function Get-HkzGridLine {
                     if (-not [int]::TryParse($t, [ref]$n)) { throw (New-HkzError "a box of 「表示範囲」 shows '$t', not a number") }
                     $n
                 })
+            # With ［範囲指定］ the boxes hold a range typed by hand, not where the lines are.
+            if (-not (Test-HkzOn $w '自動')) { throw (New-Object System.NotImplementedException '「表示範囲」 of 通芯設定 is ［範囲指定］; only ［自動］ is supported') }
             # 「通り芯の原点」: X 左下 (a radio button with text); Y: four radio buttons
             # without text (14 x 13), from the left 左上, 左下, 右上, 右下.
             if (-not (Test-HkzOn $w '左下')) { throw (New-Object System.NotImplementedException 'the X grid lines do not start at the bottom left (通芯設定); only 左下 is surveyed') }
@@ -3258,7 +3270,7 @@ function Remove-HkzBearingWall {
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
-        $view = Show-HkzPlanPoint $main $GridX $GridY
+        $view = Show-HkzPlanPoint $main $GridX $GridY $TimeoutSeconds
         $point = Get-HkzPlanPoint $view $GridX $GridY (Get-HkzFaceShift $view $Face)
         $menu = Open-HkzContextMenu $view $point
         if (-not $menu -or $menu.Names -cnotcontains '耐力壁削除') {
@@ -3330,7 +3342,7 @@ function Set-HkzBrace {
     try {
         $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
         $procId = $main.ProcessId
-        $view = Show-HkzPlanPoint $main $GridX $GridY
+        $view = Show-HkzPlanPoint $main $GridX $GridY $TimeoutSeconds
         $point = Get-HkzPlanPoint $view $GridX $GridY
         $menu = Open-HkzContextMenu $view $point
         if (-not $menu -or $menu.Names -cnotcontains '耐力壁変更') {
@@ -3350,10 +3362,9 @@ function Set-HkzBrace {
             $st = [HomesKZ.Native]::AccState($b[0].Hwnd)
             if (($st -band 0x10) -eq 0) { Stop-HkzInputDialog $dialog; throw (New-HkzError "［$Type］ is not on after it was pressed") }
         }
-        $names = try {
-            Close-HkzInputDialog $dialog $script:EditNotices $TimeoutSeconds
-            @(Read-HkzContextMenuAfterEdit $view $point)
-        } catch { throw (New-HkzError "$($_.Exception.Message) (after 耐力壁変更: the drawing may have been changed; Undo-HkzEdit undoes it)") }
+        # A message other than a reset notice cancels the dialog (nothing changed).
+        Close-HkzInputDialog $dialog $script:EditNotices $TimeoutSeconds
+        $names = try { @(Read-HkzContextMenuAfterEdit $view $point) } catch { throw (New-HkzError "$($_.Exception.Message) (after 耐力壁変更: the drawing may have been changed; Undo-HkzEdit undoes it)") }
         $changed = 'The drawing may have been changed: Undo-HkzEdit undoes it'
         if ($names -cnotcontains '耐力壁変更') { throw (New-HkzError "no bearing wall at grid ($GridX, $GridY) after 耐力壁変更. $changed") }
         $single = $names -ccontains '筋かい向き反転'
