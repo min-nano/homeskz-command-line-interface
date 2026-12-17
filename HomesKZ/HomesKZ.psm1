@@ -1001,7 +1001,8 @@ function Show-HkzPlanPoint($Main, [double]$X, [double]$Y, [int]$TimeoutSeconds =
         # that does not move it: HomesKZ2's end of the bar, go on from there.
         $was = $pos
         $pos = Wait-HkzScrollSettled $view $pos 2000
-        if ($pos[0] -eq $was[0] -and $pos[1] -eq $was[1]) { break }
+        $atEnd = { param($p, $max, $page, $d) ($d -gt 0 -and $p -ge $max - $page) -or ($d -lt 0 -and $p -le 0) -or $d -eq 0 }
+        if ($pos[0] -eq $was[0] -and $pos[1] -eq $was[1] -and (& $atEnd $pos[0] $view.HMax $view.HPage $dx) -and (& $atEnd $pos[1] $view.VMax $view.VPage $dy)) { break }
     }
     $view = Get-HkzPlanView $Main
     if (-not (Test-HkzPlanVisible $view $X $Y $margin)) {
@@ -1052,11 +1053,15 @@ function Get-HkzDropDown([int]$ProcId) {
 # The context menu that opened in process $ProcId: a drop-down window
 # (Get-HkzDropDown) other than those in $Before (open before the click), with
 # the names of its visible items (MSAA). Or $null.
-function Get-HkzContextMenu([int]$ProcId, [IntPtr[]]$Before = @()) {
+function Get-HkzContextMenu([int]$ProcId, [IntPtr[]]$Before = @(), [switch]$KeepOpen) {
     foreach ($h in @(Get-HkzDropDown $ProcId)) {
         if ($Before -notcontains $h) {
             try { $names = [HomesKZ.Native]::MenuItemNames($h, 10000) }
-            catch { [HomesKZ.Native]::PostKey($h, 0x1B); throw }   # do not leave it open
+            catch {
+                # -KeepOpen: the caller reads it again (it may still be being made).
+                if ($KeepOpen) { return [pscustomobject]@{ Hwnd = $h; Names = @() } }
+                [HomesKZ.Native]::PostKey($h, 0x1B); throw   # do not leave it open
+            }
             if ($null -eq $names) {
                 [HomesKZ.Native]::PostKey($h, 0x1B)   # do not leave it open
                 throw (New-HkzError 'the items of the context menu could not be read (MSAA) within 10 s')
@@ -1096,7 +1101,7 @@ function Open-HkzContextMenu($View, [int[]]$Point) {
     $menu = $null
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 200
-        $menu = Get-HkzContextMenu $View.ProcessId $before
+        $menu = Get-HkzContextMenu $View.ProcessId $before -KeepOpen
         if ($menu -and $menu.Names.Count -gt 0) { return $menu }
     }
     # A menu whose items could not be read: close it, so it does not stay.
@@ -1118,6 +1123,16 @@ function Invoke-HkzContextMenuItem($Menu, [string]$Name) {
     if (-not $chosen) {
         [HomesKZ.Native]::PostKey($Menu.Hwnd, 0x1B)
         throw (New-HkzError "no item '$Name' in the context menu (items: $($Menu.Names -join ', '))")
+    }
+    # A chosen item closes the menu; one still open after 3 s: the choice
+    # did not take (MSAA failed): close it and say so.
+    $deadline = [DateTime]::UtcNow.AddSeconds(3)
+    while ([HomesKZ.Native]::IsWindow($Menu.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Menu.Hwnd)) {
+        if ([DateTime]::UtcNow -gt $deadline) {
+            [HomesKZ.Native]::PostKey($Menu.Hwnd, 0x1B)
+            throw (New-HkzError "the context menu stayed open after '$Name' was chosen")
+        }
+        Start-Sleep -Milliseconds 100
     }
 }
 
