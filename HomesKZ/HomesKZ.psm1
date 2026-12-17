@@ -3694,10 +3694,11 @@ function Send-HkzPlanClick($View, [int[]]$Point) {
 # (an empty value is not listed, so the next heading would be taken).
 function Read-HkzLabelRightOf($Window, [string]$Head, [string[]]$Headings = @()) {
     $combos = @(Get-HkzChild $Window.Hwnd | Where-Object { $_.Class -like '*COMBOBOX*' } | ForEach-Object Hwnd)
-    # Labels, panels (WindowsForms10.Window.*) and read-only boxes (ES_READONLY).
+    # Labels, panels with no children (not a frame such as 「Frame1」, whose
+    # text is its name) and read-only boxes (ES_READONLY).
     $kids = @(Get-HkzChild $Window.Hwnd | Where-Object {
             $_.Visible -and $_.Text -and $combos -notcontains $_.Parent -and (
-                $_.Class -like '*STATIC*' -or $_.Class -like 'WindowsForms10.Window.*' -or
+                $_.Class -like '*STATIC*' -or ($_.Class -like 'WindowsForms10.Window.*' -and @([HomesKZ.Native]::Children($_.Hwnd)).Count -eq 0) -or
                 (($_.Class -ceq 'Edit' -or $_.Class -like '*.EDIT.*') -and ([HomesKZ.Native]::Style($_.Hwnd) -band 0x0800) -ne 0))
         })
     $h = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -match "^$([regex]::Escape($Head))\s*(?:[:：]|$)" })
@@ -3763,6 +3764,7 @@ function Read-HkzBeamAt($Main, $View, [int[]]$Point, [int]$TimeoutSeconds) {
     $calc = Wait-HkzExactWindow '梁せい計算' $procId $TimeoutSeconds
     $dialog = $null
     $findDialog = $null
+    $none = $false   # returning $null (no beam): a window that opens late makes it an error
     try {
         $b = Find-HkzRetry { Get-HkzButtonLoose $calc '樹種・断面寸法（個別）' }
         $null = Invoke-HkzPress $b.Hwnd
@@ -3786,6 +3788,9 @@ function Read-HkzBeamAt($Main, $View, [int[]]$Point, [int]$TimeoutSeconds) {
         if (-not $seen) { throw (New-HkzError "no note '$note…' within 10 s after ［樹種・断面寸法（個別）］") }
         if (@(Find-HkzWindowWithText $procId $note).Count -gt 0) { throw (New-HkzError "the note '$note…' did not close") }
         $title = '樹種・断面寸法（個別）'
+        # One left open (by a run that failed) would be taken for this beam's.
+        $old = @(Get-HkzTopWindow -Title $title -ProcessId $procId | Where-Object { $_.Title -ceq $title })
+        if ($old.Count -gt 0) { throw (New-HkzError "'$title' is already open: close it first") }
         $findDialog = { @(Get-HkzTopWindow -Title $title -ProcessId $procId | Where-Object { $_.Title -ceq $title })[0] }
         Send-HkzPlanClick $View $Point
         # No window within 5 s while HomesKZ2 answers: no beam there. A busy
@@ -3800,7 +3805,7 @@ function Read-HkzBeamAt($Main, $View, [int[]]$Point, [int]$TimeoutSeconds) {
                 if (-not [HomesKZ.Native]::Idle($View.Hwnd, $TimeoutSeconds * 1000)) { throw (New-HkzError "HomesKZ2 does not answer after the click on the beam (within $TimeoutSeconds s)") }
                 Start-Sleep -Milliseconds 500
                 $dialog = & $findDialog
-                if (-not $dialog) { return $null }
+                if (-not $dialog) { $none = $true; return $null }
             }
         }
         $heads = @('樹種名', '材料', '等級', '備考', '部位', '梁幅', '梁せい')
@@ -3834,12 +3839,15 @@ function Read-HkzBeamAt($Main, $View, [int[]]$Point, [int]$TimeoutSeconds) {
         return $read
     } finally {
         # One that opened late (after the wait, or while throwing) must not stay either.
-        if (-not $dialog -and $findDialog) { Start-Sleep -Milliseconds 500; $dialog = & $findDialog }
+        $late = $false
+        if (-not $dialog -and $findDialog) { Start-Sleep -Milliseconds 500; $dialog = & $findDialog; $late = [bool]$dialog }
         if ($dialog -and [HomesKZ.Native]::IsWindowVisible($dialog.Hwnd)) {
             Stop-HkzInputDialog $dialog
             if ([HomesKZ.Native]::IsWindowVisible($dialog.Hwnd)) { try { Close-HkzWindow $dialog } catch { Write-Verbose "could not close '$($dialog.Title)': $_" } }
         }
         if ([HomesKZ.Native]::IsWindow($calc.Hwnd)) { try { Close-HkzWindow $calc } catch { Write-Verbose "could not close '梁せい計算': $_" } }
+        # Not "no beam" after all: the window came too late to be read.
+        if ($none -and $late) { throw (New-HkzError "'$title' opened too late to be read (HomesKZ2 is slow): try again") }
     }
 }
 
@@ -4015,6 +4023,9 @@ function Set-HkzBeamLevel {
                 $e[0].Hwnd
             }
             Set-HkzEditText $box ([string][Math]::Abs($Offset)) '配置高さ (mm)'
+            # The drawing must still show the place as when the beam was read.
+            $now = Get-HkzPlanView (Get-HkzMainWindow $procId)
+            if ($now.Left -ne $view.Left -or $now.Top -ne $view.Top -or $now.Scale -ne $view.Scale) { throw (New-HkzError 'the drawing moved after the beam was read (nothing changed): try again') }
             Send-HkzPlanClick $view $point
             Complete-HkzEdit $procId 2000
         } finally {
