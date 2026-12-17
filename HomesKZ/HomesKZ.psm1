@@ -963,7 +963,7 @@ function Get-HkzPlanView($Main) {
 }
 
 # Whether grid ($X, $Y) is shown in $View at least $Margin pixels from its edges.
-function Test-HkzPlanShows($View, [double]$X, [double]$Y, [int]$Margin) {
+function Test-HkzPlanVisible($View, [double]$X, [double]$Y, [int]$Margin) {
     $px = ($X - $View.Left) * $View.PixelsPerGrid
     $py = ($Y - $View.Top) * $View.PixelsPerGrid
     return ($px -ge $Margin -and $py -ge $Margin -and $px -lt $View.Width - $Margin -and $py -lt $View.Height - $Margin)
@@ -978,7 +978,7 @@ function Show-HkzPlanPoint($Main, [double]$X, [double]$Y, [int]$TimeoutSeconds =
     $pos = Wait-HkzScrollSettled $view @($view.Left, $view.Top) 1000
     if ($pos[0] -ne $view.Left -or $pos[1] -ne $view.Top) { $view = Get-HkzPlanView $Main }
     $margin = [int][Math]::Ceiling($view.PixelsPerGrid / 2)
-    if (Test-HkzPlanShows $view $X $Y $margin) { return $view }
+    if (Test-HkzPlanVisible $view $X $Y $margin) { return $view }
     if ($X -lt 0 -or $Y -lt 0 -or $X -gt $view.HMax + 1 -or $Y -gt $view.VMax + 1) {
         throw (New-Object System.ArgumentException "grid ($X, $Y) is outside the drawing (0–$($view.HMax + 1), 0–$($view.VMax + 1))")
     }
@@ -1001,7 +1001,7 @@ function Show-HkzPlanPoint($Main, [double]$X, [double]$Y, [int]$TimeoutSeconds =
         $pos = Wait-HkzScrollSettled $view $pos 2000
     }
     $view = Get-HkzPlanView $Main
-    if (-not (Test-HkzPlanShows $view $X $Y $margin)) {
+    if (-not (Test-HkzPlanVisible $view $X $Y $margin)) {
         throw (New-Object System.ArgumentException "grid ($X, $Y) is too near the edge of the drawing to be clicked")
     }
     return $view
