@@ -3577,7 +3577,7 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
     # meanwhile; with -Idle, once the main window answers and no note has been
     # open for 2 s, gives up early. Returns whether it was shown.
     $wait = {
-        param([string]$P, [int]$Seconds, [switch]$Idle)
+        param([string]$P, [int]$Seconds, [switch]$Idle, [string]$Or = '')
         $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
         $quiet = [DateTime]::UtcNow
         while ($true) {
@@ -3590,7 +3590,9 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
             }
             $msg = @(Get-HkzMessage $procId)
             if ($msg.Count -gt 0) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
-            if ((& $status) -ccontains "【$($P)伏図】") { return $true }
+            $now = & $status
+            if ($now -ccontains "【$($P)伏図】") { return $true }
+            if ($Or -and $now -ccontains "【$($Or)伏図】") { return $true }
             if ([DateTime]::UtcNow -gt $deadline) { return $false }
             if ($Idle -and ([DateTime]::UtcNow - $quiet).TotalSeconds -ge 2 -and [HomesKZ.Native]::Idle((Get-HkzMainWindow $procId).Hwnd, 1000)) {
                 if ((& $status) -ccontains "【$($P)伏図】") { return $true }
@@ -3616,9 +3618,13 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
             foreach ($o in @($script:FramingPlans | Where-Object { $_ -cne $Plan })) {
                 try { $null = Get-HkzButtonLoose $main $o } catch { continue }   # not in this project
                 & $press $o
-                if (-not (& $wait $o $TimeoutSeconds)) { throw (New-HkzError "the plan 【$($o)伏図】 was not shown within $TimeoutSeconds s (the status bar shows '$((& $status) -join ' ')')") }
-                & $press $Plan
-                $done = & $wait $Plan $TimeoutSeconds
+                # The first press may still bring the plan: taken then.
+                if (-not (& $wait $o $TimeoutSeconds -Or $Plan)) { throw (New-HkzError "the plan 【$($o)伏図】 was not shown within $TimeoutSeconds s (the status bar shows '$((& $status) -join ' ')')") }
+                $done = (& $status) -ccontains "【$($Plan)伏図】"
+                if (-not $done) {
+                    & $press $Plan
+                    $done = & $wait $Plan $TimeoutSeconds
+                }
                 break
             }
             if (-not $done) { throw (New-HkzError "the plan 【$($Plan)伏図】 was not shown within $TimeoutSeconds s (the status bar shows '$((& $status) -join ' ')')") }
@@ -3675,7 +3681,8 @@ function Send-HkzPlanClick($View, [int[]]$Point) {
 # box can reach under it). '' if there is none or it is one of $Headings
 # (an empty value is not listed, so the next heading would be taken).
 function Read-HkzLabelRightOf($Window, [string]$Head, [string[]]$Headings = @()) {
-    $kids = @(Get-HkzChild $Window.Hwnd | Where-Object { $_.Visible -and $_.Text -and $_.Class -notlike '*BUTTON*' -and $_.Class -notlike '*COMBOBOX*' })
+    $combos = @(Get-HkzChild $Window.Hwnd | Where-Object { $_.Class -like '*COMBOBOX*' } | ForEach-Object Hwnd)
+    $kids = @(Get-HkzChild $Window.Hwnd | Where-Object { $_.Visible -and $_.Text -and $_.Class -notlike '*BUTTON*' -and $_.Class -notlike '*COMBOBOX*' -and $combos -notcontains $_.Parent })
     $h = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -match "^$([regex]::Escape($Head))\s*(?:[:：]|$)" })
     if ($h.Count -ne 1) { throw (New-HkzError "expected 1 heading '$Head' in '$($Window.Title)', found $($h.Count)") }
     $hr = $h[0].Rect
