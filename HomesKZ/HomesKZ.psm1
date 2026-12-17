@@ -1011,7 +1011,10 @@ function Get-HkzContextMenu([int]$ProcId) {
     foreach ($h in [HomesKZ.Native]::TopWindows([uint32]$ProcId)) {
         if ([HomesKZ.Native]::Cls($h) -like 'WindowsForms10.Window.20808.*') {
             $names = [HomesKZ.Native]::MenuItemNames($h, 10000)
-            if ($null -eq $names) { throw (New-HkzError 'the items of the context menu could not be read (MSAA) within 10 s') }
+            if ($null -eq $names) {
+                [HomesKZ.Native]::PostKey($h, 0x1B)   # do not leave it open
+                throw (New-HkzError 'the items of the context menu could not be read (MSAA) within 10 s')
+            }
             return [pscustomobject]@{ Hwnd = $h; Names = @($names) }
         }
     }
@@ -3123,8 +3126,9 @@ function Get-HkzGridLine {
             if ($yOrigin.Count -ne 4) { throw (New-HkzError "expected 4 radio buttons of the Y origin in '通芯設定', found $($yOrigin.Count)") }
             $st = [HomesKZ.Native]::AccState($yOrigin[1].Hwnd)
             if ($st -lt 0 -or ($st -band 0x10) -eq 0) { throw (New-Object System.NotImplementedException 'the Y grid lines do not start at the bottom left (通芯設定); only 左下 is surveyed') }
-            # 「開始記号」: the combo boxes of the chosen kind of names are enabled (such as 「X1～」).
-            $first = @($kids | Where-Object { $_.Visible -and $_.Enabled -and $_.Class -like '*COMBOBOX*' } | Sort-Object { $_.Rect[1] }, { $_.Rect[0] } | ForEach-Object {
+            # 「開始記号」: the combo boxes of the chosen kind of names are enabled (such as
+            # 「X1～」); X on the left, Y on the right (as the boxes of 「表示範囲」).
+            $first = @($kids | Where-Object { $_.Visible -and $_.Enabled -and $_.Class -like '*COMBOBOX*' } | Sort-Object { $_.Rect[0] } | ForEach-Object {
                     $items = @([HomesKZ.Native]::ComboItems($_.Hwnd)); $cur = [HomesKZ.Native]::ComboCur($_.Hwnd)
                     if ($cur -ge 0 -and $cur -lt $items.Count) { $items[$cur] }
                 })
