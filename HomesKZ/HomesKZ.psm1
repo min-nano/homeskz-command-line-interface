@@ -3644,9 +3644,10 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
     # The panel can be made a moment after the status bar changes: waited for
     # (Find-HkzRetry) on the plans that have parts (not ［1階床］).
     $findParts = { @(Get-HkzChild (Get-HkzMainWindow $procId).Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and $_.Text -cnotlike '*母屋*' -and [HomesKZ.Native]::AccRole($_.Hwnd) -eq 45 }) }
-    $parts = if ($Plan -ceq '1階床') { @(& $findParts) } else {
-        @(Find-HkzRetry { $p = @(& $findParts); if ($p.Count -eq 0) { throw (New-HkzError "no part of the beams (…伏図, not 母屋) in the right panel of 【$($Plan)伏図】") }; $p })
-    }
+    # @(): one part must stay an array (Set-StrictMode).
+    $parts = @(if ($Plan -ceq '1階床') { & $findParts } else {
+            Find-HkzRetry { $p = @(& $findParts); if ($p.Count -eq 0) { throw (New-HkzError "no part of the beams (…伏図, not 母屋) in the right panel of 【$($Plan)伏図】") }; $p }
+        })
     if ($parts.Count -gt 1) { throw (New-HkzError "expected 1 part of the beams (…伏図) in the right panel, found $($parts.Count)") }
     if ($parts.Count -eq 1) {
         $st = [HomesKZ.Native]::AccState($parts[0].Hwnd)
@@ -3717,6 +3718,22 @@ function Read-HkzLabelRightOf($Window, [string]$Head, [string[]]$Headings = @())
     $v = $r[0].Text.Trim()
     if ($v -match '[:：]$' -or @($Headings | Where-Object { $v -match "^$([regex]::Escape($_))\s*(?:[:：]|$)" }).Count -gt 0) { return '' }
     return $v
+}
+
+# The combo box right of the label $Head of $Window on its line, whatever its
+# parent (梁幅 of 「樹種・断面寸法（個別）」 can be in a panel 「Frame1」 of its
+# own, Ver.5.20): the nearest one.
+function Get-HkzComboRightOf($Window, [string]$Head) {
+    $kids = @(Get-HkzChild $Window.Hwnd)
+    $l = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -ceq $Head })
+    if ($l.Count -ne 1) { throw (New-HkzError "expected 1 label '$Head' in '$($Window.Title)', found $($l.Count)") }
+    $lr = $l[0].Rect
+    $c = @($kids | Where-Object {
+            $_.Visible -and $_.Class -like '*COMBOBOX*' -and $_.Rect[0] -ge $lr[0] + $lr[2] - 4 -and
+            [Math]::Abs(($_.Rect[1] + $_.Rect[3] / 2) - ($lr[1] + $lr[3] / 2)) -le [Math]::Max($lr[3], $_.Rect[3]) / 2
+        } | Sort-Object { $_.Rect[0] })
+    if ($c.Count -eq 0) { throw (New-HkzError "no combo box right of '$Head' in '$($Window.Title)'") }
+    return $c[0].Hwnd
 }
 
 # The text a combo box shows.
@@ -3792,13 +3809,12 @@ function Read-HkzBeamAt($Main, $View, [int[]]$Point, [int]$TimeoutSeconds) {
             $auto = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq '自動算定値を使用' })
             $edit = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq '編集値を使用' })
             if ($auto.Count -ne 1 -or $edit.Count -ne 1) { throw (New-HkzError "expected the radio buttons 自動算定値を使用 and 編集値を使用 in '$title'") }
-            $part = [HomesKZ.Native]::FieldNear((Get-HkzLabel $dialog '部位'), $true)
-            $width = [HomesKZ.Native]::FieldNear((Get-HkzLabel $dialog '梁幅'), $true)
-            if ($part -eq [IntPtr]::Zero -or $width -eq [IntPtr]::Zero) { throw (New-HkzError "no combo box next to 部位 or 梁幅 in '$title'") }
+            $part = Get-HkzComboRightOf $dialog '部位'
+            $width = Get-HkzComboRightOf $dialog '梁幅'
             # The value 自動算定値: the label between the two radio buttons, right
             # of the left of the first. The value 編集値: the combo box below 編集値を使用.
             $a = $auto[0].Rect; $e = $edit[0].Rect
-            $autoLabel = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Rect[1] -ge $a[1] + $a[3] - 2 -and $_.Rect[1] + $_.Rect[3] -le $e[1] + 2 -and $_.Rect[0] -ge $a[0] } | Sort-Object { $_.Rect[1] })
+            $autoLabel = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Rect[1] + $_.Rect[3] / 2 -gt $a[1] + $a[3] / 2 -and $_.Rect[1] + $_.Rect[3] / 2 -lt $e[1] -and $_.Rect[0] -ge $a[0] } | Sort-Object { $_.Rect[1] })
             $editBox = [HomesKZ.Native]::FieldNear($edit[0].Hwnd, $true)
             if ($editBox -eq [IntPtr]::Zero) { throw (New-HkzError "no combo box below 編集値を使用 in '$title'") }
             [pscustomobject]@{
