@@ -104,7 +104,9 @@ if ($opened) {
         }
         $null = Invoke-Step 'Get-HkzBeam (after)' {
             $b = Get-HkzBeam @at
-            if ($script:beamBefore -and (($b | ConvertTo-Json -Compress) -cne ($script:beamBefore | ConvertTo-Json -Compress))) { throw "the beam reads otherwise: $($b | ConvertTo-Json -Compress)" }
+            # The edit resets 梁せい計算 (undo does not bring it back): AutoDepth and Depth are left out.
+            $same = { param($x) $x | Select-Object -Property * -ExcludeProperty AutoDepth, Depth | ConvertTo-Json -Compress }
+            if ($script:beamBefore -and ((& $same $b) -cne (& $same $script:beamBefore))) { throw "the beam reads otherwise: $(& $same $b)" }
             $b
         }
     }

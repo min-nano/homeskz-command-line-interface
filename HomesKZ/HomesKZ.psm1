@@ -3644,6 +3644,7 @@ function Read-HkzBeamAt($Main, $View, [int[]]$Point, [int]$TimeoutSeconds) {
     $null = Invoke-HkzButton $Main '梁せい計算'
     $calc = Wait-HkzExactWindow '梁せい計算' $procId $TimeoutSeconds
     $dialog = $null
+    $findDialog = $null
     try {
         $b = Find-HkzRetry { Get-HkzButtonLoose $calc '樹種・断面寸法（個別）' }
         $null = Invoke-HkzPress $b.Hwnd
@@ -3660,15 +3661,23 @@ function Read-HkzBeamAt($Main, $View, [int[]]$Point, [int]$TimeoutSeconds) {
         if (-not $seen) { throw (New-HkzError "no note '$note…' within 10 s after ［樹種・断面寸法（個別）］") }
         if (@(Find-HkzWindowWithText $procId $note).Count -gt 0) { throw (New-HkzError "the note '$note…' did not close") }
         $title = '樹種・断面寸法（個別）'
+        $findDialog = { @(Get-HkzTopWindow -Title $title -ProcessId $procId | Where-Object { $_.Title -ceq $title })[0] }
         Send-HkzPlanClick $View $Point
+        # No window within 5 s while HomesKZ2 answers: no beam there. A busy
+        # HomesKZ2 is waited for (up to $TimeoutSeconds), then looked at again.
         $deadline = [DateTime]::UtcNow.AddSeconds(5)
-        while (-not $dialog -and [DateTime]::UtcNow -lt $deadline) {
+        while (-not $dialog) {
             Start-Sleep -Milliseconds 200
-            $dialog = @(Get-HkzTopWindow -Title $title -ProcessId $procId | Where-Object { $_.Title -ceq $title })[0]
+            $dialog = & $findDialog
             $m = @(Get-HkzMessage $procId)
             if (-not $dialog -and $m.Count -gt 0) { Close-HkzMessage $m[0]; throw (New-HkzError "HomesKZ2 says: $($m[0].Text)") }
+            if (-not $dialog -and [DateTime]::UtcNow -gt $deadline) {
+                if (-not [HomesKZ.Native]::Idle($View.Hwnd, $TimeoutSeconds * 1000)) { throw (New-HkzError "HomesKZ2 does not answer after the click on the beam (within $TimeoutSeconds s)") }
+                Start-Sleep -Milliseconds 500
+                $dialog = & $findDialog
+                if (-not $dialog) { return $null }
+            }
         }
-        if (-not $dialog) { return $null }
         $read = Find-HkzRetry {
             $kids = @(Get-HkzChild $dialog.Hwnd)
             $auto = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq '自動算定値を使用' })
@@ -3697,6 +3706,8 @@ function Read-HkzBeamAt($Main, $View, [int[]]$Point, [int]$TimeoutSeconds) {
         }
         return $read
     } finally {
+        # One that opened late (after the wait, or while throwing) must not stay either.
+        if (-not $dialog -and $findDialog) { Start-Sleep -Milliseconds 500; $dialog = & $findDialog }
         if ($dialog -and [HomesKZ.Native]::IsWindowVisible($dialog.Hwnd)) {
             Stop-HkzInputDialog $dialog
             if ([HomesKZ.Native]::IsWindowVisible($dialog.Hwnd)) { try { Close-HkzWindow $dialog } catch { Write-Verbose "could not close '$($dialog.Title)': $_" } }
@@ -3851,7 +3862,7 @@ function Set-HkzBeamLevel {
         # ［横架材　編集］ of the part of the right panel chosen: the one below the
         # radio button 「…伏図」 that is on (MSAA), nearest to it.
         $kids = @(Get-HkzChild $main.Hwnd)
-        $parts = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and ([HomesKZ.Native]::AccState($_.Hwnd) -band 0x10) -ne 0 })
+        $parts = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and $(($st = [HomesKZ.Native]::AccState($_.Hwnd)) -ge 0 -and ($st -band 0x10) -ne 0) })
         if ($parts.Count -ne 1) { throw (New-HkzError "expected 1 part (…伏図) chosen in the right panel, found $($parts.Count)") }
         $pr = $parts[0].Rect
         $edits = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -and ($_.Text -replace '\s', '') -ceq '横架材編集' -and $_.Rect[1] -gt $pr[1] } | Sort-Object { $_.Rect[1] })
