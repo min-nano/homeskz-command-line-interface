@@ -973,7 +973,10 @@ function Test-HkzPlanShows($View, [double]$X, [double]$Y, [int]$Margin) {
 # page around it), and returns the drawing (Get-HkzPlanView). Throws an
 # ArgumentException for a grid outside the drawing.
 function Show-HkzPlanPoint($Main, [double]$X, [double]$Y, [int]$TimeoutSeconds = 60) {
+    # Choosing a storey can move the pos a moment later: wait until it stays.
     $view = Get-HkzPlanView $Main
+    $pos = Wait-HkzScrollSettled $view @($view.Left, $view.Top) 1000
+    if ($pos[0] -ne $view.Left -or $pos[1] -ne $view.Top) { $view = Get-HkzPlanView $Main }
     $margin = [int][Math]::Ceiling($view.PixelsPerGrid / 2)
     if (Test-HkzPlanShows $view $X $Y $margin) { return $view }
     if ($X -lt 0 -or $Y -lt 0 -or $X -gt $view.HMax + 1 -or $Y -gt $view.VMax + 1) {
@@ -993,15 +996,35 @@ function Show-HkzPlanPoint($Main, [double]$X, [double]$Y, [int]$TimeoutSeconds =
         $dy = $want[1] - $pos[1]
         if ($dx -ne 0) { [HomesKZ.Native]::ScrollStep($view.Parent, $view.HBar, $true, $dx -gt 0, [Math]::Abs($dx) -ge $view.HPage) }
         if ($dy -ne 0) { [HomesKZ.Native]::ScrollStep($view.Parent, $view.VBar, $false, $dy -gt 0, [Math]::Abs($dy) -ge $view.VPage) }
-        $null = [HomesKZ.Native]::Idle($view.Parent, 5000)
-        # Only the scroll bars between the steps (Get-HkzPlanView reads every child).
-        $pos = @([HomesKZ.Native]::ScrollInfo($view.HBar)[3], [HomesKZ.Native]::ScrollInfo($view.VBar)[3])
+        # The next step only after HomesKZ2 has moved the pos for this one (a
+        # posted step can be handled after a sent message is answered).
+        $pos = Wait-HkzScrollSettled $view $pos 2000
     }
     $view = Get-HkzPlanView $Main
     if (-not (Test-HkzPlanShows $view $X $Y $margin)) {
         throw (New-Object System.ArgumentException "grid ($X, $Y) is too near the edge of the drawing to be clicked")
     }
     return $view
+}
+
+# The scroll positions (across, down) of the drawing $View, read from its
+# scroll bars after they have moved from $From (if they do within $Ms) and
+# then stayed the same for 300 ms.
+function Wait-HkzScrollSettled($View, [int[]]$From, [int]$Ms) {
+    $read = { @([HomesKZ.Native]::ScrollInfo($View.HBar)[3], [HomesKZ.Native]::ScrollInfo($View.VBar)[3]) }
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($Ms)
+    $pos = & $read
+    while ($pos[0] -eq $From[0] -and $pos[1] -eq $From[1] -and [DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 50
+        $pos = & $read
+    }
+    $still = [DateTime]::UtcNow
+    while (([DateTime]::UtcNow - $still).TotalMilliseconds -lt 300) {
+        Start-Sleep -Milliseconds 50
+        $now = & $read
+        if ($now[0] -ne $pos[0] -or $now[1] -ne $pos[1]) { $pos = $now; $still = [DateTime]::UtcNow }
+    }
+    return $pos
 }
 
 # The point (client pixels of the drawing $View) of grid ($X, $Y), moved by
@@ -1147,18 +1170,23 @@ function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500) {
     $deadline = [DateTime]::UtcNow.AddMilliseconds($Ms)
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 300
-        # The notices by their text, whatever the title of their window.
+        # The notices by their text, whatever the title of their window; each
+        # once (a window being closed can still be listed).
+        $done = @()
         foreach ($n in $script:EditNotices) {
             foreach ($w in @(Find-HkzWindowWithText $ProcId $n)) {
+                if ($done -contains $w.Hwnd) { continue }
+                $done += $w.Hwnd
                 Write-Verbose "$n -> OK ($($w.Title))"
-                $null = Invoke-HkzButton $w 'OK'
+                try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
                 $deadline = [DateTime]::UtcNow.AddMilliseconds($Ms)
             }
         }
         foreach ($m in @(Get-HkzMessage $ProcId)) {
+            if ($done -contains $m.Hwnd -or -not [HomesKZ.Native]::IsWindowVisible($m.Hwnd)) { continue }
             if (@($script:EditNotices | Where-Object { $m.Text.Contains($_) }).Count -gt 0) {
                 Write-Verbose "$($m.Text) -> OK"
-                $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $m.Hwnd; Title = $m.Title }) 'OK'
+                try { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $m.Hwnd; Title = $m.Title }) 'OK' } catch { Write-Verbose "could not press OK: $_" }
                 $deadline = [DateTime]::UtcNow.AddMilliseconds($Ms)
                 continue
             }

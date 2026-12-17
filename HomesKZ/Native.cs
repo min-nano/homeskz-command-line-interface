@@ -281,10 +281,20 @@ public static class Native {
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
     [DllImport("gdi32.dll")] static extern int GetDeviceCaps(IntPtr dc, int i);
-    // The DPI of the screen (LOGPIXELSX of the screen's DC).
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+    // The real DPI of the screen (LOGPIXELSX of the screen's DC), read with the
+    // thread made per-monitor DPI-aware for the read: a process that is not
+    // DPI-aware is told 96 at every scaling. On Windows before 10 1607 (no
+    // SetThreadDpiAwarenessContext), what the process is told.
     public static int SystemDpi() {
-        IntPtr dc = GetDC(IntPtr.Zero);
-        try { return GetDeviceCaps(dc, 88); } finally { ReleaseDC(IntPtr.Zero, dc); }
+        IntPtr old = IntPtr.Zero; bool set = false;
+        try { old = SetThreadDpiAwarenessContext((IntPtr)(-4)); set = old != IntPtr.Zero; } // PER_MONITOR_AWARE_V2
+        catch (EntryPointNotFoundException) { }
+        try {
+            IntPtr dc = GetDC(IntPtr.Zero);
+            try { return GetDeviceCaps(dc, 88); } finally { ReleaseDC(IntPtr.Zero, dc); }
+        }
+        finally { if (set) SetThreadDpiAwarenessContext(old); }
     }
     // A key pressed on one window (WM_KEYDOWN / WM_KEYUP posted to it).
     public static void PostKey(IntPtr h, int vk) {
