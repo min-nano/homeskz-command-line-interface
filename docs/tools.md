@@ -18,7 +18,7 @@
 | `Get-HkzGridLine` | `-ProcessId`、`-TimeoutSeconds`（既定 60） | 通り芯ごとに `Axis`（X・Y）・`Index`・`Name`（X1 など）・`Grid`（グリッド番号） |
 | `Remove-HkzBearingWall` | `-Storey`: 1〜3、`-GridX`・`-GridY`: 耐力壁の上の、端から離れた点（グリッド番号。41.5 など）、`-Face`: 面材の側 `上`・`下`・`左`・`右`、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Removed` |
 | `Set-HkzBrace` | `-Storey`、`-GridX`・`-GridY`: 筋かいの上の点、`-Type`: `シングル`・`ダブル`、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Type` |
-| `Undo-HkzEdit` | `-ProcessId` | `Undone`・`Title` |
+| `Undo-HkzEdit` | `-ProcessId`、`-TimeoutSeconds`（既定 60） | `Undone`・`Title` |
 | `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
 | `Invoke-HkzBeamCalc` | `-ResetManualDepth`（手入力の梁せいをリセット。省略すると残す）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Total`・`NG`・`OverRatio`（検定結果一覧の件数。一覧が無いデータでは空）・`ManualDepth`・`Title` |
 | `Export-HkzBeamReport` | `-Path`: .pdf の絶対パス、`-Report`: `計算書`（既定）・`計算結果一覧表`、`-All`（計算書を「すべて印刷」で）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length` |

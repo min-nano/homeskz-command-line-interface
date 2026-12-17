@@ -997,8 +997,11 @@ function Show-HkzPlanPoint($Main, [double]$X, [double]$Y, [int]$TimeoutSeconds =
         if ($dx -ne 0) { [HomesKZ.Native]::ScrollStep($view.Parent, $view.HBar, $true, $dx -gt 0, [Math]::Abs($dx) -ge $view.HPage) }
         if ($dy -ne 0) { [HomesKZ.Native]::ScrollStep($view.Parent, $view.VBar, $false, $dy -gt 0, [Math]::Abs($dy) -ge $view.VPage) }
         # The next step only after HomesKZ2 has moved the pos for this one (a
-        # posted step can be handled after a sent message is answered).
+        # posted step can be handled after a sent message is answered). A step
+        # that does not move it: HomesKZ2's end of the bar, go on from there.
+        $was = $pos
         $pos = Wait-HkzScrollSettled $view $pos 2000
+        if ($pos[0] -eq $was[0] -and $pos[1] -eq $was[1]) { break }
     }
     $view = Get-HkzPlanView $Main
     if (-not (Test-HkzPlanVisible $view $X $Y $margin)) {
@@ -1052,7 +1055,8 @@ function Get-HkzDropDown([int]$ProcId) {
 function Get-HkzContextMenu([int]$ProcId, [IntPtr[]]$Before = @()) {
     foreach ($h in @(Get-HkzDropDown $ProcId)) {
         if ($Before -notcontains $h) {
-            $names = [HomesKZ.Native]::MenuItemNames($h, 10000)
+            try { $names = [HomesKZ.Native]::MenuItemNames($h, 10000) }
+            catch { [HomesKZ.Native]::PostKey($h, 0x1B); throw }   # do not leave it open
             if ($null -eq $names) {
                 [HomesKZ.Native]::PostKey($h, 0x1B)   # do not leave it open
                 throw (New-HkzError 'the items of the context menu could not be read (MSAA) within 10 s')
@@ -3429,7 +3433,10 @@ function Set-HkzBrace {
             if ([DateTime]::UtcNow -gt $deadline) {
                 # One that opens late must not stay: cancel it.
                 Start-Sleep -Milliseconds 500
-                foreach ($w in @(Get-HkzTopWindow -ProcessId $procId | Where-Object { $_.Title -ceq '耐力壁変更' })) { Stop-HkzInputDialog $w }
+                foreach ($w in @(Get-HkzTopWindow -ProcessId $procId | Where-Object { $before -notcontains $_.Hwnd -and $_.Title -notlike 'ホームズ君*' -and -not (& $isNotice $_) })) {
+                    Stop-HkzInputDialog $w
+                    if ([HomesKZ.Native]::IsWindowVisible($w.Hwnd)) { try { Close-HkzWindow $w } catch { Write-Verbose "could not close '$($w.Title)': $_" } }
+                }
                 throw (New-HkzError "no window opened within $TimeoutSeconds s after 耐力壁変更")
             }
             Start-Sleep -Milliseconds 300
@@ -3486,12 +3493,17 @@ there is nothing to undo (the item is disabled).
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for the undo. Default: 60.
 #>
 function Undo-HkzEdit {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
-        [int]$ProcessId
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
     $lock = Enter-HkzLock
@@ -3501,7 +3513,11 @@ function Undo-HkzEdit {
         # Only on a screen with a drawing (CAD input, 伏図): another screen's
         # 「元に戻す」 would undo something else.
         $null = Get-HkzPlanView $main
-        if (-not (Invoke-HkzMenu $main @('編集(E)', '元に戻す'))) { throw (New-HkzError '「元に戻す」 did not finish') }
+        # A long undo does not return within the wait of the menu command: wait
+        # until the main window answers again, then for the notices.
+        if (-not (Invoke-HkzMenu $main @('編集(E)', '元に戻す'))) {
+            if (-not [HomesKZ.Native]::Idle($main.Hwnd, $TimeoutSeconds * 1000)) { throw (New-HkzError "「元に戻す」 did not finish within $TimeoutSeconds s") }
+        }
         Complete-HkzEdit $main.ProcessId
         [pscustomobject]@{ Undone = $true; Title = (Get-HkzMainWindow $main.ProcessId).Title }
     } finally { Exit-HkzLock $lock }
