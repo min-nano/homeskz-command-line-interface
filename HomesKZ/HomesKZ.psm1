@@ -1001,7 +1001,7 @@ function Show-HkzPlanPoint($Main, [double]$X, [double]$Y, [int]$TimeoutSeconds =
         # that does not move it: HomesKZ2's end of the bar, go on from there.
         $was = $pos
         $pos = Wait-HkzScrollSettled $view $pos 2000
-        $atEnd = { param($p, $max, $page, $d) ($d -gt 0 -and $p -ge $max - $page) -or ($d -lt 0 -and $p -le 0) -or $d -eq 0 }
+        $atEnd = { param($p, $max, $page, $d) ($d -gt 0 -and $p -ge $max - $page + 1) -or ($d -lt 0 -and $p -le 0) -or $d -eq 0 }
         if ($pos[0] -eq $was[0] -and $pos[1] -eq $was[1] -and (& $atEnd $pos[0] $view.HMax $view.HPage $dx) -and (& $atEnd $pos[1] $view.VMax $view.VPage $dy)) { break }
     }
     $view = Get-HkzPlanView $Main
