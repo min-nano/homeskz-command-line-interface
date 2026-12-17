@@ -955,6 +955,8 @@ function Get-HkzPlanView($Main) {
         Top           = $vs[3]
         HPage         = $hs[2]
         VPage         = $vs[2]
+        HMin          = $hs[0]
+        VMin          = $vs[0]
         HMax          = $hs[1]
         VMax          = $vs[1]
         Width         = $size[0]
@@ -979,12 +981,12 @@ function Show-HkzPlanPoint($Main, [double]$X, [double]$Y, [int]$TimeoutSeconds =
     if ($pos[0] -ne $view.Left -or $pos[1] -ne $view.Top) { $view = Get-HkzPlanView $Main }
     $margin = [int][Math]::Ceiling($view.PixelsPerGrid / 2)
     if (Test-HkzPlanVisible $view $X $Y $margin) { return $view }
-    if ($X -lt 0 -or $Y -lt 0 -or $X -gt $view.HMax + 1 -or $Y -gt $view.VMax + 1) {
-        throw (New-Object System.ArgumentException "grid ($X, $Y) is outside the drawing (0–$($view.HMax + 1), 0–$($view.VMax + 1))")
+    if ($X -lt $view.HMin -or $Y -lt $view.VMin -or $X -gt $view.HMax + 1 -or $Y -gt $view.VMax + 1) {
+        throw (New-Object System.ArgumentException "grid ($X, $Y) is outside the drawing ($($view.HMin)–$($view.HMax + 1), $($view.VMin)–$($view.VMax + 1))")
     }
     $want = @(
-        [int][Math]::Max(0, [Math]::Min($view.HMax - $view.HPage + 1, [Math]::Floor($X - $view.HPage / 2)))
-        [int][Math]::Max(0, [Math]::Min($view.VMax - $view.VPage + 1, [Math]::Floor($Y - $view.VPage / 2)))
+        [int][Math]::Max($view.HMin, [Math]::Min($view.HMax - $view.HPage + 1, [Math]::Floor($X - $view.HPage / 2)))
+        [int][Math]::Max($view.VMin, [Math]::Min($view.VMax - $view.VPage + 1, [Math]::Floor($Y - $view.VPage / 2)))
     )
     # Steps of a page, then of a line, each waited for (the pos read back is
     # the one HomesKZ2 set when it handled the step and redrew).
@@ -1001,8 +1003,8 @@ function Show-HkzPlanPoint($Main, [double]$X, [double]$Y, [int]$TimeoutSeconds =
         # that does not move it: HomesKZ2's end of the bar, go on from there.
         $was = $pos
         $pos = Wait-HkzScrollSettled $view $pos 2000
-        $atEnd = { param($p, $max, $page, $d) ($d -gt 0 -and $p -ge $max - $page + 1) -or ($d -lt 0 -and $p -le 0) -or $d -eq 0 }
-        if ($pos[0] -eq $was[0] -and $pos[1] -eq $was[1] -and (& $atEnd $pos[0] $view.HMax $view.HPage $dx) -and (& $atEnd $pos[1] $view.VMax $view.VPage $dy)) { break }
+        $atEnd = { param($p, $min, $max, $page, $d) ($d -gt 0 -and $p -ge $max - $page + 1) -or ($d -lt 0 -and $p -le $min) -or $d -eq 0 }
+        if ($pos[0] -eq $was[0] -and $pos[1] -eq $was[1] -and (& $atEnd $pos[0] $view.HMin $view.HMax $view.HPage $dx) -and (& $atEnd $pos[1] $view.VMin $view.VMax $view.VPage $dy)) { break }
     }
     $view = Get-HkzPlanView $Main
     if (-not (Test-HkzPlanVisible $view $X $Y $margin)) {
@@ -3435,7 +3437,7 @@ function Set-HkzBrace {
         $menu = Open-HkzContextMenu $view $point
         if (-not $menu -or $menu.Names -cnotcontains '耐力壁変更') {
             Close-HkzContextMenu $menu
-            throw (New-Object System.ArgumentException "no bearing wall at grid ($GridX, $GridY) of storey $Storey")
+            throw (New-Object System.ArgumentException "no bearing wall on the center line at grid ($GridX, $GridY) of storey $Storey (a board is right-clicked off the line: Set-HkzBrace is for braces)")
         }
         $before = @(Get-HkzTopWindow -ProcessId $procId | ForEach-Object Hwnd)
         Invoke-HkzContextMenuItem $menu '耐力壁変更'
