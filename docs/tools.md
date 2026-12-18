@@ -23,7 +23,7 @@
 | `Set-HkzBeamLevel` | `-Plan`、`-GridX`・`-GridY`、`-Offset`: 基準高さからの mm（負は下、正は上、0 で基準高さ）、`-ProcessId`、`-TimeoutSeconds` | `Plan`・`GridX`・`GridY`・`Part`・`Offset` |
 | `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
 | `Invoke-HkzBeamCalc` | `-ResetManualDepth`（手入力の梁せいをリセット。省略すると残す）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Total`・`NG`・`OverRatio`（検定結果一覧の件数。一覧が無いデータでは空）・`ManualDepth`・`Title` |
-| `Export-HkzBeamReport` | `-Path`: .pdf の絶対パス、`-Report`: `計算書`（既定）・`計算結果一覧表`、`-All`（計算書を「すべて印刷」で）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length` |
+| `Export-HkzBeamReport` | `-Path`: .pdf の絶対パス、`-Report`: `計算書`（既定）・`計算結果一覧表`、`-All`（計算書を「すべて印刷」で）、`-Force`（計算書では前回の分割の `<名前>_N.pdf` も消す）、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length`・`Paths`（書かれた全てのファイル。計算書が分割されたときは `<名前>_2.pdf` などが続く） |
 | `Invoke-HkzAllowableStressCalc` | `-CautionsChecked`（「設計者にて注意項目を確認済」をオンにする）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Errors`・`Cautions`（入力不備チェックの件数）・`Total`・`NG`・`OverRatio`・`Title` |
 | `Export-HkzAllowableStressReport` | `-Path`: .pdf の絶対パス、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length` |
 | `Close-HkzProject` | `-DiscardChanges`、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `ProcessId` |
@@ -254,7 +254,7 @@ IFC から読み込んだだけのデータで「入力不備チェック」に�
 
 - 梁せいの「検定結果一覧」と許容応力度計算の「検定結果一覧」は同じタイトル・同じ大きさの窓です。
 - PDF を出力すると、HomesKZ2 が既定のビューアで PDF を開きます（他のアプリなので、そのままにします）。
-- 梁せい計算書の枚数が多いと、HomesKZ2 は PDF を分けて書く（462 枚で `<名前>.pdf` 408 ページと `<名前>_2.pdf` 59 ページ。2026-12-14 確認）。`Export-HkzBeamReport` が返すのは最初のファイルだけです。
+- 梁せい計算書の枚数が多いと、HomesKZ2 は PDF を分けて書く（462 枚で `<名前>.pdf` 408 ページと `<名前>_2.pdf` 59 ページ。2026-12-14 確認）。`Export-HkzBeamReport` は `Paths` に全てのファイルを返します。前回の出力の `<名前>_N.pdf` が残っていると、`-Force` が無ければ例外、有れば出力の前に消します（#32。分割される枚数での実機の確認はまだ）。
 
 ## `Save-HkzProject`
 

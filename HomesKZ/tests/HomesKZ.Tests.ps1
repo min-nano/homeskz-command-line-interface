@@ -185,6 +185,40 @@ Describe '梁せい計算 and 許容応力度計算' {
         { Export-HkzBeamReport -Path (Join-Path $TestDrive 'beam.pdf') -Report 計算結果一覧表 -All -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
     }
 
+    It 'does not replace a part of an earlier split 計算書 without -Force' {
+        $dir = Join-Path $TestDrive 'split1'
+        $null = New-Item -ItemType Directory -Path $dir
+        Set-Content -LiteralPath (Join-Path $dir 'beam_2.pdf') -Value 'x'
+        { Export-HkzBeamReport -Path (Join-Path $dir 'beam.pdf') -ProcessId 1 } | Should -Throw '*beam_2.pdf*-Force*'
+    }
+
+    It 'keeps the parts with -Force when HomesKZ2 cannot write a new one' {
+        $dir = Join-Path $TestDrive 'split2'
+        $null = New-Item -ItemType Directory -Path $dir
+        Set-Content -LiteralPath (Join-Path $dir 'beam_2.pdf') -Value 'x'
+        { Export-HkzBeamReport -Path (Join-Path $dir 'beam.pdf') -Force -ProcessId 1 } | Should -Throw '*no main window*'
+        Get-Content -LiteralPath (Join-Path $dir 'beam_2.pdf') | Should -Be 'x'
+    }
+
+    It 'ignores the parts for 計算結果一覧表' {
+        $dir = Join-Path $TestDrive 'split3'
+        $null = New-Item -ItemType Directory -Path $dir
+        Set-Content -LiteralPath (Join-Path $dir 'list_2.pdf') -Value 'x'
+        { Export-HkzBeamReport -Path (Join-Path $dir 'list.pdf') -Report 計算結果一覧表 -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'finds the parts of a split PDF in order' {
+        $dir = Join-Path $TestDrive 'split4'
+        $null = New-Item -ItemType Directory -Path $dir
+        foreach ($n in @('beam.pdf', 'beam_1.pdf', 'beam_2.pdf', 'beam_10.pdf', 'beam_3.PDF', 'beam_x.pdf', 'beam_2.txt', 'other_2.pdf', 'beam_2_2.pdf')) { Set-Content -LiteralPath (Join-Path $dir $n) -Value 'x' }
+        $found = @(& $script:Module { param($p) Get-HkzSplitPdf $p } (Join-Path $dir 'beam.pdf'))
+        @($found | ForEach-Object { Split-Path $_ -Leaf }) | Should -Be @('beam_2.pdf', 'beam_3.PDF', 'beam_10.pdf')
+    }
+
+    It 'finds no parts of a single PDF' {
+        @(& $script:Module { param($p) Get-HkzSplitPdf $p } (Join-Path $TestDrive 'none.pdf')).Count | Should -Be 0
+    }
+
     It 'does not show the beam screen with a text button' {
         & $script:Module { $script:BeamScreen.Button } | Should -BeNullOrEmpty
     }

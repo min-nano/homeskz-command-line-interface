@@ -1602,17 +1602,32 @@ function Test-HkzOutputPath([string]$Path, [string]$Extension, [bool]$Force) {
     return $Path
 }
 
-# Deletes the old file at $Path once the save dialog $Dialog is shown (HomesKZ2
-# is about to write it, so an earlier failure keeps the old file). If it cannot
-# be deleted, cancels the dialog and throws.
-function Remove-HkzOldOutput([string]$Path, $Dialog) {
-    if (-not (Test-Path -LiteralPath $Path)) { return }
-    try { Remove-Item -LiteralPath $Path; Write-Verbose "removed the old $Path" }
-    catch {
-        $err = $_
-        try { $null = Invoke-HkzButton $Dialog 'キャンセル' } catch { Write-Verbose "could not cancel the save dialog: $_" }
-        throw $err
+# Deletes the old files at $Path once the save dialog $Dialog is shown (HomesKZ2
+# is about to write them, so an earlier failure keeps the old files). If one
+# cannot be deleted, cancels the dialog and throws.
+function Remove-HkzOldOutput([string[]]$Path, $Dialog) {
+    foreach ($p in $Path) {
+        if (-not (Test-Path -LiteralPath $p)) { continue }
+        try { Remove-Item -LiteralPath $p; Write-Verbose "removed the old $p" }
+        catch {
+            $err = $_
+            try { $null = Invoke-HkzButton $Dialog 'キャンセル' } catch { Write-Verbose "could not cancel the save dialog: $_" }
+            throw $err
+        }
     }
+}
+
+# The files <name>_N.pdf (N = 2, 3, ...) next to $Path (<name>.pdf), in the order
+# of N: the parts of a PDF that HomesKZ2 splits (梁せい計算書 of many pages).
+function Get-HkzSplitPdf([string]$Path) {
+    $dir = [System.IO.Path]::GetDirectoryName($Path)
+    $base = [System.IO.Path]::GetFileNameWithoutExtension($Path)
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }
+    $pattern = '^' + [regex]::Escape($base) + '_([0-9]+)\.pdf$'
+    @(Get-ChildItem -LiteralPath $dir -File | ForEach-Object {
+            $m = [regex]::Match($_.Name, $pattern, 'IgnoreCase')
+            if ($m.Success -and $m.Groups[1].Value.Length -le 9 -and [int]$m.Groups[1].Value -ge 2) { [pscustomobject]@{ N = [int]$m.Groups[1].Value; Path = $_.FullName } }
+        } | Sort-Object N | ForEach-Object Path)
 }
 
 # Whether the message $Text of HomesKZ2 names the file $Path on a line of its own.
@@ -1635,11 +1650,12 @@ function Test-HkzMessagePath([string]$Text, [string]$Path) {
 # message starting with $Done, which does not name the file, as 「一括印刷を完了
 # しました。」 of 梁せい計算書). Checks the file is a whole PDF. Returns the path and
 # the size. HomesKZ2 then opens the PDF in the default PDF viewer, which is
-# another app and is left as it is.
-function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '') {
+# another app and is left as it is. The files $Also (old parts of a split
+# output) are deleted with the old $Path.
+function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '', [string[]]$Also = @()) {
     $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds
     # ［キャンセル］ of the save dialog also closes the report window (Ver.5.16A).
-    Remove-HkzOldOutput $Path $save
+    Remove-HkzOldOutput (@($Path) + @($Also)) $save
     Set-HkzFileName $save $Path
     $null = Invoke-HkzButton $save '保存(&S)'
     Write-Verbose "writing $Path"
@@ -2610,10 +2626,14 @@ a PDF button: presses its ［Print］, chooses the printer 「Microsoft Print to
 (Windows), OK, gives $Path to 「印刷結果を名前を付けて保存」 and waits until the
 PDF is written (HomesKZ2 says nothing), then closes the preview.
 
-Returns the path and the size of the file.
+Returns the path and the size of the file. With many pages, HomesKZ2 splits
+計算書 into <name>.pdf, <name>_2.pdf, ... (462 pages: 408 and 59): Paths lists
+all the files it wrote, in order (Path is the first).
 
 .PARAMETER Path
-The absolute path of the .pdf file to write. Its folder must exist.
+The absolute path of the .pdf file to write. Its folder must exist. For
+計算書, the files <name>_N.pdf of an earlier split output are also there, and
+-Force replaces them too.
 
 .PARAMETER Report
 計算書 (the default) or 計算結果一覧表.
@@ -2622,7 +2642,8 @@ The absolute path of the .pdf file to write. Its folder must exist.
 For 計算書: 「すべて印刷」 instead of 「荷重負担図と計算表のみ印刷」 (about 1.5 times the pages).
 
 .PARAMETER Force
-Replace the file if it exists (it is deleted first). Without it, an existing file is an error.
+Replace the file if it exists (it is deleted first; for 計算書 also the files
+<name>_N.pdf of an earlier split output). Without it, an existing file is an error.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -2647,6 +2668,13 @@ function Export-HkzBeamReport {
     $ErrorActionPreference = 'Stop'
     $Path = Test-HkzOutputPath $Path '.pdf' $Force.IsPresent
     if ($All -and $Report -ne '計算書') { throw (New-Object System.ArgumentException '-All is for -Report 計算書 only.') }
+    # The parts of an earlier split 計算書 (<name>_2.pdf, ...) would be taken for
+    # this output's: replaced with -Force like $Path, else an error.
+    $oldParts = @()
+    if ($Report -eq '計算書') {
+        $oldParts = @(Get-HkzSplitPdf $Path)
+        foreach ($part in $oldParts) { $null = Test-HkzOutputPath $part '.pdf' $Force.IsPresent }
+    }
 
     $lock = Enter-HkzLock
     try {
@@ -2692,7 +2720,18 @@ function Export-HkzBeamReport {
                 } else { $unread = 0 }
                 Start-Sleep -Milliseconds 300
             }
-            Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。'
+            $result = Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。' $oldParts
+            # 「一括印刷を完了しました。」 comes after all the parts are written.
+            $parts = @(Get-HkzSplitPdf $Path)
+            foreach ($part in $parts) {
+                if ((Test-HkzPdfFile $part) -lt 0) { throw (New-HkzError "the file is not a complete PDF: $part") }
+                Write-Verbose "HomesKZ2 split the PDF: $part"
+            }
+            [pscustomobject]@{
+                Path   = $result.Path
+                Length = $result.Length
+                Paths  = @(@($result.Path) + $parts)
+            }
         } else {
             $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $menu '梁せい計算条件・計算結果一覧表' }).Hwnd
             # 「性能表示の壁の配置の判定画面が未確認のため、計算書にはプログラム認定番号は
@@ -2736,7 +2775,7 @@ function Export-HkzBeamReport {
             } finally {
                 if ([HomesKZ.Native]::IsWindow($preview.Hwnd)) { try { Close-HkzWindow $preview } catch { Write-Verbose "could not close the preview: $_" } }
             }
-            [pscustomobject]@{ Path = $Path; Length = $length }
+            [pscustomobject]@{ Path = $Path; Length = $length; Paths = @($Path) }
         }
     } finally { Exit-HkzLock $lock }
 }
