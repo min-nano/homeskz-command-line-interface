@@ -82,7 +82,10 @@ jobs:
     # いれば）でやり直す。コメントと判定は verdict ジョブが GITHUB_TOKEN（github-actions[bot]）の
     # 名義で付与する。
     #
-    # 下書きの間はレビューしない。
+    # 下書きの間はレビューしない。下書きか否かはイベントの内容ではなく、実行の時点の PR の状態で判断する
+    # （Decide what to review。verdict ジョブは status.sh の state）。push と「レビュー準備完了」への変更が
+    # 近い時刻に起きると、下書きの時点の push のイベントの実行が、ready_for_review の実行を concurrency で
+    # 停止して残るため。
     #
     # 何を行うかは前回の判定（scripts/review/status.sh の verdict・verdict_sha）で決定する:
     #
@@ -112,7 +115,6 @@ jobs:
     # レビューを行わない。verdict ジョブも同じ）。
     if: >-
       vars.ANTHROPIC_FEDERATION_RULE_ID != '' &&
-      github.event.pull_request.draft == false &&
       github.event.pull_request.user.type != 'Bot' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
@@ -294,7 +296,6 @@ jobs:
     if: >-
       !cancelled() &&
       vars.ANTHROPIC_FEDERATION_RULE_ID != '' &&
-      github.event.pull_request.draft == false &&
       github.event.pull_request.user.type != 'Bot' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
