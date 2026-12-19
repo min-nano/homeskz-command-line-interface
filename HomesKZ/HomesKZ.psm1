@@ -3601,7 +3601,9 @@ function Start-HkzColumnInput($Main, [int]$TimeoutSeconds) {
 
 # Ends 「柱 個別設定」: Esc, right clicks and ［柱の小径］ do not; opening the
 # window of ［ 柱 全体設定 (樹種,寸法)］ and cancelling it does (docs/survey-results.md 22).
-function Exit-HkzColumnInput($Main, [int]$TimeoutSeconds) {
+function Exit-HkzColumnInput($Main, [int]$TimeoutSeconds, [switch]$Quiet) {
+    # -Quiet: after another error, which a failure here must not hide.
+    if ($Quiet) { try { Exit-HkzColumnInput $Main $TimeoutSeconds } catch { Write-Verbose "could not end 柱 個別設定: $_" }; return }
     # A column window still open would take the press: cancel it first.
     foreach ($open in @(Get-HkzTopWindow -Title $script:ColumnTitle -ProcessId $Main.ProcessId | Where-Object { $_.Title -ceq $script:ColumnTitle })) { Stop-HkzInputDialog $open }
     $b = Find-HkzRetry { Get-HkzButtonLoose $Main '柱 全体設定 (樹種,寸法)' }
@@ -3702,7 +3704,7 @@ function Enter-HkzColumnInput([int]$ProcessId, [int]$Storey, [double]$X, [double
     # If starting fails after its button was pressed, end the input (as the
     # callers' finally would) so that HomesKZ2 is not left in it.
     try { Start-HkzColumnInput $main $TimeoutSeconds }
-    catch { $err = $_; try { Exit-HkzColumnInput $main $TimeoutSeconds } catch { Write-Verbose "could not end the input: $_" }; throw $err }
+    catch { $err = $_; Exit-HkzColumnInput $main $TimeoutSeconds -Quiet; throw $err }
     return @{ Main = $main; View = $view; Point = $point }
 }
 
@@ -3710,8 +3712,9 @@ function Enter-HkzColumnInput([int]$ProcessId, [int]$Storey, [double]$X, [double
 # 「柱 個別設定」 opens its window, which is cancelled (nothing changed).
 function Test-HkzColumnAt([int]$ProcessId, [int]$Storey, [double]$X, [double]$Y, [int]$TimeoutSeconds, [double]$Near = 0) {
     $c = Enter-HkzColumnInput $ProcessId $Storey $X $Y $TimeoutSeconds
+    $found = $false
     try {
-        # With $Near (grids), also the 4 points that far across and down.
+        # With $Near (grids), also the 8 points that far across, down and diagonally.
         $points = @(@{ X = $X; Y = $Y })
         if ($Near -gt 0) {
             foreach ($d in @(@(-1, 0), @(1, 0), @(0, -1), @(0, 1), @(-1, -1), @(1, -1), @(-1, 1), @(1, 1))) { $points += @{ X = $X + $d[0] * $Near; Y = $Y + $d[1] * $Near } }
@@ -3722,10 +3725,11 @@ function Test-HkzColumnAt([int]$ProcessId, [int]$Storey, [double]$X, [double]$Y,
             try { $p = Get-HkzPlanPoint $c.View $q.X $q.Y }
             catch { if ($q.X -eq $X -and $q.Y -eq $Y) { throw }; Write-Verbose "($($q.X), $($q.Y)) is not shown: $_"; continue }
             $dialog = Open-HkzColumnAt $c.View $p $TimeoutSeconds
-            if ($dialog) { Stop-HkzInputDialog $dialog; return $true }
+            if ($dialog) { Stop-HkzInputDialog $dialog; $found = $true; break }
         }
-        return $false
-    } finally { Exit-HkzColumnInput $c.Main $TimeoutSeconds }
+    } catch { $err = $_; Exit-HkzColumnInput $c.Main $TimeoutSeconds -Quiet; throw $err }
+    Exit-HkzColumnInput $c.Main $TimeoutSeconds
+    return $found
 }
 
 <#
@@ -3786,7 +3790,8 @@ function Get-HkzColumn {
             if (-not $dialog) { throw (New-Object System.ArgumentException "no column at grid ($GridX, $GridY) of storey $Storey") }
             try { $r = Read-HkzColumnDialog $dialog }
             finally { if ([HomesKZ.Native]::IsWindowVisible($dialog.Hwnd)) { Stop-HkzInputDialog $dialog } }
-        } finally { Exit-HkzColumnInput $c.Main $TimeoutSeconds }
+        } catch { $err = $_; Exit-HkzColumnInput $c.Main $TimeoutSeconds -Quiet; throw $err }
+        Exit-HkzColumnInput $c.Main $TimeoutSeconds
         [pscustomobject]@{
             Storey = $Storey; GridX = $GridX; GridY = $GridY
             Width = $r.Width; Depth = $r.Depth; Species = $r.Species; Material = $r.Material; Grade = $r.Grade
@@ -3876,7 +3881,8 @@ function Set-HkzColumnBuckling {
             if (-not $dialog) { throw (New-HkzError "the column at grid ($GridX, $GridY) did not open again to check the buckling length") }
             try { $after = Read-HkzColumnDialog $dialog }
             finally { if ([HomesKZ.Native]::IsWindowVisible($dialog.Hwnd)) { Stop-HkzInputDialog $dialog } }
-        } finally { Exit-HkzColumnInput $c.Main $TimeoutSeconds }
+        } catch { $err = $_; Exit-HkzColumnInput $c.Main $TimeoutSeconds -Quiet; throw $err }
+        Exit-HkzColumnInput $c.Main $TimeoutSeconds
         if ($useAuto -and $after.BucklingSource -cne '自動設定値') { throw (New-HkzError "the column at grid ($GridX, $GridY) does not use 自動設定値 after OK") }
         if (-not $useAuto -and ($after.BucklingSource -cne '手入力値' -or $after.ManualBuckling -ne $Length)) { throw (New-HkzError "the buckling length of the column at grid ($GridX, $GridY) reads $($after.ManualBuckling) ($($after.BucklingSource)) after OK, not $Length") }
         [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Buckling = $after.Buckling; BucklingSource = $after.BucklingSource }
@@ -4023,6 +4029,9 @@ function Remove-HkzAtticStorage {
         try {
             # The image before: taken once the drawing is idle and the same twice
             # (a repaint after ［削除］ would read as a change); without it, nothing is clicked.
+            # The mouse is moved to the point first, so that what HomesKZ2 draws
+            # for the hover alone is in the image before too.
+            [HomesKZ.Native]::PostMove($view.Hwnd, $point[0], $point[1])
             $before = Get-HkzStableImage $view.Hwnd
             if ($null -eq $before) { throw (New-HkzError "cannot read a steady image of the drawing ($([HomesKZ.Native]::LastImageError)); nothing was removed") }
             Send-HkzPlanClick $view $point
