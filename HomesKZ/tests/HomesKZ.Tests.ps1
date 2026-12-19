@@ -159,6 +159,45 @@ Describe 'folder tree of Save-HkzProject' {
         @{ names = @('DVD (D:)', 'sub'); index = 8 }
     ) {
         & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $script:Tree $names | Should -Be $index
+
+Describe 'input check of 許容応力度計算 (#21)' {
+    It 'reads the cell text <text>' -ForEach @(
+        @{ text = "68`r`n"; want = '68' }
+        @{ text = "耐力壁・準耐力壁等が入力されていません。`r`n"; want = '耐力壁・準耐力壁等が入力されていません。' }
+        @{ text = "`"火打構面の範囲が入力されていません。`r`n【柱・水平面】モードの「火打構面」ボタンから`"`r`n"; want = "火打構面の範囲が入力されていません。`r`n【柱・水平面】モードの「火打構面」ボタンから" }
+        @{ text = "`"a `"`"b`"`" c`"`r`n"; want = 'a "b" c' }
+    ) {
+        & $script:Module { param($t) ConvertFrom-HkzCellText $t } $text | Should -BeExactly $want
+    }
+
+    It 'writes one line for each item' {
+        $items = @(
+            [pscustomobject]@{ Number = 1; Text = '耐力壁・準耐力壁等が入力されていません。'; Place = '1階X方向／1階Y方向' }
+            [pscustomobject]@{ Number = 5; Text = "火打構面の範囲が入力されていません。`r`n【柱・水平面】モード"; Place = '1階' }
+            [pscustomobject]@{ Number = 10; Text = '屋根勾配が一致しません。'; Place = '' }
+        )
+        & $script:Module { param($i) Format-HkzCheckItem $i } $items | Should -Be @(
+            '1 耐力壁・準耐力壁等が入力されていません。（1階X方向／1階Y方向）'
+            '5 火打構面の範囲が入力されていません。 【柱・水平面】モード（1階）'
+            '10 屋根勾配が一致しません。'
+        )
+    }
+
+    It 'reads no table when there is no item' {
+        $r = & $script:Module { Read-HkzCheckItemList ([pscustomobject]@{ Hwnd = [IntPtr]::Zero; Title = 'x' }) 0 0 }
+        @($r.Errors).Count | Should -Be 0
+        @($r.Cautions).Count | Should -Be 0
+    }
+
+    It 'puts text on the clipboard and reads it back' {
+        $saved = [HomesKZ.Native]::ClipboardText()
+        if ($null -eq $saved) { Set-ItResult -Inconclusive -Because 'the clipboard cannot be opened here'; return }
+        try {
+            [HomesKZ.Native]::SetClipboardText('柱頭柱脚 "x"') | Should -BeTrue
+            [HomesKZ.Native]::ClipboardText() | Should -BeExactly '柱頭柱脚 "x"'
+            [HomesKZ.Native]::SetClipboardText('') | Should -BeTrue
+            [HomesKZ.Native]::ClipboardText() | Should -BeExactly ''
+        } finally { $null = [HomesKZ.Native]::SetClipboardText($saved) }
     }
 }
 

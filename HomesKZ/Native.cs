@@ -418,6 +418,81 @@ public static class Native {
         PostMessage(h, 0x0100, (IntPtr)vk, (IntPtr)1);
         PostMessage(h, 0x0101, (IntPtr)vk, (IntPtr)unchecked((int)0xC0000001));
     }
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] state);
+    [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] state);
+    // Ctrl+C posted to one window (a cell of a table that HomesKZ2 draws, such
+    // as those of 「許容応力度計算　入力不備チェック」, which copies the selected
+    // cell; docs/survey-results.md 26). The window reads Ctrl with GetKeyState,
+    // which posted keys do not change, so this thread joins the input of the
+    // window's thread (AttachThreadInput), sets Ctrl down in the keyboard state
+    // they then share, waits until the window has handled the keys (at most ms),
+    // and puts the state back. Nothing is sent to the desktop. False if the
+    // input could not be joined.
+    public static bool PostCopy(IntPtr h, int ms) {
+        uint pid; uint target = GetWindowThreadProcessId(h, out pid), me = GetCurrentThreadId();
+        if (target == 0 || !AttachThreadInput(me, target, true)) return false;
+        var old = new byte[256];
+        try {
+            GetKeyboardState(old);
+            var ctrl = (byte[])old.Clone(); ctrl[0x11] = 0x80; ctrl[0xA2] = 0x80;   // VK_CONTROL, VK_LCONTROL
+            SetKeyboardState(ctrl);
+            PostMessage(h, 0x0100, (IntPtr)0x11, (IntPtr)1);                        // WM_KEYDOWN Ctrl
+            PostMessage(h, 0x0100, (IntPtr)0x43, (IntPtr)1);                        // 'C'
+            PostMessage(h, 0x0101, (IntPtr)0x43, (IntPtr)unchecked((int)0xC0000001)); // WM_KEYUP
+            Idle(h, ms);
+            PostMessage(h, 0x0101, (IntPtr)0x11, (IntPtr)unchecked((int)0xC0000001));
+            Idle(h, ms);
+        } finally {
+            SetKeyboardState(old);
+            AttachThreadInput(me, target, false);
+        }
+        return true;
+    }
+    [DllImport("user32.dll", SetLastError=true)] static extern bool OpenClipboard(IntPtr owner);
+    [DllImport("user32.dll")] static extern bool CloseClipboard();
+    [DllImport("user32.dll")] static extern bool EmptyClipboard();
+    [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint format);
+    [DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint format, IntPtr mem);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr mem);
+    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr mem);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr mem);
+    static bool OpenClip() {
+        for (int i = 0; i < 20; i++) { if (OpenClipboard(IntPtr.Zero)) return true; System.Threading.Thread.Sleep(50); }
+        return false;
+    }
+    // The text on the clipboard (CF_UNICODETEXT): "" if none, null if the
+    // clipboard could not be opened.
+    public static string ClipboardText() {
+        if (!OpenClip()) return null;
+        try {
+            IntPtr m = GetClipboardData(13);
+            if (m == IntPtr.Zero) return "";
+            IntPtr p = GlobalLock(m);
+            if (p == IntPtr.Zero) return "";
+            try { return Marshal.PtrToStringUni(p) ?? ""; } finally { GlobalUnlock(m); }
+        } finally { CloseClipboard(); }
+    }
+    // Puts the text on the clipboard (empties it for null or ""). False if the
+    // clipboard could not be opened.
+    public static bool SetClipboardText(string text) {
+        if (!OpenClip()) return false;
+        try {
+            EmptyClipboard();
+            if (string.IsNullOrEmpty(text)) return true;
+            byte[] b = Encoding.Unicode.GetBytes(text + "\0");
+            IntPtr m = GlobalAlloc(0x0002, (UIntPtr)b.Length);                    // GMEM_MOVEABLE
+            if (m == IntPtr.Zero) return false;
+            IntPtr p = GlobalLock(m);
+            if (p == IntPtr.Zero) { GlobalFree(m); return false; }
+            Marshal.Copy(b, 0, p, b.Length);
+            GlobalUnlock(m);
+            if (SetClipboardData(13, m) == IntPtr.Zero) { GlobalFree(m); return false; }
+            return true;
+        } finally { CloseClipboard(); }
+    }
     // A turn of the mouse wheel on one window (WM_MOUSEWHEEL posted to it):
     // delta 120 per notch, negative to scroll down; the point is in screen coordinates.
     public static void PostWheel(IntPtr h, int delta, int screenX, int screenY) {

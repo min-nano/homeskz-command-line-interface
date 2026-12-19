@@ -946,6 +946,93 @@ function Read-HkzCountRightOf($Window, [string]$Head) {
 }
 
 
+# The text of one cell copied with Ctrl+C from a table of HomesKZ2: a cell with
+# a line feed comes in "…" (quotes doubled inside), and a line feed ends it
+# (the form for a spreadsheet; docs/survey-results.md 26).
+function ConvertFrom-HkzCellText([string]$Text) {
+    $t = $Text -replace '(\r?\n)+$', ''
+    if ($t.Length -ge 2 -and $t.StartsWith('"') -and $t.EndsWith('"')) { $t = $t.Substring(1, $t.Length - 2).Replace('""', '"') }
+    return $t
+}
+
+# The text of the selected cell of the table window $Grid: empties the
+# clipboard, posts Ctrl+C (Native.PostCopy) and reads the clipboard ("" if
+# nothing came within 1.5 s).
+function Read-HkzGridCell([IntPtr]$Grid) {
+    $null = [HomesKZ.Native]::SetClipboardText('')
+    if (-not [HomesKZ.Native]::PostCopy($Grid, 2000)) { throw (New-HkzError 'could not join the input of the table to copy its cell') }
+    $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        $t = [HomesKZ.Native]::ClipboardText()
+        if ($t) { return (ConvertFrom-HkzCellText $t) }
+        Start-Sleep -Milliseconds 100
+    }
+    return ''
+}
+
+# A key posted to the table window $Grid, then waits until it is handled.
+function Send-HkzGridKey([IntPtr]$Grid, [int]$Key, [int]$Times = 1) {
+    for ($i = 0; $i -lt $Times; $i++) { [HomesKZ.Native]::PostKey($Grid, $Key); $null = [HomesKZ.Native]::Idle($Grid, 2000) }
+}
+
+# The rows of a table of 「許容応力度計算　入力不備チェック」 (番号, 内容, 問題箇所 in
+# two columns), read cell by cell: clicks the first cell of the first row, then
+# copies each cell (Read-HkzGridCell) and moves with the arrow keys, $Count
+# rows. Stops early when a 番号 is not a number or does not change (the keys
+# did not move). Returns Number, Text, Place.
+function Read-HkzCheckTable([IntPtr]$Grid, [int]$Count) {
+    $rows = @()
+    if ($Count -le 0) { return $rows }
+    # A row is about 24 px high (28 with two lines) under a heading of about
+    # the same height: 36 px down is in the first row.
+    [HomesKZ.Native]::PostClick($Grid, 8, 36)
+    $null = [HomesKZ.Native]::Idle($Grid, 2000)
+    $last = $null
+    for ($r = 0; $r -lt $Count; $r++) {
+        if ($r -gt 0) { Send-HkzGridKey $Grid 0x28 }                     # VK_DOWN
+        $cells = @(Read-HkzGridCell $Grid)
+        if ($r -eq 0 -and $cells[0] -notmatch '^\d+$') {                 # the heading
+            Send-HkzGridKey $Grid 0x28
+            $cells = @(Read-HkzGridCell $Grid)
+        }
+        if ($cells[0] -notmatch '^\d+$' -or $cells[0] -ceq $last) { Write-Verbose "row $($r + 1): '$($cells[0])' is not a new 番号; stopped"; break }
+        $last = $cells[0]
+        for ($c = 1; $c -le 3; $c++) { Send-HkzGridKey $Grid 0x27; $cells += Read-HkzGridCell $Grid }   # VK_RIGHT
+        Send-HkzGridKey $Grid 0x25 3                                       # VK_LEFT: back to 番号
+        # 問題箇所 is two columns (the second may repeat the first or be empty).
+        $place = @($cells[2], $cells[3] | Where-Object { $_ } | Select-Object -Unique)
+        $rows += [pscustomobject]@{ Number = [int]$cells[0]; Text = $cells[1]; Place = ($place -join '／') }
+    }
+    return $rows
+}
+
+# The items of 【不備】 and 【注意】 of 「許容応力度計算　入力不備チェック」 $Check:
+# its two tables (the windows at least 600 x 80, from the top), read with
+# Read-HkzCheckTable. The text of the clipboard is put back after. A failure
+# to read is a warning, not an error (the counts are read apart): Errors and
+# Cautions are then empty.
+function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
+    $r = [pscustomobject]@{ Errors = @(); Cautions = @() }
+    if ($Errors -le 0 -and $Cautions -le 0) { return $r }
+    $saved = [HomesKZ.Native]::ClipboardText()
+    try {
+        $grids = @(Get-HkzChild $Check.Hwnd | Where-Object { $_.Visible -and $_.Rect[2] -ge 600 -and $_.Rect[3] -ge 80 } | Sort-Object { $_.Rect[1] })
+        if ($grids.Count -lt 2) { throw (New-HkzError "expected 2 tables in '$($Check.Title)', found $($grids.Count)") }
+        $r.Errors = @(Read-HkzCheckTable $grids[0].Hwnd $Errors)
+        $r.Cautions = @(Read-HkzCheckTable $grids[1].Hwnd $Cautions)
+    } catch {
+        Write-Warning "could not read the items of 入力不備チェック: $_"
+    } finally {
+        if ($null -ne $saved) { $null = [HomesKZ.Native]::SetClipboardText($saved) }
+    }
+    return $r
+}
+
+# One line of each item: 「番号 内容（問題箇所）」.
+function Format-HkzCheckItem($Items) {
+    @($Items | ForEach-Object { ('{0} {1}' -f $_.Number, ($_.Text -replace '\s*\r?\n\s*', ' ')) + $(if ($_.Place) { "（$($_.Place)）" } else { '' }) })
+}
+
 # ---------------------------------------------------------------- drawings (#24, #26)
 
 # The drawings of the CAD input and 伏図 screens are drawn by HomesKZ2 itself:
@@ -2962,8 +3049,10 @@ Runs 許容応力度計算 and reads the counts of its result list.
 .DESCRIPTION
 Shows the input screen 許容応力度計算 (from the menu screen) and presses
 ［計算実行］. In 「許容応力度計算　入力不備チェック」, reads the numbers of 【不備】
-(input errors) and 【注意】 (cautions). With input errors, closes it and throws
-with their number (which errors they are cannot be read: the table is drawn).
+(input errors) and 【注意】 (cautions), and the items of its two tables: each
+cell is selected and copied with Ctrl+C (the tables are drawn and expose no
+text), so the text of the clipboard is replaced while it runs and put back
+after. With input errors, closes it and throws with their number and items.
 
 The calculation needs 「設計者にて注意項目を確認済」 (the designer has checked the
 cautions) on when there are cautions. That is the designer's judgement: when it
@@ -2972,6 +3061,7 @@ is off, the command throws, unless -CautionsChecked is given, which turns it on.
 Then ［再計算］: answers いいえ to each 「…該当箇所を確認しますか？」, closes 「検定結果」,
 and reads the counts of 「検定結果一覧」: all the checks, those that are NG, and
 those over the ratio of its list (0.90 by default). NG 0 means every check is OK.
+Returns also the items of 【注意】 (CautionItems: Number, Text, Place).
 
 .PARAMETER CautionsChecked
 Turn on 「設計者にて注意項目を確認済」: you have checked the cautions (【注意】).
@@ -3001,15 +3091,17 @@ function Invoke-HkzAllowableStressCalc {
         $counts = Find-HkzRetry { @((Read-HkzCountRightOf $check '【不備】'), (Read-HkzCountRightOf $check '【注意】')) }
         $errors = $counts[0]; $cautions = $counts[1]
         Write-Verbose "不備 $errors, 注意 $cautions"
+        $items = Read-HkzCheckItemList $check $errors $cautions
+        $lines = { param($head, $list) if (@($list).Count -gt 0) { "`n$head`n  " + ((Format-HkzCheckItem $list) -join "`n  ") } else { '' } }
         if ($errors -gt 0) {
             Close-HkzWindow $check
-            throw (New-HkzError "許容応力度計算 has $errors input errors (【不備】) and $cautions cautions (【注意】); HomesKZ2 does not calculate until the errors are solved")
+            throw (New-HkzError ("許容応力度計算 has $errors input errors (【不備】) and $cautions cautions (【注意】); HomesKZ2 does not calculate until the errors are solved" + (& $lines '【不備】' $items.Errors) + (& $lines '【注意】' $items.Cautions)))
         }
         $confirmed = '設計者にて注意項目を確認済'
         if ($cautions -gt 0 -and -not (Test-HkzOn $check $confirmed)) {
             if (-not $CautionsChecked) {
                 Close-HkzWindow $check
-                throw (New-HkzError "there are $cautions cautions (【注意】) and '$confirmed' is off: check them, then turn it on or give -CautionsChecked")
+                throw (New-HkzError ("there are $cautions cautions (【注意】) and '$confirmed' is off: check them, then turn it on or give -CautionsChecked" + (& $lines '【注意】' $items.Cautions)))
             }
             $null = Invoke-HkzButton $check $confirmed
             Start-Sleep -Milliseconds 300
@@ -3055,12 +3147,13 @@ function Invoke-HkzAllowableStressCalc {
         $list = Get-HkzButtonLoose $main '検定結果一覧'
         $r = Read-HkzResultList $list.Hwnd $procId $TimeoutSeconds
         [pscustomobject]@{
-            Errors    = $errors
-            Cautions  = $cautions
-            Total     = $r.Total
-            NG        = $r.NG
-            OverRatio = $r.OverRatio
-            Title     = $main.Title
+            Errors       = $errors
+            Cautions     = $cautions
+            CautionItems = $items.Cautions
+            Total        = $r.Total
+            NG           = $r.NG
+            OverRatio    = $r.OverRatio
+            Title        = $main.Title
         }
     } finally { Exit-HkzLock $lock }
 }
