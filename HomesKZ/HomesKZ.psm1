@@ -95,6 +95,9 @@ function Test-HkzTextHas([string]$Text, [string]$Key) { return ($Text -replace '
 function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$TimeoutSeconds = 60, [string[]]$StopOn = @(), [hashtable]$Answer = @{}, [hashtable]$Decline = @{}, [switch]$FailOnMessage) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $seen = @{}   # message window -> turns seen in a row (-FailOnMessage)
+    # The texts answered by $Answer, one per window, for the caller.
+    $script:WaitAnswered = @()
+    $answeredBy = @{}
     do {
         foreach ($w in @(Get-HkzTopWindow -Title $Title -ProcessId $ProcessId)) {
             if (-not $Label) { return $w }
@@ -113,7 +116,10 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
                 foreach ($t in $Answer.Keys) {
                     if ((Test-HkzTextHas $text $t) -and $buttons -ccontains $Answer[$t]) {
                         Write-Verbose "$($text.Trim()) -> $($Answer[$t])"
-                        try { $null = Invoke-HkzButton $w $Answer[$t] } catch { Write-Verbose "could not answer: $_" }
+                        try {
+                            $null = Invoke-HkzButton $w $Answer[$t]
+                            if (-not $answeredBy.ContainsKey([string]$w.Hwnd)) { $answeredBy[[string]$w.Hwnd] = $true; $script:WaitAnswered += $text.Trim() }
+                        } catch { Write-Verbose "could not answer: $_" }
                         break
                     }
                 }
@@ -1622,23 +1628,8 @@ function Invoke-HkzCalc {
         # after its OK (Ver.5.20, 実機確認 PR 44), and can come again on top
         # of the table: answered while waiting for the table and 1.5 s after.
         $wall = @{ $script:WallNotice = 'OK' }
-        $notices = @()
-        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-        $turns = @{}      # other message -> turns seen (its text can come late)
-        $answered = @{}   # notice window -> when answered (one being closed is still listed)
-        while ([DateTime]::UtcNow -lt $deadline -and @(Get-HkzTopWindow -Title $calc.Table -ProcessId $main.ProcessId).Count -eq 0) {
-            if (-not (Get-Process -Id $main.ProcessId -ErrorAction SilentlyContinue)) { throw (New-HkzError "HomesKZ2 (process $($main.ProcessId)) exited") }
-            foreach ($m in @(Get-HkzMessage $main.ProcessId)) {
-                if ($answered.ContainsKey($m.Hwnd) -and ([DateTime]::UtcNow - $answered[$m.Hwnd]).TotalSeconds -lt 2) { continue }
-                $t = Resolve-HkzNotice $m $wall
-                if ($null -ne $t) { $notices += $t; $answered[$m.Hwnd] = [DateTime]::UtcNow; continue }
-                # Another message that stays 1.5 s: HomesKZ2's answer instead of the table.
-                $turns[$m.Hwnd] = 1 + $(if ($turns.ContainsKey($m.Hwnd)) { $turns[$m.Hwnd] } else { 0 })
-                if ($turns[$m.Hwnd] -ge 6) { Close-HkzMessage $m; throw (New-HkzError "HomesKZ2 says: $($m.Text)") }
-            }
-            Start-Sleep -Milliseconds 250
-        }
-        $table = Wait-HkzWindow -Title $calc.Table -ProcessId $main.ProcessId -TimeoutSeconds ([Math]::Max(1, [int]($deadline - [DateTime]::UtcNow).TotalSeconds))
+        $table = Wait-HkzWindow -Title $calc.Table -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds -Answer $wall -FailOnMessage
+        $notices = @($script:WaitAnswered)
         $title = $table.Title
         $notices += @(Close-HkzNotice $main.ProcessId $wall 1500)
         # 「柱の小径判定表」 names the method it judged by (「検討方法：③ 柱の負担面積 …」).
@@ -1713,10 +1704,11 @@ function Test-HkzMessagePath([string]$Text, [string]$Path) {
 # the size. HomesKZ2 then opens the PDF in the default PDF viewer, which is
 # another app and is left as it is.
 function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '') {
-    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds
     # The notice of 1/2 of 壁量 NG data comes with the save dialog of the
-    # permit reports (#12): answer it before the file name is given.
-    $null = Close-HkzNotice $ProcId $script:ReportNotices 1000
+    # permit reports (#12): answered while waiting for it, and after it
+    # before the file name is given.
+    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds -Answer $script:ReportNotices
+    $null = Close-HkzNotice $ProcId $script:ReportNotices 1500
     # ［キャンセル］ of the save dialog also closes the report window (Ver.5.16A).
     Remove-HkzOldOutput $Path $save
     Set-HkzFileName $save $Path
@@ -1733,12 +1725,7 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
         $msg = @(Get-HkzMessage $ProcId -IncludeRepeated:([bool]$Done))
         if ($msg.Count -eq 0) { continue }
         $text = $msg[0].Text
-        if ($null -ne (Resolve-HkzNotice $msg[0] $script:ReportNotices)) {
-            # Also after 保存; if it held the save dialog up, 保存 again.
-            Start-Sleep -Milliseconds 500
-            if ([HomesKZ.Native]::IsWindow($save.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($save.Hwnd)) { Write-Verbose 'the save dialog is still open: 保存 again'; $null = Invoke-HkzButton $save '保存(&S)' }
-            continue
-        }
+        if ($null -ne (Resolve-HkzNotice $msg[0] $script:ReportNotices)) { continue }   # also after 保存
         # Its text or buttons can come a moment after its window, or a press can
         # fail: 3 turns (1.5 s) before it is taken as it is.
         $turns[$msg[0].Hwnd] = 1 + $(if ($turns.ContainsKey($msg[0].Hwnd)) { $turns[$msg[0].Hwnd] } else { 0 })
