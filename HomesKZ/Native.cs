@@ -331,10 +331,13 @@ public static class Native {
             GetKeyboardState(old);
             var ctrl = (byte[])old.Clone(); ctrl[0x11] = 0x80; ctrl[0xA2] = 0x80;   // VK_CONTROL, VK_LCONTROL
             SetKeyboardState(ctrl);
-            SendMessage(h, 0x0100, (IntPtr)0x11, (IntPtr)1);                        // WM_KEYDOWN Ctrl
-            SendMessage(h, 0x0100, (IntPtr)0x43, (IntPtr)1);                        // 'C'
-            SendMessage(h, 0x0101, (IntPtr)0x43, (IntPtr)unchecked((int)0xC0000001)); // WM_KEYUP
-            SendMessage(h, 0x0101, (IntPtr)0x11, (IntPtr)unchecked((int)0xC0000001));
+            // Each with a timeout (SMTO_ABORTIFHUNG): a busy HomesKZ2 does not hold this thread.
+            IntPtr r; bool ok = true;
+            ok &= SendMessageTimeout(h, 0x0100, (IntPtr)0x11, null, 0x0002, (uint)ms, out r) != IntPtr.Zero;   // WM_KEYDOWN Ctrl
+            ok &= ok && SendMessageTimeout(h, 0x0100, (IntPtr)0x43, null, 0x0002, (uint)ms, out r) != IntPtr.Zero;   // 'C'
+            SendMessageTimeout(h, 0x0101, (IntPtr)0x43, null, 0x0002, (uint)ms, out r);                          // WM_KEYUP
+            SendMessageTimeout(h, 0x0101, (IntPtr)0x11, null, 0x0002, (uint)ms, out r);
+            if (!ok) return false;
             Idle(h, ms);
         } finally {
             SetKeyboardState(old);
@@ -357,6 +360,9 @@ public static class Native {
     }
     // The text on the clipboard (CF_UNICODETEXT): "" if none, null if the
     // clipboard could not be opened.
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+    // The number that changes with each change of the clipboard.
+    public static uint ClipSeq() { return GetClipboardSequenceNumber(); }
     public static string ClipboardText() {
         if (!OpenClip()) return null;
         try {

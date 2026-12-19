@@ -906,10 +906,12 @@ function ConvertFrom-HkzCellText([string]$Text) {
 function Read-HkzGridCell([IntPtr]$Grid) {
     for ($try = 0; $try -lt 2; $try++) {
         $null = [HomesKZ.Native]::SetClipboardText('')
-        if (-not [HomesKZ.Native]::SendCopy($Grid, 2000)) { throw (New-HkzError 'could not join the input of the table to copy its cell') }
+        # Only text put there after the copy (not left from the cell before).
+        $seq = [HomesKZ.Native]::ClipSeq()
+        if (-not [HomesKZ.Native]::SendCopy($Grid, 2000)) { throw (New-HkzError 'could not copy a cell of the table (joining its input, or the keys, failed)') }
         $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
         while ([DateTime]::UtcNow -lt $deadline) {
-            $t = [HomesKZ.Native]::ClipboardText()
+            $t = if ([HomesKZ.Native]::ClipSeq() -ne $seq) { [HomesKZ.Native]::ClipboardText() } else { $null }
             if ($t) { return (ConvertFrom-HkzCellText $t) }
             Start-Sleep -Milliseconds 100
         }
@@ -944,22 +946,28 @@ function Read-HkzCheckTable([IntPtr]$Grid, [int]$Count) {
     # the same height: 36 px down is in the first row.
     [HomesKZ.Native]::PostClick($Grid, 8, 36)
     $null = [HomesKZ.Native]::Idle($Grid, 2000)
-    $last = $null
-    for ($r = 0; $r -lt $Count; $r++) {
-        if ($r -gt 0) { Send-HkzGridKey $Grid 0x28 }                     # VK_DOWN
+    $last = $null   # the cells of the row before (番号 alone can repeat: one item, two places)
+    $readRow = {
         $cells = @(Read-HkzGridCell $Grid)
-        if ($r -eq 0 -and $cells[0] -notmatch '^\d+$') {                 # the heading
-            Send-HkzGridKey $Grid 0x28
-            $cells = @(Read-HkzGridCell $Grid)
-        }
-        for ($again = 0; $again -lt 3 -and $null -ne $last -and $cells[0] -ceq $last; $again++) {
-            Start-Sleep -Milliseconds 200
-            $cells = @(Read-HkzGridCell $Grid)
-        }
-        if ($cells[0] -notmatch '^\d+$' -or $cells[0] -ceq $last) { Write-Verbose "row $($r + 1): '$($cells[0])' is not a new 番号; stopped"; break }
-        $last = $cells[0]
         for ($c = 1; $c -le 3; $c++) { Send-HkzGridKey $Grid 0x27; $cells += Read-HkzGridCell $Grid }   # VK_RIGHT
         Send-HkzGridKey $Grid 0x25 3                                       # VK_LEFT: back to 番号
+        , $cells
+    }
+    for ($r = 0; $r -lt $Count; $r++) {
+        if ($r -gt 0) { Send-HkzGridKey $Grid 0x28 }                     # VK_DOWN
+        if ($r -eq 0) {
+            # The heading: a text that is not a number (an empty read is read again).
+            $first = Read-HkzGridCell $Grid
+            for ($again = 0; $again -lt 2 -and -not $first; $again++) { Start-Sleep -Milliseconds 200; $first = Read-HkzGridCell $Grid }
+            if ($first -and $first -notmatch '^\d+$') { Send-HkzGridKey $Grid 0x28 }
+        }
+        $cells = & $readRow
+        for ($again = 0; $again -lt 3 -and $null -ne $last -and ($cells -join "`t") -ceq ($last -join "`t"); $again++) {
+            Start-Sleep -Milliseconds 200
+            $cells = & $readRow
+        }
+        if ($cells[0] -notmatch '^\d+$' -or ($null -ne $last -and ($cells -join "`t") -ceq ($last -join "`t"))) { Write-Verbose "row $($r + 1): '$($cells[0])' is not a new row; stopped"; break }
+        $last = $cells
         # 問題箇所 is two columns (the second may repeat the first or be empty).
         $place = @($cells[2], $cells[3] | ForEach-Object { Format-HkzCellLine $_ } | Where-Object { $_ } | Select-Object -Unique)
         $rows += [pscustomobject]@{ Number = [int]$cells[0]; Text = $cells[1]; Place = ($place -join '／') }
