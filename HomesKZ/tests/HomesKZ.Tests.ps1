@@ -431,6 +431,17 @@ Describe 'Open-HkzProject' {
         { Open-HkzProject -Path $script:Existing -Exe 'C:\no\such\HomesKZ2.exe' } | Should -Throw '*HomesKZ2.exe not found*'
     }
 
+    It 'tells why it cannot run outside a desktop: <why>' -ForEach @(
+        @{ why = 'not interactive'; interactive = $false; session = 1; like = '*not interactive*' }
+        @{ why = 'session 0'; interactive = $true; session = 0; like = '*session 0*' }
+    ) {
+        & $script:Module { param($i, $s) Test-HkzDesktop $i $s } $interactive $session | Should -BeLike $like
+    }
+
+    It 'runs on the desktop of a signed-in user' {
+        & $script:Module { Test-HkzDesktop $true 1 } | Should -BeNullOrEmpty
+    }
+
     It 'starts HomesKZ2 with exactly "<exe>" "<path>" and no trailing space' {
         $si = & $script:Module { New-HkzStartInfo 'C:\HomesKZ\HomesKZ2.exe' 'C:\work\a b.HK5' }
         $si.FileName | Should -Be 'C:\HomesKZ\HomesKZ2.exe'
@@ -519,6 +530,20 @@ Describe 'messages' {
         & $script:Module { Close-HkzMessage ([pscustomobject]@{ Hwnd = [IntPtr]100; Title = 'ホームズ君' }) }
         @($script:Pressed) | Should -Be @('100 OK')
         Should -Invoke -ModuleName HomesKZ Get-HkzMessage -Times 0 -Exactly
+    }
+
+    It 'takes a message box titled like the main window for a message, not for the main window' {
+        Mock -ModuleName HomesKZ Get-HkzTopWindow {
+            [pscustomobject]@{ Hwnd = [IntPtr]5; Title = 'ホームズ君「構造EX」 Ver5.20 - 物件'; ProcessId = 1 }
+            [pscustomobject]@{ Hwnd = [IntPtr]6; Title = 'ホームズ君「構造EX」 Ver5.20'; ProcessId = 1 }
+        }
+        Mock -ModuleName HomesKZ Test-HkzDialogClass { [int]$Hwnd -eq 6 }
+        Mock -ModuleName HomesKZ Get-HkzChild {
+            [pscustomobject]@{ Visible = $true; Class = 'Static'; Enabled = $true; Text = '条件が未設定です。' }
+            [pscustomobject]@{ Visible = $true; Class = 'Button'; Enabled = $true; Text = 'OK' }
+        }
+        [int](& $script:Module { Get-HkzMainWindow }).Hwnd | Should -Be 5
+        @(& $script:Module { Get-HkzMessage 1 } | ForEach-Object { [int]$_.Hwnd }) | Should -Be @(6)
     }
 
     It 'closes and leaves out 一括印刷を完了しました left from before, unless asked for it' {

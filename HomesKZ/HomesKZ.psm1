@@ -61,11 +61,34 @@ function Get-HkzTopWindow([string]$Title, [int]$ProcessId) {
     }
 }
 
+# Whether the window $Hwnd is a dialog box of Windows (class #32770), such as
+# a message box.
+function Test-HkzDialogClass([IntPtr]$Hwnd) { return ([HomesKZ.Native]::Cls($Hwnd) -ceq '#32770') }
+
 # The main window of HomesKZ2 (title 「ホームズ君「構造EX」 Ver…」), of process
 # $ProcessId if given. Throws if there is none or, without $ProcessId, more than one.
+# Why this PowerShell cannot show HomesKZ2 to operate it, or $null: HomesKZ2
+# needs the desktop of a signed-in user. Started by a scheduled task that runs
+# whether the user is signed in or not (session 0, not interactive), it exits
+# at once (Ver.5.20, docs/survey-results.md 32). The values are those of this
+# process unless given (for the tests).
+function Test-HkzDesktop([object]$Interactive = $null, [object]$Session = $null) {
+    if ($null -eq $Interactive) { $Interactive = [Environment]::UserInteractive }
+    if ($null -eq $Session) { $Session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId }
+    if (-not $Interactive) { return 'this PowerShell is not interactive (a service, or a scheduled task that runs whether the user is signed in or not)' }
+    if ([int]$Session -eq 0) { return 'this PowerShell runs in session 0 (of the services), which has no desktop' }
+    return $null
+}
+
 function Get-HkzMainWindow([int]$ProcessId) {
-    $m = @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title.StartsWith('ホームズ君「構造EX」 Ver', [StringComparison]::Ordinal) })
-    if ($m.Count -eq 0) { throw (New-HkzError 'HomesKZ2 is not running (no main window); open a project first (Open-HkzProject)') }
+    # Not a message box (#32770) with the same title (Ver.5.20: 「壁量計算や柱の
+    # 小径判定のための条件が未設定です。…」 is titled 「ホームズ君「構造EX」 Ver5.20」).
+    $m = @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title.StartsWith('ホームズ君「構造EX」 Ver', [StringComparison]::Ordinal) -and -not (Test-HkzDialogClass $_.Hwnd) })
+    if ($m.Count -eq 0) {
+        $why = Test-HkzDesktop
+        $more = if ($why) { "; $why, so it cannot see the windows of HomesKZ2: run it on the desktop of the signed-in user" } else { '' }
+        throw (New-HkzError "HomesKZ2 is not running (no main window); open a project first (Open-HkzProject)$more")
+    }
     if ($m.Count -gt 1) { throw (New-HkzError "$($m.Count) HomesKZ2 main windows; give -ProcessId") }
     return $m[0]
 }
@@ -95,6 +118,18 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $seen = @{}   # message window -> turns seen in a row (-FailOnMessage)
     do {
+        # A window of HomesKZ2 with a label that contains one of $StopOn: throw
+        # with its text at once, leaving it for the user to answer. Looked at
+        # before the window waited for: that can be there behind it (「ようこそ」
+        # behind the question of restoring, Ver.5.20).
+        if ($StopOn.Count -gt 0) {
+            foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId)) {
+                $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ') -replace '\s+', ' '
+                foreach ($t in $StopOn) {
+                    if ($text.Contains($t)) { throw (New-HkzError "HomesKZ2 asks '$($text.Trim())' ('$($w.Title)'); answer it on the screen, then run the command again") }
+                }
+            }
+        }
         foreach ($w in @(Get-HkzTopWindow -Title $Title -ProcessId $ProcessId)) {
             if (-not $Label) { return $w }
             if (@(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.StartsWith($Label, [StringComparison]::Ordinal) }).Count -gt 0) { return $w }
@@ -144,16 +179,6 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
                 }
             }
             $seen = $now
-        }
-        # A window of HomesKZ2 with a label that contains one of $StopOn: throw
-        # with its text at once, leaving it for the user to answer.
-        if ($StopOn.Count -gt 0) {
-            foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId)) {
-                $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ') -replace '\s+', ' '
-                foreach ($t in $StopOn) {
-                    if ($text.Contains($t)) { throw (New-HkzError "HomesKZ2 asks '$($text.Trim())' ('$($w.Title)'); answer it on the screen, then run the command again") }
-                }
-            }
         }
         if ($ProcessId -and -not (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)) {
             throw (New-HkzError "HomesKZ2 (process $ProcessId) exited")
@@ -505,7 +530,11 @@ $script:PassingNotices = @('構造EXVer.5.11より、『グレー本2025年版�
 # the button OK only is closed and left out, so that a command does not take
 # one left from an earlier command for its own message, unless -IncludeRepeated.
 function Get-HkzMessage([int]$ProcessId, [switch]$IncludeRepeated) {
-    foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title -ceq 'ホームズ君「構造EX」' -or $_.Title -ceq 'ホームズ君' })) {
+    $boxes = @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object {
+            $_.Title -ceq 'ホームズ君「構造EX」' -or $_.Title -ceq 'ホームズ君' -or
+            ($_.Title.StartsWith('ホームズ君「構造EX」 Ver', [StringComparison]::Ordinal) -and (Test-HkzDialogClass $_.Hwnd))
+        })
+    foreach ($w in $boxes) {
         $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
         $flatText = $text -replace '\s', ''   # line breaks ignored
         $passing = @($script:PassingNotices | Where-Object { $flatText.Contains($_) }).Count -gt 0
@@ -1675,6 +1704,9 @@ function Open-HkzProject {
     if ([System.IO.Path]::GetExtension($Path) -ine '.hk5') { throw (New-Object System.ArgumentException 'Path must be a .HK5 file.') }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-Object System.ArgumentException "No such file: $Path") }
     if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw (New-HkzError "HomesKZ2.exe not found: $Exe") }
+    # Outside the desktop of a signed-in user, HomesKZ2 exits at once (#13).
+    $why = Test-HkzDesktop
+    if ($why) { throw (New-HkzError "HomesKZ2 needs the desktop of the signed-in user: $why. Run the command in that user's desktop session (docs/tools.md).") }
 
     $lock = Enter-HkzLock
     try {
@@ -1688,7 +1720,7 @@ function Open-HkzProject {
         $null = Invoke-HkzButtonAt $welcome -PanelWidth 974 -PanelHeight 83 -Width 190
         Write-Verbose 'pressed ［起動］'
 
-        $done = Wait-HkzWindow -Label 'データを開きました。' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds
+        $done = Wait-HkzWindow -Label 'データを開きました。' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds -StopOn @('復元しますか')
         $null = Invoke-HkzButton $done 'OK'
         Write-Verbose 'closed 「データを開きました。」'
         # Data of Ver.5.10x or older: the notice of グレー本2025年版 comes about 0.1 s
