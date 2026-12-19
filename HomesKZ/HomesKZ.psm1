@@ -1634,7 +1634,7 @@ function Invoke-HkzCalc {
         # after its OK (Ver.5.20, 実機確認 PR 44), and can come again on top
         # of the table: answered while waiting for the table and 1.5 s after.
         $wall = @{ $script:WallNotice = 'OK' }
-        $table = Wait-HkzWindow -Title $calc.Table -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds -Answer $wall -FailOnMessage
+        $table = Wait-HkzWindow -Title $calc.Table -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds -Answer $wall
         $notices = @($script:WaitAnswered)
         $title = $table.Title
         $notices += @(Close-HkzNotice $main.ProcessId $wall 1500)
@@ -1749,6 +1749,8 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
             $answered[$msg[0].Hwnd] = [DateTime]::UtcNow
             continue
         }
+        # The notice whose OK could not be pressed yet: again on the next turn.
+        if (Test-HkzTextHas $text $script:WallNotice) { continue }
         # Its text or buttons can come a moment after its window, or a press can
         # fail: 3 turns (1.5 s) before it is taken as it is.
         $turns[$msg[0].Hwnd] = 1 + $(if ($turns.ContainsKey($msg[0].Hwnd)) { $turns[$msg[0].Hwnd] } else { 0 })
