@@ -598,6 +598,20 @@ function Set-HkzFileName($Window, [string]$Path) {
 
 # Shows the menu screen of the main window (the first screen after a project is
 # opened): from an input screen with ［メニュー］. Returns the main window.
+# 「基礎の構造計算について、入力不備または注意事項があります。表示しますか？」
+# (Ver.5.20, entering 耐震等級 after 許容応力度計算, and leaving it): only whether
+# to show them. Answers いいえ on message $Message, the text told; returns
+# whether it was that question.
+function Resolve-HkzFoundationQuestion($Message) {
+    $flat = $Message.Text -replace '\s+', ''
+    if (-not $flat.Contains('基礎の構造計算について、入力不備または注意事項があります。表示しますか')) { return $false }
+    $no = @(Get-HkzChild $Message.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -in @('いいえ(&N)', 'いいえ') })
+    if ($no.Count -eq 0) { return $false }
+    Write-Warning "HomesKZ2 says: $($Message.Text) -> $($no[0].Text)"
+    try { $null = Invoke-HkzPress $no[0].Hwnd } catch { Write-Verbose "could not answer: $_" }
+    return $true
+}
+
 function Enter-HkzMenuScreen($Main, [int]$TimeoutSeconds) {
     Clear-HkzStaleMessage $Main.ProcessId
     $hasMenuButton = { param($w) @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq 'メニュー' }).Count -gt 0 }
@@ -606,6 +620,7 @@ function Enter-HkzMenuScreen($Main, [int]$TimeoutSeconds) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 500
+        foreach ($m in @(Get-HkzMessage $Main.ProcessId)) { $null = Resolve-HkzFoundationQuestion $m }   # leaving 耐震等級
         $main = Get-HkzMainWindow $Main.ProcessId
         if (-not (& $hasMenuButton $main)) { return $main }
     }
@@ -742,6 +757,7 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
         # From the press (less the time the screen Via took: one timeout in all).
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
         if ($null -ne $viaStarted) { $deadline = $deadline - ([DateTime]::UtcNow - $viaStarted) }
+        if ($deadline -lt [DateTime]::UtcNow.AddSeconds(5)) { $deadline = [DateTime]::UtcNow.AddSeconds(5) }   # 5 s at least
         while ($true) {
             if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the screen of $($Calc.Name) did not open within $TimeoutSeconds s") }
             Start-Sleep -Milliseconds 500
@@ -761,16 +777,7 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                     try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
                     continue
                 }
-                # 「基礎の構造計算について、入力不備または注意事項があります。表示しますか？」
-                # (Ver.5.20, entering 耐震等級 after 許容応力度計算, and leaving it): only
-                # whether to show them; いいえ goes on to the screen, the text told.
-                $no = @($buttons | Where-Object { $_ -in @('いいえ(&N)', 'いいえ') })
-                $flat = $msg[0].Text -replace '\s+', ''
-                if ($flat.Contains('基礎の構造計算について、入力不備または注意事項があります。表示しますか') -and $no.Count -gt 0) {
-                    Write-Warning "HomesKZ2 says: $($msg[0].Text) -> $($no[0])"
-                    try { $null = Invoke-HkzButton $msg[0] $no[0] } catch { Write-Verbose "could not answer: $_" }
-                    continue
-                }
+                if (Resolve-HkzFoundationQuestion $msg[0]) { continue }
                 Close-HkzMessage $msg[0]
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
