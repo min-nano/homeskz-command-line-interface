@@ -1662,8 +1662,10 @@ function Test-HkzMessagePath([string]$Text, [string]$Path) {
 # しました。」 of 梁せい計算書). Checks the file is a whole PDF. Returns the path and
 # the size. HomesKZ2 then opens the PDF in the default PDF viewer, which is
 # another app and is left as it is. The files $Also (old parts of a split
-# output) are deleted with the old $Path.
-function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '', [string[]]$Also = @()) {
+# output) are deleted with the old $Path. A message (with only OK) that starts
+# with one of $Notices is closed and the wait goes on. With $Done, returns
+# also its text (Text).
+function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '', [string[]]$Also = @(), [string[]]$Notices = @()) {
     $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds
     # ［キャンセル］ of the save dialog also closes the report window (Ver.5.16A).
     Remove-HkzOldOutput (@($Path) + @($Also)) $save
@@ -1678,6 +1680,7 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
 
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $sawDone = $false   # $Done came before the PDF was whole
+    $doneText = ''
     while ($true) {
         if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the PDF was not written within $TimeoutSeconds s") }
         Start-Sleep -Milliseconds 500
@@ -1685,13 +1688,17 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
         $msg = @(Get-HkzMessage $ProcId -IncludeRepeated:([bool]$Done))
         if ($msg.Count -eq 0) { continue }
         $text = $msg[0].Text
+        $buttons = @(Get-HkzChild $msg[0].Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
+        $notice = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK' -and @($Notices | Where-Object { $_ -and $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0
         Close-HkzMessage $msg[0]
+        if ($notice) { Write-Verbose "notice while writing: $text"; continue }
         if ($Done) {
             if (-not $text.StartsWith($Done, [StringComparison]::Ordinal)) { throw (New-HkzError "HomesKZ2 says: $text") }
             # $Done does not name the file: one shown again from an earlier
             # output (Get-HkzMessage) comes before the file is whole. Wait on.
             # Also when HomesKZ2 still writes it: it is taken once it is whole.
-            if ((Test-HkzPdfFile $Path) -lt 0) { Write-Verbose "'$text' before the PDF is whole: waiting on"; $sawDone = $true; continue }
+            if ((Test-HkzPdfFile $Path) -lt 0) { Write-Verbose "'$text' before the PDF is whole: waiting on"; $sawDone = $true; $doneText = $text; continue }
+            $doneText = $text
             break
         }
         if (-not $text.StartsWith('PDFファイルを出力しました。')) { throw (New-HkzError "HomesKZ2 says: $text") }
@@ -1702,10 +1709,13 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-HkzError "HomesKZ2 reported the PDF, but there is no file: $Path") }
     $length = Test-HkzPdfFile $Path
     if ($length -lt 0) { throw (New-HkzError "the file is not a complete PDF: $Path") }
-    [pscustomobject]@{
+    $r = [pscustomobject]@{
         Path   = $Path
         Length = $length
     }
+    # With $Done, its text too (for the caller, not the user).
+    if ($Done) { $r | Add-Member -NotePropertyName Text -NotePropertyValue $doneText }
+    $r
 }
 
 # The size of the file $Path if it is a whole PDF (it starts with "%PDF-" and
@@ -2607,6 +2617,9 @@ function Invoke-HkzBeamCalc {
                 if ($msg.Count -eq 0) { continue }
                 Close-HkzMessage $msg[0]
                 if ($msg[0].Text.StartsWith('梁せい計算が終了しました。', [StringComparison]::Ordinal)) { break }
+                # Data of Ver.5.10x or older: a notice that the results can change
+                # (グレー本2025年版). Closed with OK; the calculation goes on (Ver.5.20).
+                if ($msg[0].Text.Contains('グレー本2025年版')) { Write-Verbose "notice: $($msg[0].Text)"; continue }
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
             $list = @(Get-HkzChild $calc.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq '検定結果一覧' })
@@ -2738,12 +2751,23 @@ function Export-HkzBeamReport {
                 } else { $unread = 0 }
                 Start-Sleep -Milliseconds 300
             }
-            $result = Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。' $oldParts
+            # 「手入力した梁せいが算定で求めた梁せいに満たない梁があります。…」 comes
+            # after ［保存］ on the first output after the calculation (Ver.5.20,
+            # survey of #32): a notice, the PDF is still written.
+            $result = Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。' $oldParts @('手入力した梁せいが算定で求めた梁せいに満たない梁があります。')
             # The parts: 「一括印刷を完了しました。」 (of this output: Save-HkzPdf
-            # closed those left before) comes after all of them are written; a
-            # part not yet whole (still being flushed) is waited for, up to 60 s.
-            $parts = @(Get-HkzSplitPdf $Path)
+            # closed those left before) comes after all of them are written, and
+            # says how many there are (「…2ファイルに分けて出力しました。」, Ver.5.20).
+            # A part not yet whole (still being flushed) or not yet listed is
+            # waited for, up to 60 s.
             $until = [DateTime]::UtcNow.AddSeconds(60)
+            $count = if ($result.Text -match '(\d+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
+            $parts = @(Get-HkzSplitPdf $Path)
+            while ($count -gt 0 -and $parts.Count + 1 -lt $count) {
+                if ([DateTime]::UtcNow -gt $until) { throw (New-HkzError "HomesKZ2 says it wrote $count files, found $($parts.Count + 1): $($result.Text)") }
+                Start-Sleep -Milliseconds 500
+                $parts = @(Get-HkzSplitPdf $Path)
+            }
             foreach ($part in $parts) {
                 while ((Test-HkzPdfFile $part) -lt 0) {
                     if ([DateTime]::UtcNow -gt $until) { throw (New-HkzError "the file is not a complete PDF: $part") }
