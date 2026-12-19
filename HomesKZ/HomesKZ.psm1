@@ -925,7 +925,9 @@ function Read-HkzGridCell([IntPtr]$Grid) {
 # before; docs/survey-results.md 実機確認 PR 47).
 function Send-HkzGridKey([IntPtr]$Grid, [int]$Key, [int]$Times = 1) {
     for ($i = 0; $i -lt $Times; $i++) {
-        [HomesKZ.Native]::PostKey($Grid, $Key); $null = [HomesKZ.Native]::Idle($Grid, 2000)
+        # Idle twice: the first answer can come before the posted key is taken
+        # (a sent message is handled first); the second comes after it.
+        [HomesKZ.Native]::PostKey($Grid, $Key); $null = [HomesKZ.Native]::Idle($Grid, 2000); $null = [HomesKZ.Native]::Idle($Grid, 2000)
         Start-Sleep -Milliseconds 50
     }
 }
@@ -946,6 +948,8 @@ function Read-HkzCheckTable([IntPtr]$Grid, [int]$Count) {
     # the same height: 36 px down is in the first row.
     [HomesKZ.Native]::PostClick($Grid, 8, 36)
     $null = [HomesKZ.Native]::Idle($Grid, 2000)
+    # Up to the first row (a table read before may be scrolled down).
+    Send-HkzGridKey $Grid 0x26 ($Count + 2)                              # VK_UP
     $last = $null   # the cells of the row before (a new row is told by all its cells, not by 番号 alone)
     $readRow = {
         $cells = @(Read-HkzGridCell $Grid)
