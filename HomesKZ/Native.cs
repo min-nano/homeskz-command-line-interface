@@ -214,9 +214,10 @@ public static class Native {
         string[] result = null;
         if (!Within(() => {
             var r = new List<string>();
-            var a = Acc(h);
+            IAccessible a = null; int n = 0;
+            // A tree being rebuilt can refuse the call: null (read again later).
+            try { a = Acc(h); if (a != null) n = a.accChildCount; } catch (Exception) { return; }
             if (a != null) {
-                int n = a.accChildCount;
                 var kids = new object[Math.Max(n, 0)]; int got = 0;
                 if (n > 0 && AccessibleChildren(a, 0, n, kids, out got) < 0) got = 0;
                 for (int i = 0; i < got; i++) {

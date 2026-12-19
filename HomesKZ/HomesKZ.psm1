@@ -3045,7 +3045,8 @@ function Select-HkzFolderInTree([IntPtr]$Tree, [string]$Folder) {
     $isDrive = { param($it) $it.Depth -eq 2 -and $it.Name.ToUpperInvariant().EndsWith($driveTail) }
     $drive = @($items | Where-Object { & $isDrive $_ })
     if ($drive.Count -eq 0) {
-        $pc = @($items | Where-Object { $_.Name -ceq 'PC' })
+        # 「PC」 (Windows 10/11; older or other languages name it so too).
+        $pc = @($items | Where-Object { $_.Depth -eq 1 -and @('PC', 'This PC', 'コンピューター', 'マイ コンピュータ', 'Computer') -contains $_.Name })
         if ($pc.Count -eq 0) { throw (New-HkzError "no drive '$($parts[0])' nor 'PC' in the folder tree") }
         $null = [HomesKZ.Native]::AccSelect($Tree, $pc[0].Id, 5000)
         # The drives come a moment after PC is opened (up to 10 s).
@@ -3092,6 +3093,10 @@ function Select-HkzFolderInTree([IntPtr]$Tree, [string]$Folder) {
             if (-not $selected) { throw (New-HkzError "could not select '$($names[$n - 1])' in the folder tree") }
         }
         Start-Sleep -Milliseconds 500
+        # The ids may have been numbered again just before: the item selected must be this one.
+        $now = @(Read-HkzFolderTree $Tree -Quiet)
+        $sel = @($now | Where-Object { ($_.State -band 0x2) -ne 0 })
+        if ($sel.Count -gt 0 -and $sel[0].Name -ine $names[$n - 1]) { throw (New-HkzError "'$($sel[0].Name)' was selected in the folder tree instead of '$($names[$n - 1])'") }
     }
     $items = @(Read-HkzFolderTree $Tree)
     $i = Find-HkzFolderItem $items $names
