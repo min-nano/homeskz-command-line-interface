@@ -20,6 +20,7 @@
 | `Set-HkzBrace` | `-Storey`、`-GridX`・`-GridY`: 筋かいの上の点、`-Type`: `シングル`・`ダブル`、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Type` |
 | `Undo-HkzEdit` | `-ProcessId`、`-TimeoutSeconds`（既定 60） | `Undone`・`Title` |
 | `Get-HkzBeam` | `-Plan`: `2階小屋`・`2階床`・`1階床`、`-GridX`・`-GridY`: 梁の上の、端と他の梁から離れた点（グリッド番号）、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `Plan`・`GridX`・`GridY`・`Part`（部位）・`Width`（梁幅 mm）・`AutoDepth`（自動算定値。梁せい計算の前は空）・`EditDepth`（編集値）・`Depth`（使う方）・`DepthSource`（`自動算定値`・`編集値`）・`Species`（樹種名）・`Material`・`Grade`・`Note` |
+| `Get-HkzIfcBeam` | `-Path`: `Export-HkzIfc` で出した .ifc（HomesKZ2 は使わない） | 梁ごとに `Name`（例 `木梁:軒桁:1_1_0`）・`Part`（部位）・`Id`・`StartX`・`StartY`・`EndX`・`EndY`（中心線の両端のグリッド番号）・`Length`・`Width`・`Depth`・`Top`・`Bottom`（mm。IFC の原点からの高さ） |
 | `Set-HkzBeamLevel` | `-Plan`、`-GridX`・`-GridY`、`-Offset`: 基準高さからの mm（負は下、正は上、0 で基準高さ）、`-ProcessId`、`-TimeoutSeconds` | `Plan`・`GridX`・`GridY`・`Part`・`Offset` |
 | `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
 | `Invoke-HkzBeamCalc` | `-ResetManualDepth`（手入力の梁せいをリセット。省略すると残す）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Total`・`NG`・`OverRatio`（検定結果一覧の件数。一覧が無いデータでは空）・`ManualDepth`・`Title` |
@@ -213,13 +214,24 @@ CAD 入力の図は HomesKZ2 が独自に描画しており、部材を名前や
 - 画面: メニューの画面の画像ボタン「伏図 梁せい算定」（110×49 @429,365）で伏図を出し、`-Plan` のボタン（［2階小屋］［2階床］［1階床］）を押します。今の伏図はステータスバーの 1 番目（「【2階床伏図】」など）で確かめます。［基礎］は押すと許容応力度計算の結果がリセットされるので扱いません。2 階建ての物件で調べたもので、3 階建てや平屋のボタンは未調査です。
 - `Get-HkzBeam`: ［梁せい計算］→ 窓「梁せい計算」の［樹種・断面寸法（個別）］→ 案内に OK → 梁をクリック → 窓「樹種・断面寸法（個別）」を読み、［キャンセル］で閉じ（何も変えない）、窓「梁せい計算」を `WM_CLOSE` で閉じて入力を抜けます。クリックで窓が出なければ梁が無いとして `ArgumentException` です。
 - 天端の高さを変えると梁せい計算などの結果がリセットされ、`Undo-HkzEdit` で図は戻っても計算の結果は戻りません（自動算定値は「未計算」になる）。
-- 天端の高さ（配置高）は文字で読む手段が見つかっていません（図の (-100) は画像だけ）。`Get-HkzBeam` は返しません。
+- 天端の高さ（配置高）は画面では読めません（図の (-100) は画像だけ）。`Get-HkzBeam` は返しません。`Export-HkzIfc` で出した IFC を `Get-HkzIfcBeam` で読むと、梁ごとの天端の高さが分かります（下記）。
 - `Set-HkzBeamLevel`: まず `Get-HkzBeam` と同じ手順で梁があることを確かめます。右のパネルで選ばれている「…伏図」（1階母屋伏図・2階床/1階小屋梁伏図）の下の［横架材　編集］を押し、窓「横架材　編集」で［配置高］を選び（開いた直後は［勝ち負け］が選ばれていて、そのままクリックすると勝ち負けが変わる）、「上に」・「下に」と mm を入れて梁をクリックし、リセットの知らせに OK、窓を `WM_CLOSE` で閉じて入力を抜けます。結果は読み戻せないので、戻すには `Undo-HkzEdit` を使います。
 - 梁を選べるのは、1/100 で梁の線から 7 px ほどまでです。梁の端や、ほかの梁と交わるところは避けます。
 
 - 右のパネルの部分は、梁の部分（［2階床］の「2階床/1階小屋梁伏図」、［2階小屋］の「2階小屋梁伏図」）を選びます（［1階床］には部分が無い）。母屋の部分の梁は梁せい計算の個別設定で読めず、その［横架材　編集］には［配置高］が無いため、母屋は扱いません。選んだ部分に属さない梁をクリックしても何も起きず、それを知る手段もありません（[調査の結果](survey-results.md) 21）。`Set-HkzBeamLevel` は先に `Get-HkzBeam` と同じ手順で梁があることを確かめるので、その場合は `ArgumentException` になります。
 - 窓を閉じて入力を抜けると、ステータスバーから伏図の名前が消え、同じボタンを押しても戻りません。そのときは別の伏図に切り替えてから戻します。
-- Ver.5.20 で確認しました（2026-12-17。e2e の 44 手順。［2階床］の床小梁で読む・-100 と +100・`Undo-HkzEdit`・読み直して同じこと、［2階小屋］の小屋梁で読む・-100・`Undo-HkzEdit`）。「上に」の (100) の表示と、0 で基準高さに戻ることは調査 21 で確かめました。［1階床］と、3 階建て・平屋の物件は未確認です。
+- Ver.5.20 で確認しました（2026-12-17。e2e の 44 手順。［2階床］の床小梁で読む・-100 と +100・`Undo-HkzEdit`・読み直して同じこと、［2階小屋］の小屋梁で読む・-100・`Undo-HkzEdit`）。「上に」の (100) の表示と、0 で基準高さに戻ることは調査 21 で確かめました。［1階床］と、平屋の物件は未確認です。3 階建ての物件では、メニューの画面の「2階床伏図」を押すと「[伏図モード]は、建築基準法仕様規定（2階建て以下、300㎡以下）に対応しています。…」（［OK］）が出て伏図の画面に入れないため、`Get-HkzBeam`・`Set-HkzBeamLevel` は使えません（調査 25）。
+
+### `Get-HkzIfcBeam`
+
+HomesKZ2 の IFC 出力（製品の出力の機能）を読むだけのコマンドで、HomesKZ2 は操作しません。梁の一覧（#26）と、天端の高さを読むのに使います。
+
+- `IFCBEAM` ごとに、`IfcLocalPlacement` を親までたどった絶対の位置と、`IfcExtrudedAreaSolid`（`IfcRectangleProfileDef`）の断面と長さを読みます。HomesKZ2 の IFC は配置の点が断面の中心なので、天端 = 中心の高さ + 梁せい / 2 です（Ver.5.20 で、`Set-HkzBeamLevel -Offset -100` の前後でちょうど 100 変わることを確認。調査 25）。断面の縦の辺を梁せい、横の辺を梁幅とします
+- 位置は 910 mm のグリッド番号（横は右へ、縦は下へ。IFC の Y は上へなので符号を変える）。図の編集のコマンドの `-GridX`・`-GridY` と同じ数です
+- `Name` は「木梁:<部位>:<階>_<番号>[_<分割の番号>]」。柱で分かれた梁は別の `IFCBEAM` になります
+- 長さの単位は `IFCUNITASSIGNMENT` の `LENGTHUNIT`（mm・cm・dm・m。ほかは例外）。端を切った梁（`IFCBOOLEANCLIPPINGRESULT` など）はその元の押し出しの形で読みます。水平でない梁（登り梁など）は警告して除きます
+- 梁せいが未計算の梁は、IFC から抜けたり梁せいが変わったりします（`Export-HkzIfc` は `-AllowUncalculated` が無いと出力しない）。先に `Invoke-HkzBeamCalc` を行います
+- Ver.5.20 で確認しました（2026-12-19。HomesKZ2 が出した IFC で、3 本の梁（床小梁・床大梁）の部位・梁幅・梁せいが `Get-HkzBeam` と一致すること）。伏図の図の天端高さの表示（-1469 など）との数の対応は未確認です
 
 ## 許容応力度計算の入力
 

@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzGridLine', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Remove-HkzBearingWall', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
+            Should -Be @('Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Remove-HkzBearingWall', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
     }
 
     It 'has a valid manifest' {
@@ -488,5 +488,65 @@ Describe 'drawings (#24)' {
         $view = [pscustomobject]@{ Left = 39; Top = 26; PixelsPerGrid = 910 / 100 * 96 / 25.4; Width = 860; Height = 526 }
         { & $script:Module { param($v) Get-HkzPlanPoint $v 38 28 } $view } | Should -Throw '*not in the part*'
         { & $script:Module { param($v) Get-HkzPlanPoint $v 41 42 } $view } | Should -Throw '*not in the part*'
+    }
+}
+
+Describe 'Get-HkzIfcBeam' {
+    BeforeAll { $script:Beams = @(Get-HkzIfcBeam (Join-Path $PSScriptRoot 'fixtures\beams.ifc')) }
+
+    It 'reads every beam' {
+        $script:Beams.Count | Should -Be 2
+    }
+
+    It 'decodes the name and its part' {
+        $script:Beams[0].Name | Should -Be '木梁:軒桁:1_1_0'
+        $script:Beams[0].Part | Should -Be '軒桁'
+        $script:Beams[1].Name | Should -Be 'B'
+        $script:Beams[1].Part | Should -BeNullOrEmpty
+    }
+
+    It 'gives the ends as grid numbers (Y down)' {
+        $script:Beams[0].StartX | Should -Be 41.558
+        $script:Beams[0].StartY | Should -Be 28
+        $script:Beams[0].EndX | Should -Be 44.121
+        $script:Beams[1].EndY | Should -Be 25.437
+    }
+
+    It 'takes the vertical side of the section as the depth' {
+        $script:Beams[0].Width | Should -Be 150
+        $script:Beams[0].Depth | Should -Be 105
+        $script:Beams[1].Width | Should -Be 105
+        $script:Beams[1].Depth | Should -Be 150
+    }
+
+    It 'gives the top level from the center of the section' {
+        $script:Beams[0].Top | Should -Be 3531.5
+        $script:Beams[1].Top | Should -Be 3554
+        $script:Beams[1].Bottom | Should -Be 3404
+    }
+
+    It 'scales a file in metres, also with white space before its header' {
+        $f = Join-Path $TestDrive 'm.ifc'
+        $text = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures\beams.ifc')).Replace('.MILLI.', '$')
+        [System.IO.File]::WriteAllText($f, "`r`n" + $text)
+        $m = @(Get-HkzIfcBeam $f)
+        $m.Count | Should -Be 2
+        $m[0].Length | Should -Be ($script:Beams[0].Length * 1000)
+    }
+
+    It 'rejects a file that is not IFC' {
+        $f = Join-Path $TestDrive 'x.ifc'
+        Set-Content -LiteralPath $f -Value 'x'
+        { Get-HkzIfcBeam $f } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'parses strings with quotes and typed values' {
+        $v = & $script:Module { ConvertFrom-HkzStepArgument "'it''s; a',#1,(1.,2.),`$,.T.,IFCLABEL('x')" }
+        $v[0] | Should -Be "it's; a"
+        $v[1] | Should -Be '#1'
+        $v[2] | Should -Be @(1, 2)
+        $v[3] | Should -BeNullOrEmpty
+        $v[4] | Should -Be '.T.'
+        $v[5] | Should -Be 'x'
     }
 }
