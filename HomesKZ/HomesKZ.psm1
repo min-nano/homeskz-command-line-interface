@@ -667,6 +667,7 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
             $null = Invoke-HkzButtonAt $Main -Width $Calc.Image[0] -Height $Calc.Image[1] -Offset $Calc.Image[2], $Calc.Image[3]   # height 0: any
         }
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        $screenAt = $null   # since when the screen is shown with no message
         while ($true) {
             if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the screen of $($Calc.Name) did not open within $TimeoutSeconds s") }
             Start-Sleep -Milliseconds 500
@@ -690,8 +691,11 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
             $Main = Get-HkzMainWindow $Main.ProcessId
-            # Not while a notice of $script:PassingNotices may come again (2 s).
-            if ((& $isScreen $Main) -and ([DateTime]::UtcNow - $script:PassingClosedAt).TotalSeconds -ge 2) { break }
+            # Done once the screen has stayed 2 s with no message (a notice of
+            # $script:PassingNotices can come after the screen, and again after OK).
+            if (-not (& $isScreen $Main) -or ([DateTime]::UtcNow - $script:PassingClosedAt).TotalSeconds -lt 2) { $screenAt = $null; continue }
+            if ($null -eq $screenAt) { $screenAt = [DateTime]::UtcNow; continue }
+            if (([DateTime]::UtcNow - $screenAt).TotalSeconds -ge 2) { break }
         }
     }
     if ($radioText) {
