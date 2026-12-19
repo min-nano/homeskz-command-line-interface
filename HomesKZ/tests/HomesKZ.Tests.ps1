@@ -111,7 +111,8 @@ Describe 'input check of 許容応力度計算 (#21)' {
         @{ text = "68`r`n"; want = '68' }
         @{ text = "耐力壁・準耐力壁等が入力されていません。`r`n"; want = '耐力壁・準耐力壁等が入力されていません。' }
         @{ text = "`"火打構面の範囲が入力されていません。`r`n【柱・水平面】モードの「火打構面」ボタンから`"`r`n"; want = "火打構面の範囲が入力されていません。`r`n【柱・水平面】モードの「火打構面」ボタンから" }
-        @{ text = "`"a `"`"b`"`" c`"`r`n"; want = 'a "b" c' }
+        @{ text = "`"a `"`"b`"`"`r`nc`"`r`n"; want = "a `"b`"`r`nc" }
+        @{ text = "`"A`" と `"B`" が一致しません`r`n"; want = '"A" と "B" が一致しません' }
     ) {
         & $script:Module { param($t) ConvertFrom-HkzCellText $t } $text | Should -BeExactly $want
     }

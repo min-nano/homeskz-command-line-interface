@@ -25,7 +25,6 @@ $script:FindWaitMs = 5000
 $script:DefaultExe = 'C:\HomesKZ\HomesKZ2.exe'
 $script:CellCopied = $false   # a cell was copied through the clipboard (Read-HkzGridCell)
 $script:CellLastText = ''     # the text of the last cell copied
-$script:CellOwnerUnknown = $false   # a cell's copy had no owner on the clipboard
 
 # ================================================================ internal
 
@@ -899,7 +898,8 @@ function Read-HkzCountRightOf($Window, [string]$Head) {
 # (the form for a spreadsheet; docs/survey-results.md 26).
 function ConvertFrom-HkzCellText([string]$Text) {
     $t = $Text -replace '(\r?\n)+$', ''
-    if ($t.Length -ge 2 -and $t.StartsWith('"') -and $t.EndsWith('"')) { $t = $t.Substring(1, $t.Length - 2).Replace('""', '"') }
+    # Quoted only when it has a line feed (a text that only starts and ends with " is as it is).
+    if ($t.Length -ge 2 -and $t.StartsWith('"') -and $t.EndsWith('"') -and $t.Contains("`n")) { $t = $t.Substring(1, $t.Length - 2).Replace('""', '"') }
     return $t
 }
 
@@ -908,29 +908,43 @@ function ConvertFrom-HkzCellText([string]$Text) {
 # nothing came within 1.5 s, after 2 tries).
 function Read-HkzGridCell([IntPtr]$Grid) {
     $script:CellCopied = $true   # the clipboard is this module's from here
-    for ($try = 0; $try -lt 2; $try++) {
+    $hkz = [HomesKZ.Native]::Pid($Grid)
+    $unowned = $null   # a text with no owner on the clipboard: taken when a second copy gives it again
+    for ($try = 0; $try -lt 3; $try++) {
         $null = [HomesKZ.Native]::SetClipboardText('')
         # Only what is put there after the copy (not left from the cell before);
         # an empty cell may put nothing, or empty text.
         $seq = [HomesKZ.Native]::ClipSeq()
         if (-not [HomesKZ.Native]::SendCopy($Grid, 2000)) { throw (New-HkzError 'could not copy a cell of the table (joining its input, the keys, or waiting for them failed)') }
         $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
+        $got = $null
         while ([DateTime]::UtcNow -lt $deadline) {
             if ([HomesKZ.Native]::ClipSeq() -ne $seq) {
                 # Put there by HomesKZ2 (not copied in another app meanwhile).
                 $owner = [HomesKZ.Native]::ClipOwnerPid()
-                if ($owner -ne 0 -and $owner -ne [HomesKZ.Native]::Pid($Grid)) { throw (New-HkzError 'something was copied in another app while the table was read') }
-                if ($owner -eq 0) { $script:CellOwnerUnknown = $true }   # whose copy it is cannot be told
+                if ($owner -ne 0 -and $owner -ne $hkz) { throw (New-HkzError 'something was copied in another app while the table was read') }
                 $t = [HomesKZ.Native]::ClipboardText()
                 if ($null -eq $t) { Start-Sleep -Milliseconds 100; continue }   # not opened (held by another app): again
-                $script:CellLastText = $t
-                return $(if ($t) { ConvertFrom-HkzCellText $t } else { '' })
+                $got = @{ Text = $t; Owned = ($owner -eq $hkz) }
+                break
             }
             Start-Sleep -Milliseconds 100
         }
-        # A copy that may still come: taken in (HomesKZ2 idle) before the next.
+        if ($got) {
+            # No owner (whose copy cannot be told): the same text from a second copy.
+            if (-not $got.Owned -and $null -eq $unowned) { $unowned = $got.Text; continue }
+            if (-not $got.Owned -and $got.Text -cne $unowned) { throw (New-HkzError 'the clipboard gave two texts for one cell (something copied in another app?)') }
+            $script:CellLastText = $got.Text
+            return $(if ($got.Text) { ConvertFrom-HkzCellText $got.Text } else { '' })
+        }
+        # A copy that may still come: taken in (HomesKZ2 idle) before the next;
+        # if it came, the clipboard now holds this module's text.
         $null = [HomesKZ.Native]::Idle($Grid, 5000)
         Start-Sleep -Milliseconds 300
+        if ([HomesKZ.Native]::ClipSeq() -ne $seq -and [HomesKZ.Native]::ClipOwnerPid() -eq $hkz) {
+            $late = [HomesKZ.Native]::ClipboardText()
+            if ($null -ne $late) { $script:CellLastText = $late }
+        }
     }
     return ''
 }
@@ -1021,7 +1035,6 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     $saved = if ($only -eq 1) { [HomesKZ.Native]::ClipboardText() } else { $null }
     $script:CellCopied = $false
     $script:CellLastText = ''
-    $script:CellOwnerUnknown = $false
     if ($null -eq $saved) {
         [HomesKZ.Native]::ReleaseClipOwner()
         Write-Warning "the items of 入力不備チェック were not read: the clipboard $(if ($only -eq 0) { 'holds something other than text, which could not be put back' } else { 'could not be opened' })"
@@ -1050,8 +1063,7 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
         # else meanwhile: the clipboard holds the last cell's text, or nothing.
         if ($script:CellCopied) {
             $now = [HomesKZ.Native]::ClipboardText()
-            if ($script:CellOwnerUnknown) { Write-Warning 'a copy of a cell had no owner on the clipboard (whose it was cannot be told): the text before the read is not put back' }
-            elseif ($null -ne $now -and $now -cne '' -and $now -cne $script:CellLastText) { Write-Warning 'the clipboard was changed during the read: the text before it is not put back' }
+            if ($null -ne $now -and $now -cne '' -and $now -cne $script:CellLastText) { Write-Warning 'the clipboard was changed during the read: the text before it is not put back' }
             elseif (-not [HomesKZ.Native]::SetClipboardText($saved)) { Write-Warning 'could not put the text back on the clipboard' }
         }
         [HomesKZ.Native]::ReleaseClipOwner()
