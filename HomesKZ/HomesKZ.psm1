@@ -2792,11 +2792,12 @@ function Export-HkzBeamReport {
             $result = Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。' $oldParts @('手入力した梁せいが算定で求めた梁せいに満たない梁があります。')
             # The parts: 「一括印刷を完了しました。」 (of this output: Save-HkzPdf
             # closed those left before) comes after all of them are written, and
-            # says how many there are (「…2ファイルに分けて出力しました。」, Ver.5.20).
+            # says how many there are (「…2ファイルに分けて出力しました。」, Ver.5.20;
+            # broken into lines, so read without white space).
             # A part not yet whole (still being flushed) or not yet listed is
             # waited for, up to 60 s.
             $until = [DateTime]::UtcNow.AddSeconds(60)
-            $count = if ($result.Text -match '(\d+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
+            $count = if (($result.Text -replace '\s', '') -match '(\d+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
             if ($result.Early) {
                 # The message came before <name>.pdf was whole: it may be an earlier
                 # output's shown again, while HomesKZ2 goes on to <name>_2.pdf. If a
@@ -2810,7 +2811,7 @@ function Export-HkzBeamReport {
                     $later = @(Get-HkzMessage $procId -IncludeRepeated | Where-Object { $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })
                     if ($later.Count -gt 0) {
                         Close-HkzMessage $later[0]
-                        $count = if ($later[0].Text -match '(\d+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
+                        $count = if (($later[0].Text -replace '\s', '') -match '(\d+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
                         break
                     }
                 }
