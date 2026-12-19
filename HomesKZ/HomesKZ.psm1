@@ -749,10 +749,11 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
     $turns = @{}      # message window -> turns seen (its text can come a moment after it)
     $quiet = $null    # since when the main window takes input with nothing else shown
     $shown = $true
-    # Cancels the dialog while it is shown, then throws (after it hid, OK was taken).
+    # Cancels the dialog while it is shown and takes input (not under another modal
+    # window), then throws (after it hid, OK was taken).
     $fail = {
         param([string]$Message)
-        if ($shown) { try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" } }
+        if ($shown -and [HomesKZ.Native]::IsWindowEnabled($Dialog.Hwnd)) { try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" } }
         $after = if ($shown) { '' } else { " (after '$($Dialog.Title)' took OK: the change may have been made)" }
         throw (New-HkzError "$Message$after")
     }
@@ -774,7 +775,7 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
             # repeat, with only OK; also one from before OK), or a new one with one of $Notes.
             $pure = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK' -and
                 @(@($script:RepeatedNotices) + @($script:ResetNotices) | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0
-            if ($pure -or (-not $old -and @($notes | Where-Object { $text.Contains($_) }).Count -gt 0)) {
+            if ($pure -or (-not $old -and $buttons -ccontains 'OK' -and @($notes | Where-Object { $text.Contains($_) }).Count -gt 0)) {
                 $busy = $true
                 if ($answered.ContainsKey($w.Hwnd) -and ([DateTime]::UtcNow - $answered[$w.Hwnd]).TotalSeconds -lt 2) { continue }
                 $presses[$w.Hwnd] = 1 + $(if ($presses.ContainsKey($w.Hwnd)) { $presses[$w.Hwnd] } else { 0 })
@@ -783,17 +784,15 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
                 try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
                 continue
             }
-            # A message: a window with an answer button, under a message title or a message
-            # box (#32770; one can come under the main window's title).
-            $answer = @($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ', 'いいえ(&N)', 'はい', 'はい(&Y)', '閉じる') -ccontains $_ }).Count -gt 0
+            # A message: a window with a button Close-HkzMessage presses, under a message
+            # title or a message box (#32770; one can come under the main window's title).
+            $answer = @($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ', 'いいえ(&N)') -ccontains $_ }).Count -gt 0
             if (-not $answer -or -not ([HomesKZ.Native]::Cls($w.Hwnd) -ceq '#32770' -or $w.Title -ceq 'ホームズ君「構造EX」' -or $w.Title -ceq 'ホームズ君')) { continue }
             $message = [pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title; ProcessId = $Dialog.ProcessId; Text = $text }
             if ($old) {
-                # A message from before OK: if it keeps HomesKZ2 waiting after the dialog
-                # hid, it is the reason (closed as well as it can be).
-                if ($shown -or $enabled) { continue }
-                $turns[$w.Hwnd] = 1 + $(if ($turns.ContainsKey($w.Hwnd)) { $turns[$w.Hwnd] } else { 0 })
-                if ($turns[$w.Hwnd] -lt 4 -and -not $late) { continue }
+                # A message from before OK: if it still keeps HomesKZ2 waiting at the
+                # deadline after the dialog hid, it is the reason (closed as well as it can be).
+                if (-not $late -or $shown -or $enabled) { continue }
                 Close-HkzMessage $message
                 & $fail "a message of HomesKZ2 from before OK keeps it waiting: $text"
             }
