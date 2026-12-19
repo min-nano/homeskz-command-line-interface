@@ -1651,7 +1651,7 @@ function Invoke-HkzCalc {
             if ([HomesKZ.Native]::IsWindow($table.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($table.Hwnd)) { $null = Invoke-HkzPress $close[0].Hwnd }
         }
         # One notice can be answered twice while its window closes.
-        $notices = @($notices | Select-Object -Unique)
+        $notices = @($notices | ForEach-Object { ($_ -replace '\s+', ' ').Trim() } | Select-Object -Unique)
         [pscustomobject]@{
             Calculation = $calc.Name
             Table       = $title
