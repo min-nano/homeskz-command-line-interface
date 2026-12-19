@@ -1938,12 +1938,17 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
         # pressed again once the dialog is enabled (it closes when it is taken).
         # Only while no file has been started (a second 保存 on a file being
         # written would ask to overwrite it), and the dialog may close meanwhile.
-        if ($repress -and -not (Test-Path -LiteralPath $Path) -and [HomesKZ.Native]::IsWindow($save.Hwnd) -and
-            [HomesKZ.Native]::IsWindowVisible($save.Hwnd) -and [HomesKZ.Native]::IsWindowEnabled($save.Hwnd)) {
-            Write-Verbose "the save dialog is still open after a notice: 保存 again"
-            try { $null = Invoke-HkzButton $save '保存(&S)' } catch { Write-Verbose "保存 again: $_" }
+        # Kept until the dialog is gone or the file is started (the dialog can
+        # stay disabled for a moment while the notice closes).
+        if ($repress) {
+            if ((Test-Path -LiteralPath $Path) -or -not ([HomesKZ.Native]::IsWindow($save.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($save.Hwnd))) {
+                $repress = $false
+            } elseif ([HomesKZ.Native]::IsWindowEnabled($save.Hwnd)) {
+                Write-Verbose "the save dialog is still open after a notice: 保存 again"
+                try { $null = Invoke-HkzButton $save '保存(&S)' } catch { Write-Verbose "保存 again: $_" }
+                $repress = $false
+            }
         }
-        $repress = $false
         if ($sawDone -and (Test-HkzPdfFile $Path) -ge 0) {
             $doneText = Read-HkzLaterDone $ProcId $Done $doneText
             if ($script:LaterDoneFound) { $sawDone = $false }   # a later one was taken
