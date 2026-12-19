@@ -331,7 +331,7 @@ Describe '梁せい計算 and 許容応力度計算' {
     It 'finds the parts of a split PDF in order' {
         $dir = Join-Path $TestDrive 'split4'
         $null = New-Item -ItemType Directory -Path $dir
-        foreach ($n in @('beam.pdf', 'beam_1.pdf', 'beam_2.pdf', 'beam_10.pdf', 'beam_3.PDF', 'beam_x.pdf', 'beam_2.txt', 'other_2.pdf', 'beam_2_2.pdf')) { Set-Content -LiteralPath (Join-Path $dir $n) -Value 'x' }
+        foreach ($n in @('beam.pdf', 'beam_1.pdf', 'beam_2.pdf', 'beam_10.pdf', 'beam_3.PDF', 'beam_x.pdf', 'beam_2.txt', 'other_2.pdf', 'beam_2_2.pdf', 'beam_02.pdf')) { Set-Content -LiteralPath (Join-Path $dir $n) -Value 'x' }
         $found = @(& $script:Module { param($p) Get-HkzSplitPdf $p } (Join-Path $dir 'beam.pdf'))
         @($found | ForEach-Object { Split-Path $_ -Leaf }) | Should -Be @('beam_2.pdf', 'beam_3.PDF', 'beam_10.pdf')
     }
