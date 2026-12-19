@@ -486,11 +486,15 @@ function Read-HkzTableRow($Ctx) {
 $script:RepeatedNotices = @('一括印刷を完了しました。')
 
 # Notices (only OK) that Get-HkzMessage always closes and leaves out, matched
-# anywhere in the text: on data of Ver.5.10x or older, entering 梁せい算定 shows
-# that the results can change (グレー本2025年版), again after each OK (5 times,
-# Ver.5.20, #32).
-$script:PassingNotices = @('グレー本2025年版')
-$script:PassingClosedAt = [DateTime]::MinValue   # when Get-HkzMessage last closed one
+# without white space: on data of Ver.5.10x or older, right after 「データを開きました。」
+# HomesKZ2 shows once that it now follows グレー本2025年版 and results can change
+# (title 「ホームズ君「構造EX」」, Ver.5.20, #32). Open-HkzProject closes it; this
+# is for data opened otherwise.
+# Shown after 梁せい計算 when a beam depth entered by hand is under the computed one
+# (only OK; broken into lines, so compared without white space. Ver.5.20, #32).
+$script:ManualDepthNotice = '手入力した梁せいが算定で求めた梁せいに満たない梁があります。'
+
+$script:PassingNotices = @('構造EXVer.5.11より、『グレー本2025年版』に準拠しました。')
 
 # The message boxes of HomesKZ2 shown now (title 「ホームズ君「構造EX」」 or
 # 「ホームズ君」), with their whole text. A notice of $script:RepeatedNotices with
@@ -504,7 +508,6 @@ function Get-HkzMessage([int]$ProcessId, [switch]$IncludeRepeated) {
             $buttons = @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
             if ($buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
                 Write-Verbose "closing a notice left from before: $text"
-                if ($passing) { $script:PassingClosedAt = [DateTime]::UtcNow }
                 try { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title }) 'OK' } catch { Write-Verbose "could not close the notice: $_" }
                 continue
             }
@@ -667,7 +670,6 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
             $null = Invoke-HkzButtonAt $Main -Width $Calc.Image[0] -Height $Calc.Image[1] -Offset $Calc.Image[2], $Calc.Image[3]   # height 0: any
         }
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-        $screenAt = $null   # since when the screen is shown with no message
         while ($true) {
             if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the screen of $($Calc.Name) did not open within $TimeoutSeconds s") }
             Start-Sleep -Milliseconds 500
@@ -691,11 +693,7 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
             $Main = Get-HkzMainWindow $Main.ProcessId
-            # Done once the screen has stayed 2 s with no message (a notice of
-            # $script:PassingNotices can come after the screen, and again after OK).
-            if (-not (& $isScreen $Main) -or ([DateTime]::UtcNow - $script:PassingClosedAt).TotalSeconds -lt 2) { $screenAt = $null; continue }
-            if ($null -eq $screenAt) { $screenAt = [DateTime]::UtcNow; continue }
-            if (([DateTime]::UtcNow - $screenAt).TotalSeconds -ge 2) { break }
+            if (& $isScreen $Main) { break }
         }
     }
     if ($radioText) {
@@ -1380,6 +1378,10 @@ function Open-HkzProject {
         $done = Wait-HkzWindow -Label 'データを開きました。' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds
         $null = Invoke-HkzButton $done 'OK'
         Write-Verbose 'closed 「データを開きました。」'
+        # Data of Ver.5.10x or older: the notice of グレー本2025年版 comes about 0.1 s
+        # later (Ver.5.20, #32). Closed (Get-HkzMessage) within 2 s.
+        $until = [DateTime]::UtcNow.AddSeconds(2)
+        while ([DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200; $null = @(Get-HkzMessage $p.Id) }
 
         [pscustomobject]@{
             ProcessId = $p.Id
@@ -2652,6 +2654,16 @@ function Invoke-HkzBeamCalc {
                 if ($msg[0].Text.StartsWith('梁せい計算が終了しました。', [StringComparison]::Ordinal)) { break }
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
+            # 「手入力した梁せいが算定で求めた梁せいに満たない梁があります。…」 (only OK)
+            # comes right after (Ver.5.20, #32): a warning, closed (2 s).
+            $until = [DateTime]::UtcNow.AddSeconds(2)
+            while ([DateTime]::UtcNow -lt $until) {
+                Start-Sleep -Milliseconds 200
+                foreach ($m in @(Get-HkzMessage $procId | Where-Object { ($_.Text -replace '\s', '').StartsWith($script:ManualDepthNotice, [StringComparison]::Ordinal) })) {
+                    Write-Warning ($m.Text -replace '\s+', ' ')
+                    try { $null = Invoke-HkzButton $m 'OK' } catch { Write-Verbose "could not close: $_" }
+                }
+            }
             $list = @(Get-HkzChild $calc.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq '検定結果一覧' })
             $counts = if ($list.Count -gt 0) { Read-HkzResultList $list[0].Hwnd $procId $TimeoutSeconds } else { $null }
         } finally {
@@ -2786,10 +2798,9 @@ function Export-HkzBeamReport {
                 } else { $unread = 0 }
                 Start-Sleep -Milliseconds 300
             }
-            # 「手入力した梁せいが算定で求めた梁せいに満たない梁があります。…」 comes
-            # after ［保存］ on the first output after the calculation (Ver.5.20,
-            # survey of #32): a notice, the PDF is still written.
-            $result = Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。' $oldParts @('手入力した梁せいが算定で求めた梁せいに満たない梁があります。')
+            # The notice of a beam depth by hand under the computed one, if left from
+            # Invoke-HkzBeamCalc, is closed while writing (the PDF is still written).
+            $result = Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。' $oldParts @($script:ManualDepthNotice)
             # The parts: 「一括印刷を完了しました。」 (of this output: Save-HkzPdf
             # closed those left before) comes after all of them are written, and
             # says how many there are (「…2ファイルに分けて出力しました。」, Ver.5.20;
