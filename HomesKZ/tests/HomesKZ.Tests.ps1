@@ -106,6 +106,46 @@ Describe 'Save-HkzProject' {
     }
 }
 
+Describe 'folder tree of Save-HkzProject' {
+    BeforeAll {
+        $script:Tree = @(
+            @{ Name = 'デスクトップ'; Depth = 0 }
+            @{ Name = 'PC'; Depth = 1 }
+            @{ Name = 'ローカル ディスク (C:)'; Depth = 2 }
+            @{ Name = 'HomesKZ'; Depth = 3 }
+            @{ Name = 'sub'; Depth = 4 }
+            @{ Name = 'hkz-work'; Depth = 3 }
+            @{ Name = 'sub'; Depth = 4 }
+            @{ Name = 'DVD (D:)'; Depth = 2 }
+            @{ Name = 'sub'; Depth = 3 }
+        ) | ForEach-Object { [pscustomobject]$_ }
+    }
+
+    It 'finds <names> at <index>' -ForEach @(
+        @{ names = @('ローカル ディスク (C:)'); index = 2 }
+        @{ names = @('ローカル ディスク (C:)', 'hkz-work', 'SUB'); index = 6 }
+        @{ names = @('ローカル ディスク (C:)', 'HomesKZ', 'sub'); index = 4 }
+        @{ names = @('ローカル ディスク (C:)', 'sub'); index = -1 }
+        @{ names = @('ローカル ディスク (C:)', 'hkz-work', 'none'); index = -1 }
+        @{ names = @('DVD (D:)', 'sub'); index = 8 }
+    ) {
+        & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $script:Tree $names | Should -Be $index
+    }
+
+    It 'is not found while the depth of an item is unknown, and takes a drive only at depth 2' {
+        $t = @(
+            @{ Name = 'x (C:)'; Depth = 1 }
+            @{ Name = 'PC'; Depth = 1 }
+            @{ Name = 'x (C:)'; Depth = 2 }
+            @{ Name = ''; Depth = -1 }
+            @{ Name = 'work'; Depth = 3 }
+        ) | ForEach-Object { [pscustomobject]$_ }
+        & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $t @('x (C:)', 'work') | Should -Be -1
+        $t[3].Depth = 3
+        & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $t @('x (C:)', 'work') | Should -Be 4
+    }
+}
+
 Describe 'Export-HkzPermitReport' {
     It 'rejects the path <path>' -ForEach @(
         @{ path = 'permit.pdf' }
