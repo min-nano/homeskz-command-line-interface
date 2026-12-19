@@ -4241,7 +4241,7 @@ function Get-HkzIfcBeam {
         $b = Get-HkzStepEntity $map $id
         $name = [string]$b.Values[2]
         $frame = Get-HkzStepPlacement $map $b.Values[5]
-        $solid = $null; $profile = $null
+        $solid = $null; $rectangle = $null
         $shape = Get-HkzStepEntity $map $b.Values[6]
         if ($shape) {
             foreach ($r in @($shape.Values[2])) {
@@ -4251,7 +4251,7 @@ function Get-HkzIfcBeam {
                     $s = Get-HkzStepEntity $map $it
                     if ($s -and $s.Type -eq 'IFCEXTRUDEDAREASOLID') {
                         $p = Get-HkzStepEntity $map $s.Values[0]
-                        if ($p -and $p.Type -eq 'IFCRECTANGLEPROFILEDEF') { $solid = $s; $profile = $p; break }
+                        if ($p -and $p.Type -eq 'IFCRECTANGLEPROFILEDEF') { $solid = $s; $rectangle = $p; break }
                     }
                 }
                 if ($solid) { break }
@@ -4260,8 +4260,8 @@ function Get-HkzIfcBeam {
         if (-not $solid) { Write-Warning "the beam $id ('$name') has no rectangular extruded solid: left out"; continue }
         # Solid frame (in the beam's) and profile frame (2D, in the solid's).
         $sf = Join-HkzFrame $frame (Get-HkzStepAxisFrame $map $solid.Values[1])
-        $pf = Join-HkzFrame $sf (Get-HkzStepAxisFrame $map $profile.Values[2])
-        $xDim = [double]$profile.Values[3]; $yDim = [double]$profile.Values[4]
+        $pf = Join-HkzFrame $sf (Get-HkzStepAxisFrame $map $rectangle.Values[2])
+        $xDim = [double]$rectangle.Values[3]; $yDim = [double]$rectangle.Values[4]
         $dir = Convert-HkzFramePoint $sf (Get-HkzUnitVector (Get-HkzStepXyz $map $solid.Values[2] @(0, 0, 1))) -Vector
         $len = [double]$solid.Values[3]
         $start = $pf.O
