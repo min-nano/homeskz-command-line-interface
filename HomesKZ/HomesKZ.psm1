@@ -786,7 +786,8 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
             # A notice is closed with OK, under any title: a pure one (a result reset or a
             # repeat, with only OK; also one from before OK), or a new one with one of $Notes.
             $pure = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK' -and
-                @(@($script:RepeatedNotices) + @($script:ResetNotices) | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0
+                (@($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0 -or
+                @($script:ResetNotices | Where-Object { $text.Contains($_) }).Count -gt 0)
             if ($pure -or (-not $old -and $buttons -ccontains 'OK' -and @($notes | Where-Object { $text.Contains($_) }).Count -gt 0)) {
                 $busy = $true
                 if ($answered.ContainsKey($w.Hwnd) -and ([DateTime]::UtcNow - $answered[$w.Hwnd]).TotalSeconds -lt 2) { continue }
@@ -806,9 +807,13 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
             if (-not $answer -or -not ($box -or @('ホームズ君「構造EX」', 'ホームズ君', 'ホームズ君構造EX') -ccontains $w.Title)) { continue }
             $message = [pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title; ProcessId = $Dialog.ProcessId; Text = $text }
             if ($old) {
-                # A message from before OK: if it still keeps HomesKZ2 waiting at the
-                # deadline after the dialog hid, it is the reason (closed as well as it can be).
-                if (-not $late -or $shown -or $enabled) { continue }
+                # A message from before OK: if it keeps the dialog from taking OK (the dialog
+                # stays shown and disabled 2 s), or keeps HomesKZ2 waiting at the deadline
+                # after the dialog hid, it is the reason (closed as well as it can be).
+                $stuck = $shown -and -not [HomesKZ.Native]::IsWindowEnabled($Dialog.Hwnd)
+                if (-not $stuck -and ($shown -or $enabled -or -not $late)) { continue }
+                $turns[$w.Hwnd] = 1 + $(if ($turns.ContainsKey($w.Hwnd)) { $turns[$w.Hwnd] } else { 0 })
+                if ($stuck -and $turns[$w.Hwnd] -lt 7 -and -not $late) { continue }
                 Close-HkzMessage $message
                 & $fail "a message of HomesKZ2 from before OK keeps it waiting: $text"
             }
