@@ -745,10 +745,17 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $notes = @($Notes | Where-Object { $_ })
     $answered = @{}   # notice window -> when OK was pressed (one closing is still listed: 2 s)
+    $presses = @{}    # notice window -> OK presses (it should close after one)
     $turns = @{}      # other window -> turns seen (its text can come a moment after it)
     $quiet = $null    # since when the main window takes input with nothing else shown
     while ($true) {
-        if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "'$($Dialog.Title)' did not close within $TimeoutSeconds s") }
+        if ([DateTime]::UtcNow -gt $deadline) {
+            $open = @(Get-HkzTopWindow -ProcessId $Dialog.ProcessId | Where-Object { $_.Hwnd -ne $main.Hwnd } | ForEach-Object {
+                    "'$($_.Title)' $((@(Get-HkzChild $_.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim())".Trim() }) -join '; '
+            $was = if ([HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)) { "'$($Dialog.Title)' did not close" }
+            else { "the main window did not take input again after OK of '$($Dialog.Title)'" }
+            throw (New-HkzError "$was within $TimeoutSeconds s$(if ($open) { " (open: $open)" })")
+        }
         Start-Sleep -Milliseconds 300
         if (-not [HomesKZ.Native]::IsWindow($main.Hwnd)) { throw (New-HkzError "the main window of HomesKZ2 is gone after OK of '$($Dialog.Title)' (HomesKZ2 may have failed)") }
         $shown = [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)
@@ -759,11 +766,16 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
             $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
             $repeated = @($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0
             if ($repeated -or @($notes | Where-Object { $text.Contains($_) }).Count -gt 0) {
+                $presses[$w.Hwnd] = 1 + $(if ($presses.ContainsKey($w.Hwnd)) { $presses[$w.Hwnd] } else { 0 })
+                if ($presses[$w.Hwnd] -gt 3) { throw (New-HkzError "a notice of HomesKZ2 does not close with OK: $text") }
                 $answered[$w.Hwnd] = [DateTime]::UtcNow
                 try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
                 continue
             }
-            # Another window that stays 2 s: HomesKZ2's answer (closed as well as it can be).
+            # Another message (it has an answer button) that stays 2 s: HomesKZ2's answer
+            # (closed as well as it can be). Other new windows only hold off the end.
+            $buttons = @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and @('OK', 'キャンセル', 'いいえ', 'いいえ(&N)') -ccontains $_.Text })
+            if ($buttons.Count -eq 0) { continue }
             $turns[$w.Hwnd] = 1 + $(if ($turns.ContainsKey($w.Hwnd)) { $turns[$w.Hwnd] } else { 0 })
             if ($turns[$w.Hwnd] -lt 7) { continue }
             Close-HkzMessage ([pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title; ProcessId = $Dialog.ProcessId; Text = $text })
