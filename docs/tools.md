@@ -288,6 +288,7 @@ HomesKZ2 の IFC 出力（製品の出力の機能）を読むだけのコマン
 - `IFCBEAM` ごとに、`IfcLocalPlacement` を親までたどった絶対の位置と、`IfcExtrudedAreaSolid`（`IfcRectangleProfileDef`）の断面と長さを読みます。HomesKZ2 の IFC は配置の点が断面の中心なので、天端 = 中心の高さ + 梁せい / 2 です（Ver.5.20 で、`Set-HkzBeamLevel -Offset -100` の前後でちょうど 100 変わることを確認。調査 25）。断面の縦の辺を梁せい、横の辺を梁幅とします
 - 位置は 910 mm のグリッド番号（横は右へ、縦は下へ。IFC の Y は上へなので符号を変える）。図の編集のコマンドの `-GridX`・`-GridY` と同じ数です
 - `Name` は「木梁:<部位>:<階>_<番号>[_<分割の番号>]」。柱で分かれた梁は別の `IFCBEAM` になります
+- 長さの単位は `IFCUNITASSIGNMENT` の `LENGTHUNIT`（mm・cm・dm・m。ほかは例外）。端を切った梁（`IFCBOOLEANCLIPPINGRESULT` など）はその元の押し出しの形で読みます。水平でない梁（登り梁など）は警告して除きます
 - 梁せいが未計算の梁は、IFC から抜けたり梁せいが変わったりします（`Export-HkzIfc` は `-AllowUncalculated` が無いと出力しない）。先に `Invoke-HkzBeamCalc` を行います
 - Ver.5.20 で確認しました（2026-12-19。HomesKZ2 が出した IFC で、3 本の梁（床小梁・床大梁）の部位・梁幅・梁せいが `Get-HkzBeam` と一致すること）。伏図の図の天端高さの表示（-1469 など）との数の対応は未確認です
 

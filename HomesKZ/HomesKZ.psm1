@@ -5557,8 +5557,10 @@ function ConvertFrom-HkzStepString([string]$Text) {
 # The entities of a STEP file: a hashtable of '#id' -> @{ Type; Args (the raw text) }.
 function Read-HkzStepFile([string]$Path) {
     $text = [System.IO.File]::ReadAllText($Path)
-    $start = $text.IndexOf('DATA;')
-    if (-not $text.StartsWith('ISO-10303-21;') -or $start -lt 0) { throw (New-Object System.ArgumentException "not a STEP (IFC) file: $Path") }
+    # DATA; on a line of its own, after the header section (a header string could hold the word).
+    $data = [regex]::Match($text, '(?m)ENDSEC;\s*^\s*DATA;')
+    if (-not $text.TrimStart().StartsWith('ISO-10303-21;') -or -not $data.Success) { throw (New-Object System.ArgumentException "not a STEP (IFC) file: $Path") }
+    $start = $data.Index + $data.Length
     $map = @{}
     # One entity: #12=IFCTYPE(...); (strings can hold ';' and newlines).
     $rx = [regex]"#(\d+)\s*=\s*([A-Z0-9_]+)\s*\(((?:'(?:[^']|'')*'|[^;'])*)\)\s*;"
@@ -5676,17 +5678,18 @@ function Get-HkzIfcBeam {
     $ErrorActionPreference = 'Stop'
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-Object System.ArgumentException "No such file: $Path") }
     $map = Read-HkzStepFile (Resolve-Path -LiteralPath $Path).ProviderPath
-    # The length unit: mm in the IFC of HomesKZ2; metres (no prefix) are scaled.
+    # The length unit, of IFCUNITASSIGNMENT: mm in the IFC of HomesKZ2; metres
+    # (no prefix), cm and dm are scaled; another is an error.
     $scale = 1.0
-    foreach ($k in @($map.Keys)) {
-        if ($map[$k].Type -ne 'IFCSIUNIT' -or $map[$k].Args -notmatch '\.LENGTHUNIT\.') { continue }
-        $u = Get-HkzStepEntity $map $k
-        $scale = switch ($u.Values[2]) { '.MILLI.' { 1.0 } '.CENTI.' { 10.0 } '.DECI.' { 100.0 } $null { 1000.0 } default { 1.0 } }
-        break
+    $units = @($map.Keys | Where-Object { $map[$_].Type -eq 'IFCUNITASSIGNMENT' })
+    $lengths = @(foreach ($a in $units) { foreach ($u in @((Get-HkzStepEntity $map $a).Values[0])) { $e = Get-HkzStepEntity $map $u; if ($e -and $map[$u].Args -match '\.LENGTHUNIT\.') { $e } } })
+    if ($lengths.Count -gt 0 -and $lengths[0].Type -ne 'IFCSIUNIT') { throw (New-HkzError "unsupported length unit $($lengths[0].Type) in $Path") }
+    if ($lengths.Count -gt 0) {
+        $scale = switch ($lengths[0].Values[2]) { '.MILLI.' { 1.0 } '.CENTI.' { 10.0 } '.DECI.' { 100.0 } $null { 1000.0 } default { throw (New-HkzError "unsupported length unit prefix $($lengths[0].Values[2]) in $Path") } }
     }
     $grid = 910.0 / $scale   # one grid in the units of the file
     $round = { param([double]$v) [Math]::Round($v, 3) }
-    $beams = @($map.Keys | Where-Object { $map[$_].Type -eq 'IFCBEAM' } | Sort-Object { [int]$_.Substring(1) })
+    $beams = @($map.Keys | Where-Object { $map[$_].Type -eq 'IFCBEAM' -or $map[$_].Type -eq 'IFCBEAMSTANDARDCASE' } | Sort-Object { [int]$_.Substring(1) })
     foreach ($id in $beams) {
         $b = Get-HkzStepEntity $map $id
         $name = [string]$b.Values[2]
@@ -5699,6 +5702,8 @@ function Get-HkzIfcBeam {
                 if (-not $rep) { continue }
                 foreach ($it in @($rep.Values[3])) {
                     $s = Get-HkzStepEntity $map $it
+                    # A beam with cut ends: the solid is the first operand of a boolean result.
+                    for ($n = 0; $n -lt 8 -and $s -and ($s.Type -eq 'IFCBOOLEANCLIPPINGRESULT' -or $s.Type -eq 'IFCBOOLEANRESULT'); $n++) { $s = Get-HkzStepEntity $map $s.Values[1] }
                     if ($s -and $s.Type -eq 'IFCEXTRUDEDAREASOLID') {
                         $p = Get-HkzStepEntity $map $s.Values[0]
                         if ($p -and $p.Type -eq 'IFCRECTANGLEPROFILEDEF') { $solid = $s; $rectangle = $p; break }
@@ -5714,6 +5719,9 @@ function Get-HkzIfcBeam {
         $xDim = [double]$rectangle.Values[3]; $yDim = [double]$rectangle.Values[4]
         $dir = Convert-HkzFramePoint $sf (Get-HkzUnitVector (Get-HkzStepXyz $map $solid.Values[2] @(0, 0, 1))) -Vector
         $len = [double]$solid.Values[3]
+        # Width, depth and top are read for a level beam only (a sloped one, such as
+        # 登り梁, would need them across its axis and at both ends).
+        if ([Math]::Abs($dir[2]) -gt 1e-6) { Write-Warning "the beam $id ('$name') is not level: left out"; continue }
         $start = $pf.O
         $end = @(($start[0] + $dir[0] * $len), ($start[1] + $dir[1] * $len), ($start[2] + $dir[2] * $len))
         # Height of the section: how much of each side of the rectangle is vertical.
