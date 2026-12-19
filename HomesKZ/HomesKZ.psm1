@@ -708,7 +708,6 @@ function Get-HkzButtonStarting($W, [string]$Start) {
 # Throws with the text of a message HomesKZ2 shows instead (such as conditions
 # that are not set yet). Returns the main window.
 function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
-    $started = [DateTime]::UtcNow   # the timeout counts also the screen Via
     Clear-HkzStaleMessage $Main.ProcessId
     # Set-StrictMode: the keys HasLabel and Radio are optional.
     $labels = @(if ($Calc.ContainsKey('HasLabel')) { $Calc.HasLabel | Where-Object { $_ } })
@@ -721,9 +720,14 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
         return $true
     }
     if (-not (& $isScreen $Main)) {
+        $viaStarted = $null
         $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { $Calc.Button -and (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button })
+        # From the screen of 住宅性能表示 耐震等級 to one of 建築基準法: not by the
+        # text buttons there (that tab's buttons are not known), from the menu screen.
+        if ($Calc.Name.StartsWith('建築基準法', [StringComparison]::Ordinal) -and @(Get-HkzButtonStarting $Main '耐震等級チェック').Count -gt 0) { $buttons = @() }
         # No image button (Image $null): show the screen Via first, which has the text button.
         if ($buttons.Count -eq 0 -and $null -eq $Calc.Image -and $Calc.ContainsKey('Via')) {
+            $viaStarted = [DateTime]::UtcNow
             try { $Main = Enter-HkzCalcScreen $Main $TimeoutSeconds $script:Calculations[$Calc.Via] }
             catch { throw (New-HkzError "cannot show the screen of $($script:Calculations[$Calc.Via].Name), the way to $($Calc.Name): $($_.Exception.Message)") }
             $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button })
@@ -738,7 +742,9 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
             $Main = Enter-HkzMenuScreen $Main $TimeoutSeconds
             $null = Invoke-HkzButtonAt $Main -Width $Calc.Image[0] -Height $Calc.Image[1] -Offset $Calc.Image[2], $Calc.Image[3]   # height 0: any
         }
-        $deadline = $started.AddSeconds($TimeoutSeconds)
+        # From the press (less the time the screen Via took: one timeout in all).
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        if ($null -ne $viaStarted) { $deadline = $deadline - ([DateTime]::UtcNow - $viaStarted) }
         while ($true) {
             if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the screen of $($Calc.Name) did not open within $TimeoutSeconds s") }
             Start-Sleep -Milliseconds 500
@@ -759,12 +765,12 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                     continue
                 }
                 # 「基礎の構造計算について、入力不備または注意事項があります。表示しますか？」
-                # (Ver.5.20, entering 耐震等級 after 許容応力度計算): only whether to show
-                # them; いいえ goes on to the screen.
+                # (Ver.5.20, entering 耐震等級 after 許容応力度計算, and leaving it): only
+                # whether to show them; いいえ goes on to the screen, the text told.
                 $no = @($buttons | Where-Object { $_ -in @('いいえ(&N)', 'いいえ') })
                 $flat = $msg[0].Text -replace '\s+', ''
-                if ($Calc.Name -ceq '住宅性能表示 耐震等級' -and $flat.Contains('基礎の構造計算について、入力不備または注意事項があります。表示しますか') -and $no.Count -gt 0) {
-                    Write-Verbose "$($msg[0].Text) -> $($no[0])"
+                if ($flat.Contains('基礎の構造計算について、入力不備または注意事項があります。表示しますか') -and $no.Count -gt 0) {
+                    Write-Warning "HomesKZ2 says: $($msg[0].Text) -> $($no[0])"
                     try { $null = Invoke-HkzButton $msg[0] $no[0] } catch { Write-Verbose "could not answer: $_" }
                     continue
                 }
