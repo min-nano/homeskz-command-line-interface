@@ -76,6 +76,8 @@ Describe 'commands that need HomesKZ2' {
 Describe 'calculations' {
     It '<_> takes -Calculation <calc>' -ForEach @(
         @{ cmd = 'Invoke-HkzCalc'; calc = '偏心率' }
+        @{ cmd = 'Invoke-HkzCalc'; calc = '四分割法' }
+        @{ cmd = 'Invoke-HkzCalc'; calc = '偏心率・四分割法' }
         @{ cmd = 'Invoke-HkzCalc'; calc = '柱小径' }
     ) {
         { & $cmd -Calculation $calc -ProcessId 1 } | Should -Throw '*no main window*'
@@ -85,10 +87,20 @@ Describe 'calculations' {
         { Invoke-HkzCalc -Calculation '許容応力度計算' -ProcessId 1 } | Should -Throw -ExceptionType ([System.Management.Automation.ParameterBindingException])
     }
 
-    It 'knows the screen of every calculation it accepts' {
-        $set = (Get-Command Invoke-HkzCalc).Parameters['Calculation'].Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] }
+    It '<_> knows the screen of every calculation it accepts' -ForEach @('Invoke-HkzCalc', 'Export-HkzReport') {
+        $set = (Get-Command $_).Parameters['Calculation'].Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] }
         $known = & $script:Module { @($script:Calculations.Keys) }
         @($set.ValidValues | Sort-Object) | Should -Be @($known | Sort-Object)
+    }
+
+    It 'chooses the 判定方法 <radio> for <calc>' -ForEach @(
+        @{ calc = '偏心率'; radio = '偏心率' }
+        @{ calc = '四分割法'; radio = '四分割法' }
+        @{ calc = '偏心率・四分割法'; radio = '両方' }
+    ) {
+        $c = & $script:Module { param($k) $script:Calculations[$k] } $calc
+        $c.Radio | Should -Be $radio
+        $c.Table | Should -Be '壁の配置判定表'
     }
 }
 
@@ -385,6 +397,25 @@ Describe 'messages' {
         $script:Pressed.Clear()
         @(& $script:Module { Get-HkzMessage 1 -IncludeRepeated }).Count | Should -Be 2
         @($script:Pressed).Count | Should -Be 0
+    }
+
+    It 'answers the notice of 1/2 of 壁量 and leaves other messages' {
+        Mock -ModuleName HomesKZ Get-HkzMessage {
+            if ($script:Shown++ -eq 0) {
+                New-Message 9 'いずれかの階・方向で耐力壁の壁量が必要壁量の1/2を下回っています。 確認してください。'
+                New-Message 10 '許容応力度計算が未計算です。'
+            }
+        }
+        $texts = @(& $script:Module { Close-HkzNotice 1 @{ $script:WallNotice = 'OK' } 300 })
+        $texts.Count | Should -Be 1
+        $texts[0] | Should -BeLike '*1/2*'
+        @($script:Pressed) | Should -Be @('9 OK')
+    }
+
+    It 'answers the notice of 1/2 before a report and its save dialog' {
+        $m = New-Message 11 "いずれかの階・方向で耐力壁の壁量が`r`n必要壁量の1/2を下回っています。"
+        & $script:Module { param($m) Resolve-HkzNotice $m $script:ReportNotices } $m | Should -Not -BeNullOrEmpty
+        @($script:Pressed) | Should -Be @('11 OK')
     }
 
     It 'closes a completion notice left from before, and no other message' {
