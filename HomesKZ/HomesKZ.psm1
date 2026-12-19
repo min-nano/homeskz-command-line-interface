@@ -25,6 +25,7 @@ $script:FindWaitMs = 5000
 $script:DefaultExe = 'C:\HomesKZ\HomesKZ2.exe'
 $script:CellCopied = $false   # a cell was copied through the clipboard (Read-HkzGridCell)
 $script:CellLastText = ''     # the text of the last cell copied
+$script:CellForeign = $false  # another app copied while the cells were read
 
 # ================================================================ internal
 
@@ -922,7 +923,7 @@ function Read-HkzGridCell([IntPtr]$Grid) {
             if ([HomesKZ.Native]::ClipSeq() -ne $seq) {
                 # Put there by HomesKZ2 (not copied in another app meanwhile).
                 $owner = [HomesKZ.Native]::ClipOwnerPid()
-                if ($owner -ne 0 -and $owner -ne $hkz) { throw (New-HkzError 'something was copied in another app while the table was read') }
+                if ($owner -ne 0 -and $owner -ne $hkz) { $script:CellForeign = $true; throw (New-HkzError 'something was copied in another app while the table was read') }
                 $t = [HomesKZ.Native]::ClipboardText()
                 if ($null -eq $t) { Start-Sleep -Milliseconds 100; continue }   # not opened (held by another app): again
                 $got = @{ Text = $t; Owned = ($owner -eq $hkz) }
@@ -933,7 +934,7 @@ function Read-HkzGridCell([IntPtr]$Grid) {
         if ($got) {
             # No owner (whose copy cannot be told): the same text from a second copy.
             if (-not $got.Owned -and $null -eq $unowned) { $unowned = $got.Text; continue }
-            if (-not $got.Owned -and $got.Text -cne $unowned) { throw (New-HkzError 'the clipboard gave two texts for one cell (something copied in another app?)') }
+            if (-not $got.Owned -and $got.Text -cne $unowned) { $script:CellForeign = $true; throw (New-HkzError 'the clipboard gave two texts for one cell (something copied in another app?)') }
             $script:CellLastText = $got.Text
             return $(if ($got.Text) { ConvertFrom-HkzCellText $got.Text } else { '' })
         }
@@ -1035,6 +1036,7 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     $saved = if ($only -eq 1) { [HomesKZ.Native]::ClipboardText() } else { $null }
     $script:CellCopied = $false
     $script:CellLastText = ''
+    $script:CellForeign = $false
     if ($null -eq $saved) {
         [HomesKZ.Native]::ReleaseClipOwner()
         Write-Warning "the items of 入力不備チェック were not read: the clipboard $(if ($only -eq 0) { 'holds something other than text, which could not be put back' } else { 'could not be opened' })"
@@ -1054,14 +1056,18 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
                 }
                 if ($items.Count -lt $t.Count) { Write-Warning "read $($items.Count) of the $($t.Count) items of 【$($t.Head)】 of 入力不備チェック" }
                 $r.($t.Name) = $items
-            } catch { Write-Warning "could not read the items of 【$($t.Head)】 of 入力不備チェック: $_" }
+            } catch {
+                if ($script:CellForeign) { throw }   # someone else's copy: no more tables, nothing put back
+                Write-Warning "could not read the items of 【$($t.Head)】 of 入力不備チェック: $_"
+            }
         }
     } catch {
         Write-Warning "could not read the items of 入力不備チェック: $_"
     } finally {
         # Only if a cell was copied, and not over something copied by someone
         # else meanwhile: the clipboard holds the last cell's text, or nothing.
-        if ($script:CellCopied) {
+        if ($script:CellForeign) { Write-Warning 'something was copied in another app during the read: it is left on the clipboard' }
+        elseif ($script:CellCopied) {
             $now = [HomesKZ.Native]::ClipboardText()
             if ($null -ne $now -and $now -cne '' -and $now -cne $script:CellLastText) { Write-Warning 'the clipboard was changed during the read: the text before it is not put back' }
             elseif (-not [HomesKZ.Native]::SetClipboardText($saved)) { Write-Warning 'could not put the text back on the clipboard' }
