@@ -656,11 +656,17 @@ function Close-HkzNotice([int]$ProcId, [hashtable]$Answer, [int]$Ms) {
     $texts = @()
     $until = [DateTime]::UtcNow.AddMilliseconds($Ms)
     $answered = @{}   # window -> when it was answered (one being closed is still listed)
+    $count = @{}      # window -> times answered (one that stays after 3 is thrown)
     while ([DateTime]::UtcNow -lt $until) {
         foreach ($m in @(Get-HkzMessage $ProcId)) {
             if ($answered.ContainsKey($m.Hwnd) -and ([DateTime]::UtcNow - $answered[$m.Hwnd]).TotalSeconds -lt 2) { continue }
             $t = Resolve-HkzNotice $m $Answer
-            if ($null -ne $t) { $texts += $t; $answered[$m.Hwnd] = [DateTime]::UtcNow; $until = [DateTime]::UtcNow.AddMilliseconds($Ms) }
+            if ($null -eq $t) { continue }
+            $count[$m.Hwnd] = 1 + $(if ($count.ContainsKey($m.Hwnd)) { $count[$m.Hwnd] } else { 0 })
+            if ($count[$m.Hwnd] -gt 3) { throw (New-HkzError "a notice of HomesKZ2 does not close: $t") }
+            if ($count[$m.Hwnd] -eq 1) { $texts += $t }
+            $answered[$m.Hwnd] = [DateTime]::UtcNow
+            $until = [DateTime]::UtcNow.AddMilliseconds($Ms)
         }
         Start-Sleep -Milliseconds 250
     }
@@ -1727,16 +1733,22 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $sawDone = $false   # $Done came before the PDF was whole
     $turns = @{}        # message window -> turns seen without being answered
-    $answered = @{}     # notice window answered (still listed while it closes)
+    $answered = @{}     # notice window -> when answered (still listed while it closes)
+    $count = @{}        # notice window -> times answered (one that stays after 3 is thrown)
     while ($true) {
         if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the PDF was not written within $TimeoutSeconds s") }
         Start-Sleep -Milliseconds 500
         if ($sawDone -and (Test-HkzPdfFile $Path) -ge 0) { break }
-        $msg = @(Get-HkzMessage $ProcId -IncludeRepeated:([bool]$Done))
+        # Not a notice answered in the last 2 s (it is still listed while it closes).
+        $msg = @(Get-HkzMessage $ProcId -IncludeRepeated:([bool]$Done) | Where-Object { -not ($answered.ContainsKey($_.Hwnd) -and ([DateTime]::UtcNow - $answered[$_.Hwnd]).TotalSeconds -lt 2) })
         if ($msg.Count -eq 0) { continue }
         $text = $msg[0].Text
-        if ($answered.ContainsKey($msg[0].Hwnd)) { continue }
-        if ($null -ne (Resolve-HkzNotice $msg[0] $wall)) { $answered[$msg[0].Hwnd] = $true; continue }   # also after 保存
+        if ($null -ne (Resolve-HkzNotice $msg[0] $wall)) {   # also after 保存
+            $count[$msg[0].Hwnd] = 1 + $(if ($count.ContainsKey($msg[0].Hwnd)) { $count[$msg[0].Hwnd] } else { 0 })
+            if ($count[$msg[0].Hwnd] -gt 3) { throw (New-HkzError "a notice of HomesKZ2 does not close: $text") }
+            $answered[$msg[0].Hwnd] = [DateTime]::UtcNow
+            continue
+        }
         # Its text or buttons can come a moment after its window, or a press can
         # fail: 3 turns (1.5 s) before it is taken as it is.
         $turns[$msg[0].Hwnd] = 1 + $(if ($turns.ContainsKey($msg[0].Hwnd)) { $turns[$msg[0].Hwnd] } else { 0 })
