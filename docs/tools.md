@@ -22,6 +22,14 @@
 | `Get-HkzBeam` | `-Plan`: `2階小屋`・`2階床`・`1階床`、`-GridX`・`-GridY`: 梁の上の、端と他の梁から離れた点（グリッド番号）、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `Plan`・`GridX`・`GridY`・`Part`（部位）・`Width`（梁幅 mm）・`AutoDepth`（自動算定値。梁せい計算の前は空）・`EditDepth`（編集値）・`Depth`（使う方）・`DepthSource`（`自動算定値`・`編集値`）・`Species`（樹種名）・`Material`・`Grade`・`Note` |
 | `Get-HkzIfcBeam` | `-Path`: `Export-HkzIfc` で出した .ifc（HomesKZ2 は使わない） | 梁ごとに `Name`（例 `木梁:軒桁:1_1_0`）・`Part`（部位）・`Id`・`StartX`・`StartY`・`EndX`・`EndY`（中心線の両端のグリッド番号）・`Length`・`Width`・`Depth`・`Top`・`Bottom`（mm。IFC の原点からの高さ） |
 | `Set-HkzBeamLevel` | `-Plan`、`-GridX`・`-GridY`、`-Offset`: 基準高さからの mm（負は下、正は上、0 で基準高さ）、`-ProcessId`、`-TimeoutSeconds` | `Plan`・`GridX`・`GridY`・`Part`・`Offset` |
+| `Get-HkzColumn` | `-Storey`: 1〜3、`-GridX`・`-GridY`: 柱の中心（グリッド番号）、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `Storey`・`GridX`・`GridY`・`Width`・`Depth`（mm）・`Species`・`Material`・`Grade`・`AutoBuckling`（座屈長さの自動設定値 mm）・`ManualBuckling`（手入力値の欄）・`Buckling`（使う方）・`BucklingSource`（`自動設定値`・`手入力値`） |
+| `Set-HkzColumnBuckling` | `-Storey`、`-GridX`・`-GridY`、`-Length`: 座屈長さ mm（手入力値）または `-Auto`（自動設定値に戻す）、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Buckling`・`BucklingSource` |
+| `Add-HkzColumn` | `-Storey`、`-GridX`・`-GridY`: 柱を置く点、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Added` |
+| `Remove-HkzAtticStorage` | `-Storey`、`-GridX`・`-GridY`: 小屋裏収納の中の点、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Removed` |
+| `Add-HkzBoardWall` | `-Storey`、`-FromX`・`-FromY`・`-ToX`・`-ToY`: 壁の両端（柱の位置。横か縦の壁）、`-Face`: 面材の側 `上`・`下`（横の壁）・`左`・`右`（縦の壁）、`-Row`: 「壁材種」の表の行（1 から）、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`FromX`・`FromY`・`ToX`・`ToY`・`Face`・`Row` |
+| `Move-HkzOpening` | `-Storey`、`-GridX`・`-GridY`: 開口の上の点、`-ToGridX`・`-ToGridY`: その点の移動先（差の分だけ動く）、`-ProcessId`、`-TimeoutSeconds` | 指定の値 |
+| `Resize-HkzOpening` | `-Storey`、`-GridX`・`-GridY`: 動かす端の近くの開口の中の点、`-ToGridX`・`-ToGridY`: 端の新しい位置、`-ProcessId`、`-TimeoutSeconds` | 指定の値 |
+| `Add-HkzDimensionPoint` | `-Storey`、`-GridX`・`-GridY`: 寸法線の端点・分割点、`-Distance`: mm、`-Direction`: `上`・`下`（「上に」「下に」）など、`-ProcessId`、`-TimeoutSeconds` | 指定の値 |
 | `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
 | `Invoke-HkzBeamCalc` | `-ResetManualDepth`（手入力の梁せいをリセット。省略すると残す）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Total`・`NG`・`OverRatio`（検定結果一覧の件数。一覧が無いデータでは空）・`ManualDepth`・`Title` |
 | `Export-HkzBeamReport` | `-Path`: .pdf の絶対パス、`-Report`: `計算書`（既定）・`計算結果一覧表`、`-All`（計算書を「すべて印刷」で）、`-Force`（計算書では前回の分割の `<名前>_N.pdf` も消す）、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length`・`Paths`（書かれた全てのファイル。計算書が分割されたときは `<名前>_2.pdf` などが続く） |
@@ -205,7 +213,32 @@ CAD 入力の図は HomesKZ2 が独自に描画しており、部材を名前や
 - `Remove-HkzBearingWall`: 点を右クリック → 「耐力壁削除」（確認なし）。もう一度右クリックして耐力壁が残っていないことを確かめます。面材は取り付いた側を右クリックするので `-Face` で側を指定します（中心線から 9 px。1/100）。
 - `Set-HkzBrace`: 点を右クリック → 「耐力壁変更」→ 窓「耐力壁変更」の［シングル］・［ダブル］→［OK］。もう一度右クリックし、「筋かい向き反転」（シングルの筋かいだけに出る）の有無で確かめます。
 
-- Ver.5.20 で確認しました（2026-12-17。e2e と、面材の壁がある物件のコピーで `-Face`。`Undo-HkzEdit` で図が元と同じになること）。柱の追加は、既に柱があるところをクリックすると確認なしで柱が消え、柱の有無を読む手段がまだ無いため未実装です。
+- Ver.5.20 で確認しました（2026-12-17。e2e と、面材の壁がある物件のコピーで `-Face`。`Undo-HkzEdit` で図が元と同じになること）。柱の追加は `Add-HkzColumn`（「柱と小屋裏」）です。
+
+### 面材の耐力壁の追加・開口・寸法線
+
+[調査の結果](survey-results.md) 23・24 から実装したもので、実機での確認はまだです。
+
+- `Add-HkzBoardWall`: ［壁材種］→ 窓「壁材種」で［部分入力］［耐力壁］を選び、表の行をクリック（見出し約 25 px、1 行 15 px。16 行より下はホイール `WM_MOUSEWHEEL` で 1 ノッチ 3 行動かす。初めに上端まで戻す）→ ステータスバーが「3点入力」になったことを確かめる → 図で始点・終点・取り付く側の点（壁の中心線から 1/100 で 9 px。側は中心線のどちら側かだけで決まる）→ リセットの知らせに OK →「壁材種」を閉じて入力を抜ける → 側を右クリックして「耐力壁削除」が出ることを確かめる（閉じた直後は出ないことがあるので、間を置いて読み直す）
+  - 表の行の名前は読めないため、`-Row` は数で指定する。表は「使用する」がオンのユーザー定義の材種（※）の後に、「壁材種設定」の「標準材種」のうち「使用する」がオンのものを同じ順に並べたもの（筋かい・「倍率なし」・「高倍率合板張耐力壁」は出ない）
+  - 表の最後の 2 行より下まで動かすと止まって行がずれる場合がある（ホイールの量で数えるため。最後の行を選ぶときは確認が要る）
+  - 同じ側に既に面材がある（「他の面材と重なる位置には入力できません。」）・開口がある（「開口部と重なる位置には入力できません。」）ときは、メッセージを閉じて例外
+- `Move-HkzOpening`・`Resize-HkzOpening`: CAD 入力の［開口部］の下の行の［移動］・［幅変更］→ 1 点目で開口を選ぶ（選ばれると強調されるので、図の窓の画像の差で確かめる。差が無ければ `ArgumentException`）→ 2 点目 → 入力を抜ける。［移動］は 2 点の差の分だけ動き、［幅変更］は 1 点目に近い端が 2 点目に動く。今の位置・幅は読めない
+- `Add-HkzDimensionPoint`: ［　　寸法線］→ 窓「寸法線」の［分割点追加（数値入力）］→ 寸法線の端点・分割点をクリック → 窓「寸法線　位置入力」で「上に」「下に」と mm → ［OK］→「寸法線」を閉じて入力を抜ける。窓が出なければ `ArgumentException`。横の寸法線のラジオの名前は未調査
+- 図の画像は `PrintWindow` で HomesKZ2 の図の窓に描かせたものを、メモリの中で比べるだけで、保存しません
+
+## 柱と小屋裏（#24・#25）
+
+柱は CAD 入力の図でクリックしても何も読めないため、「柱の小径」の画面の［ 柱 個別設定 (樹種,寸法,座屈長さ)］で読みます（[調査の結果](survey-results.md) 15・22）。位置の指定と換算は「図の編集」と同じです。
+
+- 画面: `$script:Calculations['柱小径']` の画面に、検討方法のラジオを選ばずに入ります（選ぶと物件の設定が変わるため）。階は図の上のラジオで選びます
+- ［ 柱 個別設定］→ 案内「クリックした柱の断面寸法・樹種および位置条件を設定します。…」に OK → 柱をクリック → 窓「柱 断面寸法・樹種」（388×415）。**柱の無いところでは何も出ない**ので、窓が出るかで柱の有無が分かります（柱の中心から 1/100 で約 7 px）
+- 窓を閉じても個別設定の入力は続きます。抜けるには［ 柱 全体設定 (樹種,寸法)］の窓「柱 断面寸法・樹種設定」を［キャンセル］で閉じます（Esc・右クリック・［柱の小径］では抜けない）
+- `Get-HkzColumn`: 窓の W・D のコンボ、樹種名・材料・等級のラベル、グループ「座屈長さ」のラジオ（MSAA）・自動設定値のラベル・手入力値の欄を読み、［キャンセル］で閉じます。柱が無ければ `ArgumentException`
+- `Set-HkzColumnBuckling`: 同じ窓で「手入力値を使用」を選んで mm を入れるか、`-Auto` で「自動設定値を使用」を選び、［OK］（メッセージ無し。Ver.5.20）。開き直して値を確かめます
+- `Add-HkzColumn`: CAD 入力の［柱］は、既に柱があるところをクリックすると確認なしで柱を消すため、先に上の方法で柱が無いことを確かめます（あれば `ArgumentException`）。CAD 入力の画面で［柱］→ 点を 1 回クリック → リセットの知らせに OK →「壁材種」の窓を開いて閉じて入力を抜け、もう一度柱の小径の画面で柱があることを確かめます。柱の断面は「柱 全体設定」の値です（CAD 入力の画面に柱の大きさの部品は無い）。`Undo-HkzEdit` で消せます
+- `Remove-HkzAtticStorage`: CAD 入力の［小屋裏収納］の行の［削除］→ 図形の中を 1 回クリック（確認なし）→ 入力を抜けます。消えたことは文字で読めないため、図の窓の画像（`PrintWindow`。メモリの中だけで比べ、保存しない）がクリックの前後で変わったかで確かめ、変わらなければ小屋裏収納が無いとして `ArgumentException` です
+- これらのコマンドは、調査 22 の結果から実装したもので、実機での確認はまだです（柱の小径の画面で階のラジオが使えるかも未確認）
 
 ## 梁（#26）
 
