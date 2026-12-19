@@ -749,6 +749,9 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
 # Cancels an input dialog, best effort (used before throwing).
 function Stop-HkzInputDialog($Dialog) {
     try { $null = Invoke-HkzButton $Dialog 'キャンセル' } catch { Write-Verbose "could not cancel '$($Dialog.Title)': $_" }
+    # Wait (at most 5 s) until it is gone: a press on its owner meanwhile is lost.
+    $until = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $until -and [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)) { Start-Sleep -Milliseconds 100 }
 }
 
 # The one visible label of $Window whose text, without white space, is $Text
@@ -3556,6 +3559,494 @@ function Undo-HkzEdit {
     } finally { Exit-HkzLock $lock }
 }
 
+# ---------------------------------------------------------------- columns (#24, #25)
+
+# The screen 柱の小径 for the columns, without choosing its 検討方法 (that would
+# change the project): $script:Calculations['柱小径'] without Radio.
+function Get-HkzColumnScreen {
+    $c = $script:Calculations['柱小径'].Clone()
+    $c['Radio'] = $null
+    return $c
+}
+
+$script:ColumnTitle = '柱 断面寸法・樹種'
+
+# Starts 「柱 個別設定」 on the screen 柱の小径 ($Main): presses
+# ［ 柱 個別設定 (樹種,寸法,座屈長さ)］ and answers OK to its note
+# 「クリックした柱の断面寸法・樹種および位置条件を設定します。…」
+# (docs/survey-results.md 15, 22). The input goes on until Exit-HkzColumnInput.
+function Start-HkzColumnInput($Main, [int]$TimeoutSeconds) {
+    $procId = $Main.ProcessId
+    $b = Find-HkzRetry { Get-HkzButtonLoose $Main '柱 個別設定 (樹種,寸法,座屈長さ)' }
+    $null = Invoke-HkzPress $b.Hwnd
+    $note = 'クリックした柱の'
+    $deadline = [DateTime]::UtcNow.AddSeconds([Math]::Min(10, $TimeoutSeconds))
+    $seen = $false
+    $pressedAt = [DateTime]::MinValue   # not pressed again for 2 s while it closes
+    while ([DateTime]::UtcNow -lt $deadline) {
+        $n = @(Find-HkzWindowWithText $procId $note)
+        if ($n.Count -eq 0) { if ($seen) { return } }
+        else {
+            $seen = $true
+            if (([DateTime]::UtcNow - $pressedAt).TotalSeconds -ge 2) {
+                $pressedAt = [DateTime]::UtcNow
+                try { $null = Invoke-HkzButton $n[0] 'OK' } catch { Write-Verbose "could not press OK: $_" }
+            }
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    if (-not $seen) { throw (New-HkzError "no note '$note…' after ［ 柱 個別設定］") }
+    throw (New-HkzError "the note '$note…' did not close")
+}
+
+# Ends 「柱 個別設定」: Esc, right clicks and ［柱の小径］ do not; opening the
+# window of ［ 柱 全体設定 (樹種,寸法)］ and cancelling it does (docs/survey-results.md 22).
+function Exit-HkzColumnInput($Main, [int]$TimeoutSeconds, [switch]$Quiet) {
+    # -Quiet: after another error, which a failure here must not hide.
+    if ($Quiet) { try { Exit-HkzColumnInput $Main $TimeoutSeconds } catch { Write-Verbose "could not end 柱 個別設定: $_" }; return }
+    # A column window still open would take the press: cancel it first.
+    foreach ($open in @(Get-HkzTopWindow -Title $script:ColumnTitle -ProcessId $Main.ProcessId | Where-Object { $_.Title -ceq $script:ColumnTitle })) { Stop-HkzInputDialog $open }
+    $b = Find-HkzRetry { Get-HkzButtonLoose $Main '柱 全体設定 (樹種,寸法)' }
+    $null = Invoke-HkzPress $b.Hwnd
+    $w = Wait-HkzExactWindow '柱 断面寸法・樹種設定' $Main.ProcessId $TimeoutSeconds
+    $null = Invoke-HkzButton $w 'キャンセル'
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while ([HomesKZ.Native]::IsWindow($w.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($w.Hwnd)) {
+        if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "'柱 断面寸法・樹種設定' did not close") }
+        Start-Sleep -Milliseconds 200
+    }
+}
+
+# Clicks $Point of the drawing $View while 「柱 個別設定」 goes on and returns the
+# window 「柱 断面寸法・樹種」 that opens for the column there, or $null if none
+# opens (no column within about 7 px at 1/100). A window that opens late is
+# cancelled and makes it an error.
+function Open-HkzColumnAt($View, [int[]]$Point, [int]$TimeoutSeconds) {
+    $procId = $View.ProcessId
+    $find = { @(Get-HkzTopWindow -Title $script:ColumnTitle -ProcessId $procId | Where-Object { $_.Title -ceq $script:ColumnTitle })[0] }
+    if (& $find) { throw (New-HkzError "'$($script:ColumnTitle)' is already open: close it first") }
+    Send-HkzPlanClick $View $Point
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    while ($true) {
+        Start-Sleep -Milliseconds 200
+        $dialog = & $find
+        if ($dialog) { return $dialog }
+        $m = @(Get-HkzMessage $procId)
+        if ($m.Count -gt 0) { Close-HkzMessage $m[0]; throw (New-HkzError "HomesKZ2 says: $($m[0].Text)") }
+        if ([DateTime]::UtcNow -gt $deadline) {
+            if (-not [HomesKZ.Native]::Idle($View.Hwnd, $TimeoutSeconds * 1000)) { throw (New-HkzError "HomesKZ2 does not answer after the click on the column (within $TimeoutSeconds s)") }
+            Start-Sleep -Milliseconds 500
+            $dialog = & $find
+            if ($dialog) {
+                Stop-HkzInputDialog $dialog
+                throw (New-HkzError "'$($script:ColumnTitle)' opened too late to be read (HomesKZ2 is slow): try again")
+            }
+            return $null
+        }
+    }
+}
+
+# Reads the window 「柱 断面寸法・樹種」 (docs/survey-results.md 22).
+function Read-HkzColumnDialog($Dialog) {
+    Find-HkzRetry {
+        $kids = @(Get-HkzChild $Dialog.Hwnd)
+        $auto = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq '自動設定値を使用' })
+        $manual = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq '手入力値を使用' })
+        if ($auto.Count -ne 1 -or $manual.Count -ne 1) { throw (New-HkzError "expected the radio buttons 自動設定値を使用 and 手入力値を使用 in '$($Dialog.Title)'") }
+        # The value set automatically: the label right of 自動設定値を使用 on its line.
+        $a = $auto[0].Rect
+        $autoLabel = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Rect[0] -ge $a[0] + $a[2] - 4 -and $_.Rect[0] -le $a[0] + $a[2] + 60 -and [Math]::Abs(($_.Rect[1] + $_.Rect[3] / 2) - ($a[1] + $a[3] / 2)) -le $a[3] / 2 } | Sort-Object { $_.Rect[0] })
+        $box = [HomesKZ.Native]::FieldNear($manual[0].Hwnd, $false)
+        if ($box -eq [IntPtr]::Zero) { throw (New-HkzError "no box right of 手入力値を使用 in '$($Dialog.Title)'") }
+        $heads = @('樹種名', '材料', '等級', '備考')
+        $usesManual = Test-HkzOn $Dialog '手入力値を使用'
+        if ($autoLabel.Count -eq 0) { throw (New-HkzError "no value right of 自動設定値を使用 in '$($Dialog.Title)'") }
+        $autoValue = ConvertTo-HkzNumber (($autoLabel[0].Text -replace '[,\s]|mm$', ''))
+        $manualValue = ConvertTo-HkzNumber (([HomesKZ.Native]::Text($box) -replace '[,\s]|mm$', ''))
+        [pscustomobject]@{
+            Width          = ConvertTo-HkzNumber ((Read-HkzComboText (Get-HkzComboRightOf $Dialog 'W')) -replace 'mm$', '')
+            Depth          = ConvertTo-HkzNumber ((Read-HkzComboText (Get-HkzComboRightOf $Dialog 'D')) -replace 'mm$', '')
+            Species        = Read-HkzLabelRightOf $Dialog '樹種名' $heads
+            Material       = Read-HkzLabelRightOf $Dialog '材料' $heads
+            Grade          = Read-HkzLabelRightOf $Dialog '等級' $heads
+            AutoBuckling   = $autoValue
+            ManualBuckling = $manualValue
+            Buckling       = $(if ($usesManual) { $manualValue } else { $autoValue })
+            BucklingSource = $(if ($usesManual) { '手入力値' } else { '自動設定値' })
+            ManualBox      = $box
+        }
+    }
+}
+
+# The image of the window $Hwnd (Native.ClientImage) once it is idle and the
+# same twice in a row (300 ms apart, at most 10 tries); $null if it cannot be
+# read or does not settle.
+function Get-HkzStableImage([IntPtr]$Hwnd) {
+    $last = $null
+    for ($i = 0; $i -lt 10; $i++) {
+        $null = [HomesKZ.Native]::Idle($Hwnd, 2000)
+        Start-Sleep -Milliseconds 300
+        $img = [HomesKZ.Native]::ClientImage($Hwnd)
+        if ($null -eq $img) { return $null }
+        if ($null -ne $last -and [HomesKZ.Native]::ImageDiff($last, $img) -eq 0) { return $img }
+        $last = $img
+    }
+    return $null
+}
+
+# Shows the screen 柱の小径 at storey $Storey with grid ($X, $Y) in view, and
+# starts 「柱 個別設定」. Returns @{ Main; View; Point }.
+function Enter-HkzColumnInput([int]$ProcessId, [int]$Storey, [double]$X, [double]$Y, [int]$TimeoutSeconds) {
+    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds (Get-HkzColumnScreen)
+    if ($Storey) { Select-HkzStorey $main $Storey }
+    $view = Show-HkzPlanPoint $main $X $Y $TimeoutSeconds
+    $point = Get-HkzPlanPoint $view $X $Y
+    # If starting fails after its button was pressed, end the input (as the
+    # callers' finally would) so that HomesKZ2 is not left in it.
+    try { Start-HkzColumnInput $main $TimeoutSeconds }
+    catch { $err = $_; Exit-HkzColumnInput $main $TimeoutSeconds -Quiet; throw $err }
+    return @{ Main = $main; View = $view; Point = $point }
+}
+
+# Whether a column stands at grid ($X, $Y) of storey $Storey: the click of
+# 「柱 個別設定」 opens its window, which is cancelled (nothing changed).
+function Test-HkzColumnAt([int]$ProcessId, [int]$Storey, [double]$X, [double]$Y, [int]$TimeoutSeconds, [double]$Near = 0) {
+    $c = Enter-HkzColumnInput $ProcessId $Storey $X $Y $TimeoutSeconds
+    $found = $false
+    try {
+        # With $Near (grids), also the 8 points that far across, down and diagonally.
+        $points = @(@{ X = $X; Y = $Y })
+        if ($Near -gt 0) {
+            foreach ($d in @(@(-1, 0), @(1, 0), @(0, -1), @(0, 1), @(-1, -1), @(1, -1), @(-1, 1), @(1, 1))) { $points += @{ X = $X + $d[0] * $Near; Y = $Y + $d[1] * $Near } }
+        }
+        foreach ($q in $points) {
+            # A point next to the given one outside the part shown (at the edge of
+            # the drawing) has nothing there to find: left out.
+            try { $p = Get-HkzPlanPoint $c.View $q.X $q.Y }
+            catch { if ($q.X -eq $X -and $q.Y -eq $Y) { throw }; Write-Verbose "($($q.X), $($q.Y)) is not shown: $_"; continue }
+            $dialog = Open-HkzColumnAt $c.View $p $TimeoutSeconds
+            if ($dialog) { Stop-HkzInputDialog $dialog; $found = $true; break }
+        }
+    } catch { $err = $_; Exit-HkzColumnInput $c.Main $TimeoutSeconds -Quiet; throw $err }
+    Exit-HkzColumnInput $c.Main $TimeoutSeconds
+    return $found
+}
+
+<#
+.SYNOPSIS
+Reads a column (柱): its section, wood and buckling length (座屈長さ).
+
+.DESCRIPTION
+Shows the screen 柱の小径 (its 検討方法 is left as it is) and the storey,
+scrolls the drawing to the place if needed, and with
+［ 柱 個別設定 (樹種,寸法,座屈長さ)］ clicks the column there, reads the window
+「柱 断面寸法・樹種」 and cancels it (nothing is changed). Then ends the input
+with ［ 柱 全体設定］ > ［キャンセル］.
+
+Throws an ArgumentException if there is no column at the place (the click
+takes a column within about 7 px at 1/100: about 185 mm).
+
+.PARAMETER Storey
+The storey: 1 to 3.
+
+.PARAMETER GridX
+The place across, as a grid number (Get-HkzGridLine): the center of the column.
+
+.PARAMETER GridY
+The place down, as a grid number.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 60.
+
+.OUTPUTS
+Storey, GridX, GridY, Width and Depth (W and D, mm), Species (樹種名), Material,
+Grade, AutoBuckling (自動設定値, mm), ManualBuckling (the value of 手入力値,
+mm), Buckling (the one used), BucklingSource (自動設定値 or 手入力値).
+#>
+function Get-HkzColumn {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 3)]
+        [int]$Storey,
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $lock = Enter-HkzLock
+    try {
+        $c = Enter-HkzColumnInput $ProcessId $Storey $GridX $GridY $TimeoutSeconds
+        try {
+            $dialog = Open-HkzColumnAt $c.View $c.Point $TimeoutSeconds
+            if (-not $dialog) { throw (New-Object System.ArgumentException "no column at grid ($GridX, $GridY) of storey $Storey") }
+            try { $r = Read-HkzColumnDialog $dialog }
+            finally { if ([HomesKZ.Native]::IsWindowVisible($dialog.Hwnd)) { Stop-HkzInputDialog $dialog } }
+        } catch { $err = $_; Exit-HkzColumnInput $c.Main $TimeoutSeconds -Quiet; throw $err }
+        Exit-HkzColumnInput $c.Main $TimeoutSeconds
+        [pscustomobject]@{
+            Storey = $Storey; GridX = $GridX; GridY = $GridY
+            Width = $r.Width; Depth = $r.Depth; Species = $r.Species; Material = $r.Material; Grade = $r.Grade
+            AutoBuckling = $r.AutoBuckling; ManualBuckling = $r.ManualBuckling; Buckling = $r.Buckling; BucklingSource = $r.BucklingSource
+        }
+    } finally { Exit-HkzLock $lock }
+}
+
+<#
+.SYNOPSIS
+Sets the buckling length (座屈長さ) of one column, or puts back the value set automatically.
+
+.DESCRIPTION
+As Get-HkzColumn, opens the window 「柱 断面寸法・樹種」 of the column; chooses
+「手入力値を使用」 and types -Length, or with -Auto chooses 「自動設定値を使用」;
+presses OK (HomesKZ2 says nothing, Ver.5.20). Then opens the window again to
+check the value and cancels it.
+
+Throws an ArgumentException if there is no column at the place.
+
+.PARAMETER Storey
+The storey: 1 to 3.
+
+.PARAMETER GridX
+The place across, as a grid number: the center of the column.
+
+.PARAMETER GridY
+The place down, as a grid number.
+
+.PARAMETER Length
+The buckling length, mm (「手入力値を使用」).
+
+.PARAMETER Auto
+Use the value set automatically (「自動設定値を使用」: from the storey height).
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 60.
+#>
+function Set-HkzColumnBuckling {
+    [CmdletBinding(DefaultParameterSetName = 'Length')]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 3)]
+        [int]$Storey,
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [Parameter(Mandatory = $true, ParameterSetName = 'Length')]
+        [ValidateRange(1, 99999)]
+        [int]$Length,
+        [Parameter(Mandatory = $true, ParameterSetName = 'Auto')]
+        [switch]$Auto,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    # By the parameter set, not the switch's value (-Auto:$false would else type 0).
+    $useAuto = $PSCmdlet.ParameterSetName -eq 'Auto'
+    if ($useAuto -and -not $Auto) { throw (New-Object System.ArgumentException '-Auto:$false is not a length: give -Length') }
+    $lock = Enter-HkzLock
+    try {
+        $c = Enter-HkzColumnInput $ProcessId $Storey $GridX $GridY $TimeoutSeconds
+        try {
+            $dialog = Open-HkzColumnAt $c.View $c.Point $TimeoutSeconds
+            if (-not $dialog) { throw (New-Object System.ArgumentException "no column at grid ($GridX, $GridY) of storey $Storey") }
+            $done = $false
+            try {
+                $r = Read-HkzColumnDialog $dialog
+                if ($useAuto) { Set-HkzRadio $dialog '自動設定値を使用' }
+                else {
+                    Set-HkzRadio $dialog '手入力値を使用'
+                    $null = Find-HkzRetry { if (-not [HomesKZ.Native]::IsWindowEnabled($r.ManualBox)) { throw (New-HkzError 'the box of 手入力値 is still disabled') } }
+                    Set-HkzEditText $r.ManualBox ([string]$Length) '座屈長さ（手入力値）'
+                }
+                Close-HkzInputDialog $dialog $script:EditNotices $TimeoutSeconds
+                $done = $true
+            } finally { if (-not $done -and [HomesKZ.Native]::IsWindowVisible($dialog.Hwnd)) { Stop-HkzInputDialog $dialog } }
+            Complete-HkzEdit $c.Main.ProcessId
+            # Read back.
+            $dialog = Open-HkzColumnAt $c.View $c.Point $TimeoutSeconds
+            if (-not $dialog) { throw (New-HkzError "the column at grid ($GridX, $GridY) did not open again to check the buckling length") }
+            try { $after = Read-HkzColumnDialog $dialog }
+            finally { if ([HomesKZ.Native]::IsWindowVisible($dialog.Hwnd)) { Stop-HkzInputDialog $dialog } }
+        } catch { $err = $_; Exit-HkzColumnInput $c.Main $TimeoutSeconds -Quiet; throw $err }
+        Exit-HkzColumnInput $c.Main $TimeoutSeconds
+        if ($useAuto -and $after.BucklingSource -cne '自動設定値') { throw (New-HkzError "the column at grid ($GridX, $GridY) does not use 自動設定値 after OK") }
+        if (-not $useAuto -and ($after.BucklingSource -cne '手入力値' -or $after.ManualBuckling -ne $Length)) { throw (New-HkzError "the buckling length of the column at grid ($GridX, $GridY) reads $($after.ManualBuckling) ($($after.BucklingSource)) after OK, not $Length") }
+        [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Buckling = $after.Buckling; BucklingSource = $after.BucklingSource }
+    } finally { Exit-HkzLock $lock }
+}
+
+<#
+.SYNOPSIS
+Adds a column (柱) at a place of the CAD input drawing.
+
+.DESCRIPTION
+A click of ［柱］ on a column that is there removes it, without a question
+(docs/survey-results.md 18), so the command first checks that there is no
+column at the place (as Get-HkzColumn, on the screen 柱の小径), and throws an
+ArgumentException if there is one. Then shows the storey on the CAD input
+screen, presses ［柱］, clicks the place once, closes the notices that tell
+what was reset, and ends the input. Last, checks on the screen 柱の小径 that
+the column is there.
+
+The section of the new column is that of 「柱 全体設定」 (［ 柱 全体設定
+(樹種,寸法)］ of the screen 柱の小径; 105 in the samples): the CAD input
+screen has no setting for it. Undo-HkzEdit removes the column.
+
+.PARAMETER Storey
+The storey: 1 to 3.
+
+.PARAMETER GridX
+The place across, as a grid number (Get-HkzGridLine), such as a crossing of
+grid lines. HomesKZ2 does not snap the click: give the exact grid number.
+
+.PARAMETER GridY
+The place down, as a grid number.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 60.
+#>
+function Add-HkzColumn {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 3)]
+        [int]$Storey,
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $lock = Enter-HkzLock
+    try {
+        # Also a column up to 0.25 grid away: ［柱］ near one may remove it.
+        if (Test-HkzColumnAt $ProcessId $Storey $GridX $GridY $TimeoutSeconds 0.25) {
+            throw (New-Object System.ArgumentException "a column is at or near grid ($GridX, $GridY) of storey $Storey (［柱］ there could remove it)")
+        }
+        $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
+        $view = Show-HkzPlanPoint $main $GridX $GridY $TimeoutSeconds
+        $point = Get-HkzPlanPoint $view $GridX $GridY
+        $null = Invoke-HkzButton $main '柱'
+        try {
+            Start-Sleep -Milliseconds 300
+            Send-HkzPlanClick $view $point
+            Complete-HkzEdit $main.ProcessId
+        } finally { Exit-HkzCadInput (Get-HkzMainWindow $main.ProcessId) $TimeoutSeconds }
+        if (-not (Test-HkzColumnAt $main.ProcessId $Storey $GridX $GridY $TimeoutSeconds)) {
+            throw (New-HkzError "no column at grid ($GridX, $GridY) of storey $Storey after ［柱］ (the click did not take?)")
+        }
+        [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Added = $true }
+    } finally { Exit-HkzLock $lock }
+}
+
+# The button of $Window on the line of the button $Row (same top within half
+# its height, to its right) whose text is $Text, such as ［削除］ of the line of
+# ［小屋裏収納等］ (several lines of the CAD input panel have a ［削除］).
+function Get-HkzButtonOnLine($Window, [string]$Row, [string]$Text) {
+    $kids = @(Get-HkzChild $Window.Hwnd)
+    $r = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -and ($_.Text -replace '\s', '') -ceq ($Row -replace '\s', '') })
+    if ($r.Count -ne 1) { throw (New-HkzError "expected 1 button '$Row' in '$($Window.Title)', found $($r.Count)") }
+    $rr = $r[0].Rect
+    $b = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Text -and $_.Rect[0] -gt $rr[0] -and [Math]::Abs($_.Rect[1] - $rr[1]) -le $rr[3] / 2 } | Sort-Object { $_.Rect[0] })
+    if ($b.Count -eq 0) { throw (New-HkzError "no button '$Text' on the line of '$Row' in '$($Window.Title)'") }
+    return $b[0]
+}
+
+<#
+.SYNOPSIS
+Removes an attic storage (小屋裏収納) of the CAD input drawing.
+
+.DESCRIPTION
+Shows the storey on the CAD input screen, presses ［削除］ of the line of
+［小屋裏収納等］ and clicks inside the attic storage at the place (HomesKZ2 asks
+nothing; docs/survey-results.md 15). Closes the notices that tell what was
+reset and ends the input. Whether something was removed is told by the image
+of the drawing (PrintWindow, kept in memory only): if it did not change,
+there was no attic storage at the place, and an ArgumentException is thrown.
+Undo-HkzEdit puts it back.
+
+.PARAMETER Storey
+The storey of the attic storage as the CAD input shows it: 1 to 3.
+
+.PARAMETER GridX
+The place across, as a grid number (Get-HkzGridLine): a point inside the
+attic storage, away from its edges and from walls.
+
+.PARAMETER GridY
+The place down, as a grid number.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 60.
+#>
+function Remove-HkzAtticStorage {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 3)]
+        [int]$Storey,
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $lock = Enter-HkzLock
+    try {
+        $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
+        $view = Show-HkzPlanPoint $main $GridX $GridY $TimeoutSeconds
+        $point = Get-HkzPlanPoint $view $GridX $GridY
+        $b = Find-HkzRetry { Get-HkzButtonOnLine $main '小屋裏収納等' '削除' }
+        $null = Invoke-HkzPress $b.Hwnd
+        $diff = -1
+        try {
+            # The image before: taken once the drawing is idle and the same twice
+            # (a repaint after ［削除］ would read as a change); without it, nothing is clicked.
+            # The mouse is moved to the point first, so that what HomesKZ2 draws
+            # for the hover alone is in the image before too.
+            [HomesKZ.Native]::PostMove($view.Hwnd, $point[0], $point[1])
+            $before = Get-HkzStableImage $view.Hwnd
+            if ($null -eq $before) { throw (New-HkzError "cannot read a steady image of the drawing ($([HomesKZ.Native]::LastImageError)); nothing was removed") }
+            Send-HkzPlanClick $view $point
+            Complete-HkzEdit $main.ProcessId
+            if (-not [HomesKZ.Native]::Idle($view.Hwnd, $TimeoutSeconds * 1000)) { throw (New-HkzError "HomesKZ2 does not answer after the click (within $TimeoutSeconds s)") }
+            $after = Get-HkzStableImage $view.Hwnd
+            $diff = if ($null -eq $after) { -1 } else { [HomesKZ.Native]::ImageDiff($before, $after) }
+        } finally { Exit-HkzCadInput (Get-HkzMainWindow $main.ProcessId) $TimeoutSeconds }
+        Write-Verbose "pixels changed: $diff"
+        if ($diff -lt 0) { throw (New-HkzError "cannot read the image of the drawing to check the removal ($([HomesKZ.Native]::LastImageError)); Undo-HkzEdit undoes it if something was removed") }
+        if ($diff -eq 0) { throw (New-Object System.ArgumentException "no attic storage at grid ($GridX, $GridY) of storey $Storey (the drawing did not change)") }
+        [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Removed = $true }
+    } finally { Exit-HkzLock $lock }
+}
+
 # ---------------------------------------------------------------- beams of the 伏図 (#26)
 
 # The framing plans (伏図) whose buttons were surveyed (Ver.5.20, 2 storeys;
@@ -3723,14 +4214,16 @@ function Read-HkzLabelRightOf($Window, [string]$Head, [string[]]$Headings = @())
 
 # The combo box right of the label $Head of $Window on its line, whatever its
 # parent (梁幅 of 「樹種・断面寸法（個別）」 can be in a panel 「Frame1」 of its
-# own, Ver.5.20): the nearest one within 120 px.
+# own, Ver.5.20): the nearest one that starts right of the label's left edge
+# and within 120 px of its right edge (W and D of 「柱 断面寸法・樹種」 start
+# inside their label's rectangle, Ver.5.20).
 function Get-HkzComboRightOf($Window, [string]$Head) {
     $kids = @(Get-HkzChild $Window.Hwnd)
     $l = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -ceq $Head })
     if ($l.Count -ne 1) { throw (New-HkzError "expected 1 label '$Head' in '$($Window.Title)', found $($l.Count)") }
     $lr = $l[0].Rect
     $c = @($kids | Where-Object {
-            $_.Visible -and $_.Class -like '*COMBOBOX*' -and $_.Rect[0] -ge $lr[0] + $lr[2] - 4 -and $_.Rect[0] -le $lr[0] + $lr[2] + 120 -and
+            $_.Visible -and $_.Class -like '*COMBOBOX*' -and $_.Rect[0] -gt $lr[0] -and $_.Rect[0] -le $lr[0] + $lr[2] + 120 -and
             [Math]::Abs(($_.Rect[1] + $_.Rect[3] / 2) - ($lr[1] + $lr[3] / 2)) -le [Math]::Max($lr[3], $_.Rect[3]) / 2
         } | Sort-Object { $_.Rect[0] })
     if ($c.Count -eq 0) { throw (New-HkzError "no combo box right of '$Head' (within 120 px) in '$($Window.Title)'") }
@@ -4036,5 +4529,5 @@ function Set-HkzBeamLevel {
     } finally { Exit-HkzLock $lock }
 }
 
-Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Set-HkzBeamLevel
+Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Set-HkzBeamLevel, Get-HkzColumn, Set-HkzColumnBuckling, Add-HkzColumn, Remove-HkzAtticStorage
 

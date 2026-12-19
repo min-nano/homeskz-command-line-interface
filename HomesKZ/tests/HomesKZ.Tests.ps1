@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzGridLine', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Remove-HkzBearingWall', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
+            Should -Be @('Add-HkzColumn', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBearingWall', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
     }
 
     It 'has a valid manifest' {
@@ -183,6 +183,11 @@ Describe '梁せい計算 and 許容応力度計算' {
 
     It 'rejects -All with 計算結果一覧表' {
         { Export-HkzBeamReport -Path (Join-Path $TestDrive 'beam.pdf') -Report 計算結果一覧表 -All -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'does not choose the 検討方法 of 柱の小径 for the columns' {
+        & $script:Module { (Get-HkzColumnScreen).Radio } | Should -BeNullOrEmpty
+        & $script:Module { $script:Calculations['柱小径'].Radio } | Should -Not -BeNullOrEmpty
     }
 
     It 'does not show the beam screen with a text button' {
@@ -447,6 +452,42 @@ Describe 'Native' {
         [HomesKZ.Native]::SendChars($script:Below.Handle, $name)
         [HomesKZ.Native]::Text($script:Below.Handle) | Should -BeExactly $name
     }
+
+    It 'counts the pixels that differ between two images' {
+        [HomesKZ.Native]::ImageDiff([byte[]]@(1, 2, 3, 255, 4, 5, 6, 255), [byte[]]@(1, 2, 3, 0, 4, 5, 7, 255)) | Should -Be 1
+        [HomesKZ.Native]::ImageDiff([byte[]]@(1, 2, 3, 4), [byte[]]@(1, 2, 3, 4, 5, 6, 7, 8)) | Should -Be -1
+        [HomesKZ.Native]::ImageDiff($null, [byte[]]@(1, 2, 3, 4)) | Should -Be -1
+    }
+
+    It 'reads the image of a window and tells when it changes' {
+        # A form of its own, not layered (the form above is transparent), off the screen.
+        $f = New-Object System.Windows.Forms.Form
+        $f.ShowInTaskbar = $false
+        $f.StartPosition = 'Manual'
+        $f.SetBounds(-3000, -3000, 200, 100)
+        $box = New-Object System.Windows.Forms.TextBox
+        $box.SetBounds(10, 10, 150, 20)
+        $f.Controls.Add($box)
+        try {
+            $f.Show()
+            [System.Windows.Forms.Application]::DoEvents()
+            $a = [HomesKZ.Native]::ClientImage($box.Handle)
+            # The runner of CI has no desktop that paints (PrintWindow fails
+            # there): then the reason must be given. On a desktop (the VM of
+            # docs/survey.md, scripts/e2e-vm.ps1) the image is read.
+            if ($null -eq $a) {
+                [HomesKZ.Native]::LastImageError | Should -Not -BeNullOrEmpty
+                Set-ItResult -Inconclusive -Because "PrintWindow does not paint here: $([HomesKZ.Native]::LastImageError)"
+                return
+            }
+            [HomesKZ.Native]::LastImageError | Should -BeNullOrEmpty
+            $a.Length | Should -Be ($box.ClientSize.Width * $box.ClientSize.Height * 4)
+            [HomesKZ.Native]::ImageDiff($a, [HomesKZ.Native]::ClientImage($box.Handle)) | Should -Be 0
+            $box.Text = 'WWWWWWWWWWWW'
+            [System.Windows.Forms.Application]::DoEvents()
+            [HomesKZ.Native]::ImageDiff($a, [HomesKZ.Native]::ClientImage($box.Handle)) | Should -BeGreaterThan 0
+        } finally { $f.Close(); $f.Dispose() }
+    }
 }
 
 Describe 'drawings (#24)' {
@@ -458,6 +499,11 @@ Describe 'drawings (#24)' {
         @{ name = 'Undo-HkzEdit'; params = @{} }
         @{ name = 'Get-HkzBeam'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28 } }
         @{ name = 'Set-HkzBeamLevel'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28; Offset = -100 } }
+        @{ name = 'Get-HkzColumn'; params = @{ Storey = 1; GridX = 41; GridY = 28 } }
+        @{ name = 'Set-HkzColumnBuckling'; params = @{ Storey = 1; GridX = 41; GridY = 28; Length = 2700 } }
+        @{ name = 'Set-HkzColumnBuckling'; params = @{ Storey = 1; GridX = 41; GridY = 28; Auto = $true } }
+        @{ name = 'Add-HkzColumn'; params = @{ Storey = 2; GridX = 41; GridY = 28 } }
+        @{ name = 'Remove-HkzAtticStorage'; params = @{ Storey = 2; GridX = 41; GridY = 28 } }
     ) {
         { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
     }
@@ -468,6 +514,9 @@ Describe 'drawings (#24)' {
         @{ name = 'Set-HkzBrace'; why = 'an unknown type'; params = @{ Storey = 1; GridX = 41; GridY = 28; Type = 'たすき' } }
         @{ name = 'Get-HkzBeam'; why = 'the plan 基礎'; params = @{ Plan = '基礎'; GridX = 41.5; GridY = 28 } }
         @{ name = 'Set-HkzBeamLevel'; why = 'an offset out of range'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28; Offset = 10000 } }
+        @{ name = 'Set-HkzColumnBuckling'; why = 'both -Length and -Auto'; params = @{ Storey = 1; GridX = 41; GridY = 28; Length = 2700; Auto = $true } }
+        @{ name = 'Set-HkzColumnBuckling'; why = 'a length of 0'; params = @{ Storey = 1; GridX = 41; GridY = 28; Length = 0 } }
+        @{ name = 'Add-HkzColumn'; why = 'storey 0'; params = @{ Storey = 0; GridX = 41; GridY = 28 } }
     ) {
         $err = $null
         try { & $name @params -ProcessId 1 } catch { $err = $_ }
