@@ -28,7 +28,7 @@
 | `Export-HkzAllowableStressReport` | `-Path`: .pdf の絶対パス、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length` |
 | `Close-HkzProject` | `-DiscardChanges`、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `ProcessId` |
 | `Save-HkzProject` | `-Path`: 名前を付けて保存するときの .HK5 の絶対パス（省略すると開いたファイルに上書き保存）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `Path`・`Title` |
-| `Export-HkzIfc` | `-Path`: .ifc の絶対パス（フォルダは既存）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Path`・`Length` |
+| `Export-HkzIfc` | `-Path`: .ifc の絶対パス（フォルダは既存）、`-AllowUncalculated`（未計算の部位があっても出力する）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Path`・`Length` |
 
 `-ProcessId` は、HomesKZ2 が複数動いているときに使うものを指定します。コマンドの一覧は `HomesKZ.psd1` の `FunctionsToExport` と対応しており、変更する場合は両方を直します。
 
@@ -273,6 +273,8 @@ IFC から読み込んだだけのデータで「入力不備チェック」に�
 
 1. 入力画面にいるときは［メニュー］でメニューの画面に戻る。
 2. 画像ボタン「BIM図面審査（IFCファイル出力）」（150×47、パネルの左上から 995,617。「CAD・他ソフト連携」の列のボタンは同じ大きさのものが多いので位置で区別する）を押す。設定の画面は無く、すぐに保存の画面「IFCファイルの保存」が出る。
+   - 梁せい・基礎の配筋が未計算のとき（編集で計算結果がリセットされた後など）は、先に「・梁せいが未設定・未計算の横架材があります。…IFC出力を続行してもよろしいですか？」（［OK］［キャンセル］）が出る。`-AllowUncalculated` があれば［OK］、無ければ［キャンセル］を押して例外にする（何も出力しない）。梁せいが未計算の梁は IFC から抜けたり、梁せいが変わったりする（Ver.5.20 で確認。docs/survey-results.md の 25）
+   - ほかのメッセージが 2 秒残ったら、閉じて例外にする
 3. ファイル名を入れて［保存(&S)］。
 4. 「IFCファイルの出力が完了しました。」（出力先のパスを含む）の OK を押す。
 
