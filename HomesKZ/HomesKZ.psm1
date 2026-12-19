@@ -658,6 +658,7 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
             $null = Invoke-HkzButtonAt $Main -Width $Calc.Image[0] -Height $Calc.Image[1] -Offset $Calc.Image[2], $Calc.Image[3]   # height 0: any
         }
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        $grey = 0   # the notice of グレー本2025年版 closed (it is shown again several times)
         while ($true) {
             if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the screen of $($Calc.Name) did not open within $TimeoutSeconds s") }
             Start-Sleep -Milliseconds 500
@@ -673,6 +674,15 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                 # 「未計算」の状態になりました。」 (Ver.5.20, after 梁せい計算): a notice, OK.
                 $buttons = @(Get-HkzChild $msg[0].Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
                 if ($msg[0].Text.Contains('モードへ切り替わったため') -and $buttons -ccontains 'OK') {
+                    Write-Verbose "$($msg[0].Text) -> OK"
+                    try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
+                    continue
+                }
+                # Data of Ver.5.10x or older, on entering 梁せい算定: a notice that the
+                # results can change (グレー本2025年版), with only OK. HomesKZ2 shows it
+                # again after OK (5 times in a row, Ver.5.20): closed up to 20 times.
+                if ($msg[0].Text.Contains('グレー本2025年版') -and $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK' -and $grey -lt 20) {
+                    $grey++
                     Write-Verbose "$($msg[0].Text) -> OK"
                     try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
                     continue
@@ -1684,12 +1694,14 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     while ($true) {
         if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the PDF was not written within $TimeoutSeconds s") }
         Start-Sleep -Milliseconds 500
-        if ($sawDone -and (Test-HkzPdfFile $Path) -ge 0) { break }
+        if ($sawDone -and (Test-HkzPdfFile $Path) -ge 0) { $doneText = Read-HkzLaterDone $ProcId $Done $doneText; break }
         $msg = @(Get-HkzMessage $ProcId -IncludeRepeated:([bool]$Done))
         if ($msg.Count -eq 0) { continue }
         $text = $msg[0].Text
         $buttons = @(Get-HkzChild $msg[0].Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
-        $notice = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK' -and @($Notices | Where-Object { $_ -and $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0
+        # Compared without white space (HomesKZ2 breaks the lines of some).
+        $flat = $text -replace '\s', ''
+        $notice = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK' -and @($Notices | Where-Object { $_ -and $flat.StartsWith(($_ -replace '\s', ''), [StringComparison]::Ordinal) }).Count -gt 0
         Close-HkzMessage $msg[0]
         if ($notice) { Write-Verbose "notice while writing: $text"; continue }
         if ($Done) {
@@ -1698,7 +1710,7 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
             # output (Get-HkzMessage) comes before the file is whole. Wait on.
             # Also when HomesKZ2 still writes it: it is taken once it is whole.
             if ((Test-HkzPdfFile $Path) -lt 0) { Write-Verbose "'$text' before the PDF is whole: waiting on"; $sawDone = $true; $doneText = $text; continue }
-            $doneText = $text
+            $doneText = Read-HkzLaterDone $ProcId $Done $text
             break
         }
         if (-not $text.StartsWith('PDFファイルを出力しました。')) { throw (New-HkzError "HomesKZ2 says: $text") }
@@ -1716,6 +1728,20 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     # With $Done, its text too (for the caller, not the user).
     if ($Done) { $r | Add-Member -NotePropertyName Text -NotePropertyValue $doneText }
     $r
+}
+
+# The text of $Done to take: one that comes within 3 s after $Text (the first
+# one seen may be of an earlier output, shown again), else $Text. Closes them.
+function Read-HkzLaterDone([int]$ProcId, [string]$Done, [string]$Text) {
+    $until = [DateTime]::UtcNow.AddSeconds(3)
+    while ([DateTime]::UtcNow -lt $until) {
+        Start-Sleep -Milliseconds 300
+        foreach ($m in @(Get-HkzMessage $ProcId -IncludeRepeated | Where-Object { $_.Text.StartsWith($Done, [StringComparison]::Ordinal) })) {
+            Close-HkzMessage $m
+            $Text = $m.Text
+        }
+    }
+    return $Text
 }
 
 # The size of the file $Path if it is a whole PDF (it starts with "%PDF-" and
@@ -2615,12 +2641,8 @@ function Invoke-HkzBeamCalc {
                 if ($choice.Count -gt 0) { $null = Invoke-HkzButton $choice[0] $answer; $manual = $answer; continue }
                 $msg = @(Get-HkzMessage $procId)
                 if ($msg.Count -eq 0) { continue }
-                $msg[0] | Add-Member -NotePropertyName Buttons -NotePropertyValue @(Get-HkzChild $msg[0].Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
                 Close-HkzMessage $msg[0]
                 if ($msg[0].Text.StartsWith('梁せい計算が終了しました。', [StringComparison]::Ordinal)) { break }
-                # Data of Ver.5.10x or older: a notice that the results can change
-                # (グレー本2025年版). Closed with OK; the calculation goes on (Ver.5.20).
-                if ($msg[0].Buttons.Count -eq 1 -and $msg[0].Buttons[0] -ceq 'OK' -and $msg[0].Text.Contains('グレー本2025年版')) { Write-Verbose "notice: $($msg[0].Text)"; continue }
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
             $list = @(Get-HkzChild $calc.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq '検定結果一覧' })
@@ -2768,18 +2790,6 @@ function Export-HkzBeamReport {
             # waited for, up to 60 s.
             $until = [DateTime]::UtcNow.AddSeconds(60)
             $count = if ($result.Text -match '(\d+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
-            if ($count -eq 0) {
-                # The message taken may be one of an earlier output shown again: this
-                # output's, with the count, can come a moment later (3 s).
-                $later = [DateTime]::UtcNow.AddSeconds(3)
-                while ($count -eq 0 -and [DateTime]::UtcNow -lt $later) {
-                    Start-Sleep -Milliseconds 300
-                    foreach ($m in @(Get-HkzMessage $procId -IncludeRepeated | Where-Object { $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })) {
-                        Close-HkzMessage $m
-                        if ($m.Text -match '(\d+)ファイルに分けて') { $count = [int]$Matches[1] }
-                    }
-                }
-            }
             $parts = @(Get-HkzSplitPdf $Path)
             if ($count -gt 0 -and $parts.Count + 1 -gt $count) { throw (New-HkzError "HomesKZ2 says it wrote $count files, found $($parts.Count + 1) (another program may write <name>_N.pdf)") }
             while ($count -gt 0 -and $parts.Count + 1 -lt $count) {
