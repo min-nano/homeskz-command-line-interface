@@ -525,6 +525,15 @@ Describe 'Get-HkzIfcBeam' {
         $script:Beams[1].Bottom | Should -Be 3404
     }
 
+    It 'scales a file in metres, also with white space before its header' {
+        $f = Join-Path $TestDrive 'm.ifc'
+        $text = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures\beams.ifc')).Replace('.MILLI.', '$')
+        [System.IO.File]::WriteAllText($f, "`r`n" + $text)
+        $m = @(Get-HkzIfcBeam $f)
+        $m.Count | Should -Be 2
+        $m[0].Length | Should -Be ($script:Beams[0].Length * 1000)
+    }
+
     It 'rejects a file that is not IFC' {
         $f = Join-Path $TestDrive 'x.ifc'
         Set-Content -LiteralPath $f -Value 'x'
