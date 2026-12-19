@@ -2731,15 +2731,18 @@ function Export-HkzBeamReport {
             }
             $result = Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。' $oldParts
             # The parts: Save-HkzPdf can return on a 「一括印刷を完了しました。」 left
-            # from an earlier output as soon as <name>.pdf is whole, so wait until
-            # the parts are all whole PDFs and stay the same (names and sizes) for 3 s.
+            # from an earlier output as soon as <name>.pdf is whole (the loop above
+            # closes those left before the confirmation, but one can be shown
+            # again later), so wait until the parts are all whole PDFs and stay the
+            # same (names and sizes) for 10 s, within a new $TimeoutSeconds.
+            $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
             $parts = @(); $sig = $null; $since = [DateTime]::UtcNow
             while ($true) {
                 $parts = @(Get-HkzSplitPdf $Path)
                 $now = ($parts | ForEach-Object { "$_=$((Get-Item -LiteralPath $_).Length)" }) -join '|'
                 $whole = @($parts | Where-Object { (Test-HkzPdfFile $_) -lt 0 }).Count -eq 0
                 if ($now -cne $sig -or -not $whole) { $sig = $now; $since = [DateTime]::UtcNow }
-                elseif (([DateTime]::UtcNow - $since).TotalSeconds -ge 3) { break }
+                elseif (([DateTime]::UtcNow - $since).TotalSeconds -ge 10) { break }
                 if ([DateTime]::UtcNow -gt $deadline) {
                     $bad = @($parts | Where-Object { (Test-HkzPdfFile $_) -lt 0 })
                     if ($bad.Count -gt 0) { throw (New-HkzError "the file is not a complete PDF: $($bad[0])") }
