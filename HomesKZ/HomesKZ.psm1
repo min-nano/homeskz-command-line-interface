@@ -4097,5 +4097,257 @@ function Set-HkzBeamLevel {
     } finally { Exit-HkzLock $lock }
 }
 
-Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Set-HkzBeamLevel
+# ---------------------------------------------------------------- beams of an IFC file (#26)
+
+# Splits the arguments of a STEP entity, such as "'a',#12,(1.,2.),$,.T.", into
+# a list: strings (without quotes), references ('#12' as [string]), numbers
+# ([double]), $null ($ and *), enumerations ('.T.'), and nested lists.
+function ConvertFrom-HkzStepArgument([string]$Text) {
+    $pos = 0
+    $parse = $null
+    $parse = {
+        $list = New-Object System.Collections.ArrayList
+        while ($script:stepPos -lt $Text.Length) {
+            $c = $Text[$script:stepPos]
+            if ($c -eq ')') { $script:stepPos++; break }
+            if ($c -eq ',' -or [char]::IsWhiteSpace($c)) { $script:stepPos++; continue }
+            if ($c -eq '(') {
+                $script:stepPos++
+                $null = $list.Add((& $parse))
+                continue
+            }
+            if ($c -eq "'") {
+                $sb = New-Object System.Text.StringBuilder
+                $script:stepPos++
+                while ($script:stepPos -lt $Text.Length) {
+                    $d = $Text[$script:stepPos]
+                    if ($d -eq "'") {
+                        if ($script:stepPos + 1 -lt $Text.Length -and $Text[$script:stepPos + 1] -eq "'") { $null = $sb.Append("'"); $script:stepPos += 2; continue }
+                        $script:stepPos++; break
+                    }
+                    $null = $sb.Append($d); $script:stepPos++
+                }
+                $null = $list.Add((ConvertFrom-HkzStepString $sb.ToString()))
+                continue
+            }
+            $end = $script:stepPos
+            while ($end -lt $Text.Length -and ',)('.IndexOf($Text[$end]) -lt 0) { $end++ }
+            $tok = $Text.Substring($script:stepPos, $end - $script:stepPos).Trim()
+            $script:stepPos = $end
+            # A typed value such as IFCLABEL('x'): the value inside.
+            if ($end -lt $Text.Length -and $Text[$end] -eq '(') {
+                $script:stepPos++
+                $inner = (& $parse)
+                $null = $list.Add($(if ($inner.Count -gt 0) { $inner[0] } else { $null }))
+                continue
+            }
+            if ($tok -eq '$' -or $tok -eq '*') { $null = $list.Add($null); continue }
+            $n = 0.0
+            if ([double]::TryParse($tok, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$n)) { $null = $list.Add($n); continue }
+            $null = $list.Add($tok)
+        }
+        return , $list.ToArray()
+    }
+    $script:stepPos = $pos
+    return , (& $parse)
+}
+
+# Decodes the escapes of a STEP string: \X2\hhhh…\X0\ (UTF-16), \X\hh (8 bits)
+# and \S\c (the upper half of ISO 8859-1). HomesKZ2 writes Japanese names with \X2\.
+function ConvertFrom-HkzStepString([string]$Text) {
+    $t = [regex]::Replace($Text, '\\X2\\((?:[0-9A-Fa-f]{4})+)\\X0\\', {
+            param($m)
+            $hex = $m.Groups[1].Value
+            -join (0..($hex.Length / 4 - 1) | ForEach-Object { [char][Convert]::ToInt32($hex.Substring($_ * 4, 4), 16) })
+        })
+    $t = [regex]::Replace($t, '\\X\\([0-9A-Fa-f]{2})', { param($m) [string][char][Convert]::ToInt32($m.Groups[1].Value, 16) })
+    $t = [regex]::Replace($t, '\\S\\(.)', { param($m) [string][char]([int][char]$m.Groups[1].Value[0] + 128) })
+    return $t.Replace('\\', '\')
+}
+
+# The entities of a STEP file: a hashtable of '#id' -> @{ Type; Args (the raw text) }.
+function Read-HkzStepFile([string]$Path) {
+    $text = [System.IO.File]::ReadAllText($Path)
+    $start = $text.IndexOf('DATA;')
+    if (-not $text.StartsWith('ISO-10303-21;') -or $start -lt 0) { throw (New-Object System.ArgumentException "not a STEP (IFC) file: $Path") }
+    $map = @{}
+    # One entity: #12=IFCTYPE(...); (strings can hold ';' and newlines).
+    $rx = [regex]"#(\d+)\s*=\s*([A-Z0-9_]+)\s*\(((?:'(?:[^']|'')*'|[^;'])*)\)\s*;"
+    foreach ($m in $rx.Matches($text, $start)) {
+        $map['#' + $m.Groups[1].Value] = @{ Type = $m.Groups[2].Value; Args = $m.Groups[3].Value }
+    }
+    return $map
+}
+
+# A 3D rigid transform as @{ O = origin; X; Y; Z = axes } (arrays of 3 doubles).
+function New-HkzFrame([double[]]$O = @(0, 0, 0), [double[]]$X = @(1, 0, 0), [double[]]$Y = @(0, 1, 0), [double[]]$Z = @(0, 0, 1)) { @{ O = $O; X = $X; Y = $Y; Z = $Z } }
+
+# Applies the frame $F to the point (or, with -Vector, the direction) $P.
+function Convert-HkzFramePoint($F, [double[]]$P, [switch]$Vector) {
+    $r = @(0.0, 0.0, 0.0)
+    for ($i = 0; $i -lt 3; $i++) {
+        $r[$i] = $F.X[$i] * $P[0] + $F.Y[$i] * $P[1] + $F.Z[$i] * $P[2]
+        if (-not $Vector) { $r[$i] += $F.O[$i] }
+    }
+    return , $r
+}
+
+# $Parent applied after $Child (the child's frame expressed in the parent's).
+function Join-HkzFrame($Parent, $Child) {
+    New-HkzFrame -O (Convert-HkzFramePoint $Parent $Child.O) -X (Convert-HkzFramePoint $Parent $Child.X -Vector) -Y (Convert-HkzFramePoint $Parent $Child.Y -Vector) -Z (Convert-HkzFramePoint $Parent $Child.Z -Vector)
+}
+
+function Get-HkzUnitVector([double[]]$V) {
+    $len = [Math]::Sqrt($V[0] * $V[0] + $V[1] * $V[1] + $V[2] * $V[2])
+    if ($len -eq 0) { throw (New-HkzError 'a direction of length 0 in the IFC') }
+    return , @(($V[0] / $len), ($V[1] / $len), ($V[2] / $len))
+}
+
+# The entity '#id' of $Map with its arguments parsed, or $null.
+function Get-HkzStepEntity($Map, $Ref) {
+    if (-not ($Ref -is [string]) -or -not $Map.ContainsKey($Ref)) { return $null }
+    $e = $Map[$Ref]
+    if (-not $e.ContainsKey('Values')) { $e['Values'] = ConvertFrom-HkzStepArgument $e.Args }
+    return $e
+}
+
+# The coordinates of an IFCCARTESIANPOINT / IFCDIRECTION, as 3 doubles.
+function Get-HkzStepXyz($Map, $Ref, [double[]]$Default) {
+    $e = Get-HkzStepEntity $Map $Ref
+    if (-not $e) { return , $Default }
+    $c = @($e.Values[0])
+    $r = @(0.0, 0.0, 0.0)
+    for ($i = 0; $i -lt [Math]::Min(3, $c.Count); $i++) { $r[$i] = [double]$c[$i] }
+    return , $r
+}
+
+# The frame of an IFCAXIS2PLACEMENT3D (or 2D) '#id'.
+function Get-HkzStepAxisFrame($Map, $Ref) {
+    $e = Get-HkzStepEntity $Map $Ref
+    if (-not $e) { return (New-HkzFrame) }
+    $o = Get-HkzStepXyz $Map $e.Values[0] @(0, 0, 0)
+    if ($e.Type -eq 'IFCAXIS2PLACEMENT2D') {
+        $x = Get-HkzUnitVector (Get-HkzStepXyz $Map $e.Values[1] @(1, 0, 0))
+        return (New-HkzFrame -O $o -X $x -Y @((-$x[1]), $x[0], 0) -Z @(0, 0, 1))
+    }
+    $z = Get-HkzUnitVector (Get-HkzStepXyz $Map $e.Values[1] @(0, 0, 1))
+    $ref = Get-HkzStepXyz $Map $e.Values[2] @(1, 0, 0)
+    # X: RefDirection made perpendicular to Z (IFC); Y = Z x X.
+    $d = $ref[0] * $z[0] + $ref[1] * $z[1] + $ref[2] * $z[2]
+    $x = @(($ref[0] - $d * $z[0]), ($ref[1] - $d * $z[1]), ($ref[2] - $d * $z[2]))
+    if ([Math]::Abs($x[0]) + [Math]::Abs($x[1]) + [Math]::Abs($x[2]) -lt 1e-9) { $x = if ([Math]::Abs($z[0]) -lt 0.9) { @(1.0, 0.0, 0.0) } else { @(0.0, 1.0, 0.0) } }
+    $x = Get-HkzUnitVector $x
+    $y = @(($z[1] * $x[2] - $z[2] * $x[1]), ($z[2] * $x[0] - $z[0] * $x[2]), ($z[0] * $x[1] - $z[1] * $x[0]))
+    return (New-HkzFrame -O $o -X $x -Y $y -Z $z)
+}
+
+# The absolute frame of an IFCLOCALPLACEMENT '#id' (following PlacementRelTo).
+function Get-HkzStepPlacement($Map, $Ref, [int]$Depth = 0) {
+    $e = Get-HkzStepEntity $Map $Ref
+    if (-not $e -or $Depth -gt 64) { return (New-HkzFrame) }
+    $local = Get-HkzStepAxisFrame $Map $e.Values[1]
+    if ($e.Values[0]) { return (Join-HkzFrame (Get-HkzStepPlacement $Map $e.Values[0] ($Depth + 1)) $local) }
+    return $local
+}
+
+<#
+.SYNOPSIS
+Lists the beams (横架材) of an IFC file written by Export-HkzIfc, with their
+places and top levels.
+
+.DESCRIPTION
+Reads the IFC file (does not use HomesKZ2): for each IFCBEAM, works out the
+absolute place of its section (IfcLocalPlacement, followed to the top) and
+its rectangle (IfcExtrudedAreaSolid of IfcRectangleProfileDef). The top level
+is the center of the section plus half the depth (the IFC of HomesKZ2 places
+the center of the section: docs/survey-results.md 25). Places are given as
+grid numbers of 910 mm (as the drawing commands take them: X across, Y down;
+the IFC's Y is up).
+
+HomesKZ2 leaves out of the IFC, or writes with another depth, the beams whose
+depth (梁せい) is not calculated: run Invoke-HkzBeamCalc before Export-HkzIfc
+(Export-HkzIfc asks for -AllowUncalculated otherwise).
+
+.PARAMETER Path
+The IFC file (from Export-HkzIfc).
+
+.OUTPUTS
+One object per beam: Name (such as 木梁:軒桁:1_1_0), Part (部位: the second
+part of Name, such as 軒桁), Id (the IFC entity), StartX, StartY, EndX, EndY
+(grid numbers of the ends of the center line), Length, Width, Depth, Top,
+Bottom (mm; Top and Bottom are levels in the IFC, from its origin).
+#>
+function Get-HkzIfcBeam {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true, Position = 0)]
+        [string]$Path
+    )
+    $ErrorActionPreference = 'Stop'
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-Object System.ArgumentException "No such file: $Path") }
+    $map = Read-HkzStepFile (Resolve-Path -LiteralPath $Path).ProviderPath
+    # The length unit: mm in the IFC of HomesKZ2; metres (no prefix) are scaled.
+    $scale = 1.0
+    foreach ($k in @($map.Keys)) {
+        if ($map[$k].Type -ne 'IFCSIUNIT' -or $map[$k].Args -notmatch '\.LENGTHUNIT\.') { continue }
+        $u = Get-HkzStepEntity $map $k
+        $scale = switch ($u.Values[2]) { '.MILLI.' { 1.0 } '.CENTI.' { 10.0 } '.DECI.' { 100.0 } $null { 1000.0 } default { 1.0 } }
+        break
+    }
+    $grid = 910.0 / $scale   # one grid in the units of the file
+    $round = { param([double]$v) [Math]::Round($v, 3) }
+    $beams = @($map.Keys | Where-Object { $map[$_].Type -eq 'IFCBEAM' } | Sort-Object { [int]$_.Substring(1) })
+    foreach ($id in $beams) {
+        $b = Get-HkzStepEntity $map $id
+        $name = [string]$b.Values[2]
+        $frame = Get-HkzStepPlacement $map $b.Values[5]
+        $solid = $null; $rectangle = $null
+        $shape = Get-HkzStepEntity $map $b.Values[6]
+        if ($shape) {
+            foreach ($r in @($shape.Values[2])) {
+                $rep = Get-HkzStepEntity $map $r
+                if (-not $rep) { continue }
+                foreach ($it in @($rep.Values[3])) {
+                    $s = Get-HkzStepEntity $map $it
+                    if ($s -and $s.Type -eq 'IFCEXTRUDEDAREASOLID') {
+                        $p = Get-HkzStepEntity $map $s.Values[0]
+                        if ($p -and $p.Type -eq 'IFCRECTANGLEPROFILEDEF') { $solid = $s; $rectangle = $p; break }
+                    }
+                }
+                if ($solid) { break }
+            }
+        }
+        if (-not $solid) { Write-Warning "the beam $id ('$name') has no rectangular extruded solid: left out"; continue }
+        # Solid frame (in the beam's) and profile frame (2D, in the solid's).
+        $sf = Join-HkzFrame $frame (Get-HkzStepAxisFrame $map $solid.Values[1])
+        $pf = Join-HkzFrame $sf (Get-HkzStepAxisFrame $map $rectangle.Values[2])
+        $xDim = [double]$rectangle.Values[3]; $yDim = [double]$rectangle.Values[4]
+        $dir = Convert-HkzFramePoint $sf (Get-HkzUnitVector (Get-HkzStepXyz $map $solid.Values[2] @(0, 0, 1))) -Vector
+        $len = [double]$solid.Values[3]
+        $start = $pf.O
+        $end = @(($start[0] + $dir[0] * $len), ($start[1] + $dir[1] * $len), ($start[2] + $dir[2] * $len))
+        # Height of the section: how much of each side of the rectangle is vertical.
+        $half = ([Math]::Abs($pf.X[2]) * $xDim + [Math]::Abs($pf.Y[2]) * $yDim) / 2
+        $depth = [Math]::Abs($pf.X[2]) * $xDim + [Math]::Abs($pf.Y[2]) * $yDim
+        $width = [Math]::Sqrt($pf.X[0] * $pf.X[0] + $pf.X[1] * $pf.X[1]) * $xDim + [Math]::Sqrt($pf.Y[0] * $pf.Y[0] + $pf.Y[1] * $pf.Y[1]) * $yDim
+        $parts = $name -split ':'
+        [pscustomobject]@{
+            Name   = $name
+            Part   = $(if ($parts.Count -ge 3) { $parts[1] } else { $null })
+            Id     = $id
+            StartX = & $round ($start[0] / $grid)
+            StartY = & $round (-$start[1] / $grid)
+            EndX   = & $round ($end[0] / $grid)
+            EndY   = & $round (-$end[1] / $grid)
+            Length = & $round ($len * $scale)
+            Width  = & $round ($width * $scale)
+            Depth  = & $round ($depth * $scale)
+            Top    = & $round (($start[2] + $half) * $scale)
+            Bottom = & $round (($start[2] - $half) * $scale)
+        }
+    }
+}
+
+Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Set-HkzBeamLevel, Get-HkzIfcBeam
 
