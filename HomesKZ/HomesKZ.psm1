@@ -736,6 +736,11 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
     }
     if (-not (& $isScreen $Main)) {
         $viaStarted = $null
+        # From the screen of 住宅性能表示 耐震等級 straight to one of 建築基準法: not
+        # checked on the product (whether that tab has buttons of the same names).
+        if ($Calc.Name.StartsWith('建築基準法', [StringComparison]::Ordinal) -and @(Get-HkzButtonStarting $Main '耐震等級チェック').Count -gt 0) {
+            throw (New-Object System.NotImplementedException "going from the screen of 耐震等級 straight to $($Calc.Name) is not checked on HomesKZ2: show another screen first (such as Export-HkzPermitReport)")
+        }
         $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { $Calc.Button -and (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button })
         # No image button (Image $null): show the screen Via first, which has the text button.
         if ($buttons.Count -eq 0 -and $null -eq $Calc.Image -and $Calc.ContainsKey('Via')) {
