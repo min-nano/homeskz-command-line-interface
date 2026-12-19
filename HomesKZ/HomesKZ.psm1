@@ -1715,8 +1715,9 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     # The notice of 1/2 of 壁量 NG data comes with the save dialog of the
     # permit reports (#12): answered while waiting for it, and after it
     # before the file name is given.
-    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds -Answer $script:ReportNotices
-    $null = Close-HkzNotice $ProcId $script:ReportNotices 1500
+    $wall = @{ $script:WallNotice = 'OK' }   # only it (the others were not seen here)
+    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds -Answer $wall
+    $null = Close-HkzNotice $ProcId $wall 1500
     # ［キャンセル］ of the save dialog also closes the report window (Ver.5.16A).
     Remove-HkzOldOutput $Path $save
     Set-HkzFileName $save $Path
@@ -1726,6 +1727,7 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $sawDone = $false   # $Done came before the PDF was whole
     $turns = @{}        # message window -> turns seen without being answered
+    $answered = @{}     # notice window answered (still listed while it closes)
     while ($true) {
         if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the PDF was not written within $TimeoutSeconds s") }
         Start-Sleep -Milliseconds 500
@@ -1733,7 +1735,8 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
         $msg = @(Get-HkzMessage $ProcId -IncludeRepeated:([bool]$Done))
         if ($msg.Count -eq 0) { continue }
         $text = $msg[0].Text
-        if ($null -ne (Resolve-HkzNotice $msg[0] $script:ReportNotices)) { continue }   # also after 保存
+        if ($answered.ContainsKey($msg[0].Hwnd)) { continue }
+        if ($null -ne (Resolve-HkzNotice $msg[0] $wall)) { $answered[$msg[0].Hwnd] = $true; continue }   # also after 保存
         # Its text or buttons can come a moment after its window, or a press can
         # fail: 3 turns (1.5 s) before it is taken as it is.
         $turns[$msg[0].Hwnd] = 1 + $(if ($turns.ContainsKey($msg[0].Hwnd)) { $turns[$msg[0].Hwnd] } else { 0 })
