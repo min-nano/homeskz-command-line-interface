@@ -338,7 +338,9 @@ public static class Native {
         RECT rr; GetWindowRect(root, out rr);
         POINT p = new POINT(); ClientToScreen(h, ref p);
         bits = Paint(root, w, ht, 0, p.X - rr.L, p.Y - rr.T, rr.R - rr.L, rr.B - rr.T);
-        if (bits != null) LastImageError = "";                      // the error of the child's own attempt
+        if (bits == null) return null;
+        if (Plain(bits)) { LastImageError = "the window painted nothing for PrintWindow, also through its top-level window"; return null; }
+        LastImageError = "";                                        // the error of the child's own attempt
         return bits;
     }
     // Whether every pixel of the bits has the same color.
