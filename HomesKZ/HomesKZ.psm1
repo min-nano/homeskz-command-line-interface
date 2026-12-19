@@ -1856,11 +1856,11 @@ function Get-HkzPaperComboSet($Window, [string]$Group) {
     $bottom = if ($isBox) { $top + $h.Rect[3] } else { $top + [Math]::Max($h.Rect[3], 80) }
     $left = $h.Rect[0] - 20
     $right = if ($isBox) { $h.Rect[0] + $h.Rect[2] } else { [int]::MaxValue }
-    foreach ($other in @($kids | Where-Object { $_.Visible -and $_.Text -and $_.Hwnd -ne $h.Hwnd -and $_.Text.Trim() -match '^\S+の用紙設定$' })) {
-        $overlaps = $other.Rect[0] -lt $right -and $other.Rect[0] + $other.Rect[2] -gt $left   # in the same column
-        if ($other.Rect[1] -gt $top + 4) { if ($overlaps) { $bottom = [Math]::Min($bottom, $other.Rect[1]) } }
-        elseif ($other.Rect[1] -ge $top - 4 -and $other.Rect[0] -gt $h.Rect[0] + 4) { $right = [Math]::Min($right, $other.Rect[0]) }   # beside it, to the right
-    }
+    $others = @($kids | Where-Object { $_.Visible -and $_.Text -and $_.Hwnd -ne $h.Hwnd -and $_.Text.Trim() -match '^\S+の用紙設定$' })
+    # First the column: a heading right of this one (at any height) bounds it.
+    foreach ($other in $others) { if ($other.Rect[0] -ge $h.Rect[0] + $h.Rect[2]) { $right = [Math]::Min($right, $other.Rect[0]) } }
+    # Then the next heading below in the same column.
+    foreach ($other in $others) { if ($other.Rect[1] -gt $top + 4 -and $other.Rect[0] -lt $right -and $other.Rect[0] + $other.Rect[2] -gt $left) { $bottom = [Math]::Min($bottom, $other.Rect[1]) } }
     $r = @{}
     $dup = @()
     foreach ($c in @($kids | Where-Object { $_.Visible -and $_.Class -like '*COMBOBOX*' -and $_.Rect[1] -ge $top -and $_.Rect[1] -lt $bottom -and $_.Rect[0] -ge $left -and $_.Rect[0] -lt $right })) {
