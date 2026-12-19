@@ -749,6 +749,15 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                     try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
                     continue
                 }
+                # 「基礎の構造計算について、入力不備または注意事項があります。表示しますか？」
+                # (Ver.5.20, entering 耐震等級 after 許容応力度計算): only whether to show
+                # them; いいえ goes on to the screen.
+                $no = @($buttons | Where-Object { $_ -in @('いいえ(&N)', 'いいえ') })
+                if ($msg[0].Text.Contains('入力不備または注意事項があります。表示しますか') -and $no.Count -gt 0) {
+                    Write-Verbose "$($msg[0].Text) -> $($no[0])"
+                    try { $null = Invoke-HkzButton $msg[0] $no[0] } catch { Write-Verbose "could not answer: $_" }
+                    continue
+                }
                 Close-HkzMessage $msg[0]
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
