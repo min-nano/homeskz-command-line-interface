@@ -305,6 +305,50 @@ public static class Native {
         }
         finally { if (set) SetThreadDpiAwarenessContext(old); }
     }
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern int GetDIBits(IntPtr dc, IntPtr bmp, uint start, uint lines, [Out] byte[] bits, byte[] info, uint usage);
+    // The pixels of the client area of one window as HomesKZ2 draws it
+    // (PrintWindow, PW_CLIENTONLY; the window asked to paint into memory, so
+    // nothing on the desktop is read): 32-bit BGRA rows from the top, or null.
+    // Kept in this process only, to tell whether a drawing changed.
+    public static byte[] ClientImage(IntPtr h) {
+        RECT r; GetClientRect(h, out r);
+        int w = r.R - r.L, ht = r.B - r.T;
+        if (w <= 0 || ht <= 0) return null;
+        IntPtr screen = GetDC(IntPtr.Zero);
+        IntPtr dc = CreateCompatibleDC(screen);
+        IntPtr bmp = CreateCompatibleBitmap(screen, w, ht);
+        IntPtr old = SelectObject(dc, bmp);
+        try {
+            if (!PrintWindow(h, dc, 1)) return null;
+            SelectObject(dc, old);
+            var info = new byte[40]; // BITMAPINFOHEADER: 32 bpp, top-down
+            BitConverter.GetBytes(40).CopyTo(info, 0);
+            BitConverter.GetBytes(w).CopyTo(info, 4);
+            BitConverter.GetBytes(-ht).CopyTo(info, 8);
+            BitConverter.GetBytes((short)1).CopyTo(info, 12);
+            BitConverter.GetBytes((short)32).CopyTo(info, 14);
+            var bits = new byte[w * ht * 4];
+            if (GetDIBits(dc, bmp, 0, (uint)ht, bits, info, 0) != ht) return null;
+            return bits;
+        } finally {
+            SelectObject(dc, old); DeleteObject(bmp); DeleteDC(dc); ReleaseDC(IntPtr.Zero, screen);
+        }
+    }
+    // The number of pixels that differ between two images of ClientImage (-1
+    // if they are not of the same size).
+    public static int ImageDiff(byte[] a, byte[] b) {
+        if (a == null || b == null || a.Length != b.Length) return -1;
+        int n = 0;
+        for (int i = 0; i < a.Length; i += 4)
+            if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2]) n++;
+        return n;
+    }
     // A key pressed on one window (WM_KEYDOWN / WM_KEYUP posted to it).
     public static void PostKey(IntPtr h, int vk) {
         PostMessage(h, 0x0100, (IntPtr)vk, (IntPtr)1);
