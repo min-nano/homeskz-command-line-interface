@@ -3990,7 +3990,7 @@ function Remove-HkzAtticStorage {
             $diff = [HomesKZ.Native]::ImageDiff($before, [HomesKZ.Native]::ClientImage($view.Hwnd))
         } finally { Exit-HkzCadInput (Get-HkzMainWindow $main.ProcessId) $TimeoutSeconds }
         Write-Verbose "pixels changed: $diff"
-        if ($diff -lt 0) { throw (New-HkzError 'cannot read the image of the drawing to check the removal; Undo-HkzEdit undoes it if something was removed') }
+        if ($diff -lt 0) { throw (New-HkzError "cannot read the image of the drawing to check the removal ($([HomesKZ.Native]::LastImageError)); Undo-HkzEdit undoes it if something was removed") }
         if ($diff -eq 0) { throw (New-Object System.ArgumentException "no attic storage at grid ($GridX, $GridY) of storey $Storey (the drawing did not change)") }
         [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Removed = $true }
     } finally { Exit-HkzLock $lock }

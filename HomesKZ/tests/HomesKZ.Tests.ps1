@@ -472,6 +472,7 @@ Describe 'Native' {
             $f.Show()
             [System.Windows.Forms.Application]::DoEvents()
             $a = [HomesKZ.Native]::ClientImage($box.Handle)
+            [HomesKZ.Native]::LastImageError | Should -BeNullOrEmpty
             $null -eq $a | Should -BeFalse
             $a.Length | Should -Be ($box.ClientSize.Width * $box.ClientSize.Height * 4)
             [HomesKZ.Native]::ImageDiff($a, [HomesKZ.Native]::ClientImage($box.Handle)) | Should -Be 0
