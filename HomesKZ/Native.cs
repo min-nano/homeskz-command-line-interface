@@ -341,7 +341,8 @@ public static class Native {
         } finally {
             // The keys handled (also after a timeout: they may still be queued)
             // before Ctrl is let go; only Ctrl is put back (other keys as they are now).
-            Idle(h, ms);
+            // A key that timed out stays queued: up to 5 waits for it to be taken.
+            for (int i = 0; i < 5 && !Idle(h, ms); i++) { }
             var now = new byte[256];
             if (GetKeyboardState(now)) { now[0x11] = old[0x11]; now[0xA2] = old[0xA2]; SetKeyboardState(now); }
             else SetKeyboardState(old);

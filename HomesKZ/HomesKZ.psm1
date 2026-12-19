@@ -909,15 +909,16 @@ function ConvertFrom-HkzCellText([string]$Text) {
 # clipboard, sends Ctrl+C (Native.SendCopy) and reads the clipboard ("" if
 # nothing came within 1.5 s, after 2 tries).
 function Read-HkzGridCell([IntPtr]$Grid) {
-    # Changed since this module last touched it: copied in another app between cells.
-    if ([HomesKZ.Native]::ClipSeq() -ne $script:CellSeq) { $script:CellForeign = $true; throw (New-HkzError 'something was copied in another app while the table was read') }
+    # Changed since this module last touched it, and not by HomesKZ2 (a copy of
+    # the cell before that came late): copied in another app between cells.
+    if ([HomesKZ.Native]::ClipSeq() -ne $script:CellSeq -and [HomesKZ.Native]::ClipOwnerPid() -ne [HomesKZ.Native]::Pid($Grid)) { $script:CellForeign = $true; throw (New-HkzError 'something was copied in another app while the table was read') }
     try { Read-HkzGridCellCopy $Grid } finally { $script:CellSeq = [HomesKZ.Native]::ClipSeq() }
 }
 function Read-HkzGridCellCopy([IntPtr]$Grid) {
     $script:CellCopied = $true   # the clipboard is this module's from here
     $hkz = [HomesKZ.Native]::Pid($Grid)
     $unowned = $null   # a text with no owner on the clipboard: taken when a second copy gives it again
-    for ($try = 0; $try -lt 3; $try++) {
+    for ($try = 0; $try -lt 2; $try++) {
         $null = [HomesKZ.Native]::SetClipboardText('')
         # Only what is put there after the copy (not left from the cell before);
         # an empty cell may put nothing, or empty text.
