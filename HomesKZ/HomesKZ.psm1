@@ -494,20 +494,6 @@ $script:RepeatedNotices = @('一括印刷を完了しました。')
 # (only OK; broken into lines, so compared without white space. Ver.5.20, #32).
 $script:ManualDepthNotice = '手入力した梁せいが算定で求めた梁せいに満たない梁があります。'
 
-# Closes the notice $script:ManualDepthNotice shown within $Ms ms, writing its
-# text as a warning unless $Warned. Returns whether it was written.
-function Close-HkzManualDepthNotice([int]$ProcId, [int]$Ms, [bool]$Warned) {
-    $until = [DateTime]::UtcNow.AddMilliseconds($Ms)
-    while ([DateTime]::UtcNow -lt $until) {
-        Start-Sleep -Milliseconds 200
-        foreach ($m in @(Get-HkzMessage $ProcId | Where-Object { ($_.Text -replace '\s', '').StartsWith($script:ManualDepthNotice, [StringComparison]::Ordinal) })) {
-            if (-not $Warned) { Write-Warning ($m.Text -replace '\s+', ' '); $Warned = $true }
-            Close-HkzMessage $m
-        }
-    }
-    return $Warned
-}
-
 $script:PassingNotices = @('構造EXVer.5.11より、『グレー本2025年版』に準拠しました。')
 
 # The message boxes of HomesKZ2 shown now (title 「ホームズ君「構造EX」」 or
@@ -517,7 +503,17 @@ $script:PassingNotices = @('構造EXVer.5.11より、『グレー本2025年版�
 function Get-HkzMessage([int]$ProcessId, [switch]$IncludeRepeated) {
     foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title -ceq 'ホームズ君「構造EX」' -or $_.Title -ceq 'ホームズ君' })) {
         $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
-        $passing = @($script:PassingNotices | Where-Object { ($text -replace '\s', '').Contains($_) }).Count -gt 0   # line breaks ignored
+        $flatText = $text -replace '\s', ''   # line breaks ignored
+        $passing = @($script:PassingNotices | Where-Object { $flatText.Contains($_) }).Count -gt 0
+        $manual = $flatText.StartsWith($script:ManualDepthNotice, [StringComparison]::Ordinal)
+        if ($manual) {
+            $buttons = @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
+            if ($buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
+                Write-Warning ($text -replace '\s+', ' ')
+                try { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title }) 'OK' } catch { Write-Verbose "could not close the notice: $_" }
+                continue
+            }
+        }
         if ($passing -or (-not $IncludeRepeated -and @($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0)) {
             $buttons = @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
             if ($buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
@@ -590,14 +586,11 @@ $script:CompletionNotices = @('一括印刷を完了しました。', 'PDFファ
 # of its own. Other messages are left: the command throws with their text.
 function Clear-HkzStaleMessage([int]$ProcessId) {
     foreach ($m in @(Get-HkzMessage $ProcessId -IncludeRepeated)) {
-        # The warning of a beam depth by hand (Invoke-HkzBeamCalc) left on screen:
-        # written as a warning and closed.
-        $manual = ($m.Text -replace '\s', '').StartsWith($script:ManualDepthNotice, [StringComparison]::Ordinal)
         $notice = @($script:CompletionNotices | Where-Object { $m.Text.StartsWith($_, [StringComparison]::Ordinal) })
-        if ($notice.Count -eq 0 -and -not $manual) { continue }
+        if ($notice.Count -eq 0) { continue }
         $buttons = @(Get-HkzChild $m.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
         if ($buttons.Count -ne 1 -or $buttons[0] -cne 'OK') { continue }
-        if ($manual) { Write-Warning ($m.Text -replace '\s+', ' ') } else { Write-Verbose "closing a notice left from before: $($m.Text)" }
+        Write-Verbose "closing a notice left from before: $($m.Text)"
         Close-HkzMessage $m
     }
 }
@@ -2659,7 +2652,6 @@ function Invoke-HkzBeamCalc {
             $null = Invoke-HkzPress $run.Hwnd
             $answer = if ($ResetManualDepth) { '手入力値をリセット' } else { '手入力値を残す' }
             $manual = $null
-            $warned = $false
             $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
             while ($true) {
                 if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "梁せい計算 did not finish within $TimeoutSeconds s") }
@@ -2672,17 +2664,16 @@ function Invoke-HkzBeamCalc {
                 if ($msg[0].Text.StartsWith('梁せい計算が終了しました。', [StringComparison]::Ordinal)) { break }
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
-            $warned = Close-HkzManualDepthNotice $procId 500 $false
             $list = @(Get-HkzChild $calc.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq '検定結果一覧' })
             $counts = if ($list.Count -gt 0) { Read-HkzResultList $list[0].Hwnd $procId $TimeoutSeconds } else { $null }
         } finally {
             if ([HomesKZ.Native]::IsWindow($calc.Hwnd)) { try { Close-HkzWindow $calc } catch { Write-Verbose "could not close '梁せい計算': $_" } }
         }
         # 「手入力した梁せいが算定で求めた梁せいに満たない梁があります。…」 (only OK)
-        # comes about when the calculation ends (Ver.5.20, #32): looked for also
-        # after 「梁せい計算」 is closed (2 s). (One that comes later is closed by the
-        # next command that enters a menu or calculation screen, Clear-HkzStaleMessage.)
-        $warned = Close-HkzManualDepthNotice $procId 2000 $warned
+        # comes about when the calculation ends (Ver.5.20, #32): Get-HkzMessage
+        # writes it as a warning and closes it, here (2 s) or in a later command.
+        $until = [DateTime]::UtcNow.AddSeconds(2)
+        while ([DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200; $null = @(Get-HkzMessage $procId) }
         [pscustomobject]@{
             Total       = if ($counts) { $counts.Total } else { $null }
             NG          = if ($counts) { $counts.NG } else { $null }
@@ -2830,8 +2821,10 @@ function Export-HkzBeamReport {
                 # until a later message comes).
                 $watch = [DateTime]::UtcNow.AddSeconds(30)
                 $outputEnd = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-                while ([DateTime]::UtcNow -lt $watch -or
-                    (@(Get-HkzSplitPdf $Path | Where-Object { (Test-HkzPdfFile $_) -lt 0 }).Count -gt 0 -and [DateTime]::UtcNow -lt $outputEnd)) {
+                # Also while the main window does not take input (HomesKZ2 still writes).
+                while ([DateTime]::UtcNow -lt $outputEnd -and ([DateTime]::UtcNow -lt $watch -or
+                        @(Get-HkzSplitPdf $Path | Where-Object { (Test-HkzPdfFile $_) -lt 0 }).Count -gt 0 -or
+                        -not [HomesKZ.Native]::IsWindowEnabled((Get-HkzMainWindow $procId).Hwnd))) {
                     Start-Sleep -Milliseconds 500
                     $later = @(Get-HkzMessage $procId -IncludeRepeated | Where-Object { $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })
                     if ($later.Count -gt 0) {
