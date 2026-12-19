@@ -1734,6 +1734,14 @@ function Import-HkzIfc {
     } finally { Exit-HkzLock $lock }
 }
 
+# Presses ［閉じる］ of the judgement table $Table if it is still open (best
+# effort: used before an exception is thrown).
+function Close-HkzJudgementTable($Table) {
+    if (-not ([HomesKZ.Native]::IsWindow($Table.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Table.Hwnd))) { return }
+    $b = @(Get-HkzChild $Table.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq '閉じる' })
+    if ($b.Count -gt 0) { try { $null = Invoke-HkzPress $b[0].Hwnd } catch { Write-Verbose "閉じる: $_" } }
+}
+
 <#
 .SYNOPSIS
 Runs a check of the open data: ［判定］ of 建築基準法 壁量計算, 壁の配置 or 柱の小径.
@@ -1785,7 +1793,10 @@ function Invoke-HkzCalc {
         $table = Wait-HkzWindow -Title $calc.Table -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds -Answer $wall
         $notices = @($script:WaitAnswered)
         $title = $table.Title
-        $notices += @(Close-HkzNotice $main.ProcessId $wall 1500)
+        # A notice that will not close is thrown: the table is closed first, so
+        # that it is not left open for the next command.
+        try { $notices += @(Close-HkzNotice $main.ProcessId $wall 1500) }
+        catch { Close-HkzJudgementTable $table; throw }
         # 「柱の小径判定表」 names the method it judged by (「検討方法：③ 柱の負担面積 …」).
         $method = @(Get-HkzChild $table.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.StartsWith('検討方法：', [StringComparison]::Ordinal) })
         if ($calc.Radio -and $method.Count -gt 0 -and -not $method[0].Text.Contains($calc.Radio)) {
@@ -1799,7 +1810,8 @@ function Invoke-HkzCalc {
             })
         $null = Invoke-HkzPress $close[0].Hwnd
         # A notice that came later held the table up: answered, and ［閉じる］ again.
-        $late = @(Close-HkzNotice $main.ProcessId $wall 1000)
+        try { $late = @(Close-HkzNotice $main.ProcessId $wall 1000) }
+        catch { Close-HkzJudgementTable $table; throw }
         if ($late.Count -gt 0) {
             $notices += $late
             if ([HomesKZ.Native]::IsWindow($table.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($table.Hwnd)) { $null = Invoke-HkzPress $close[0].Hwnd }
@@ -1924,11 +1936,14 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
         Start-Sleep -Milliseconds 500
         # A press of 保存 made while the notice disabled the save dialog is lost:
         # pressed again once the dialog is enabled (it closes when it is taken).
-        if ($repress -and [HomesKZ.Native]::IsWindow($save.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($save.Hwnd) -and [HomesKZ.Native]::IsWindowEnabled($save.Hwnd)) {
+        # Only while no file has been started (a second 保存 on a file being
+        # written would ask to overwrite it), and the dialog may close meanwhile.
+        if ($repress -and -not (Test-Path -LiteralPath $Path) -and [HomesKZ.Native]::IsWindow($save.Hwnd) -and
+            [HomesKZ.Native]::IsWindowVisible($save.Hwnd) -and [HomesKZ.Native]::IsWindowEnabled($save.Hwnd)) {
             Write-Verbose "the save dialog is still open after a notice: 保存 again"
-            $null = Invoke-HkzButton $save '保存(&S)'
-            $repress = $false
+            try { $null = Invoke-HkzButton $save '保存(&S)' } catch { Write-Verbose "保存 again: $_" }
         }
+        $repress = $false
         if ($sawDone -and (Test-HkzPdfFile $Path) -ge 0) {
             $doneText = Read-HkzLaterDone $ProcId $Done $doneText
             if ($script:LaterDoneFound) { $sawDone = $false }   # a later one was taken
