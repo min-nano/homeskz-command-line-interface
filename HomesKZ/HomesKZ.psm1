@@ -57,6 +57,10 @@ function Get-HkzTopWindow([string]$Title, [int]$ProcessId) {
     }
 }
 
+# Whether the window $Hwnd is a dialog box of Windows (class #32770), such as
+# a message box.
+function Test-HkzDialogClass([IntPtr]$Hwnd) { return ([HomesKZ.Native]::Cls($Hwnd) -ceq '#32770') }
+
 # The main window of HomesKZ2 (title 「ホームズ君「構造EX」 Ver…」), of process
 # $ProcessId if given. Throws if there is none or, without $ProcessId, more than one.
 # Why this PowerShell cannot show HomesKZ2 to operate it, or $null: HomesKZ2
@@ -73,7 +77,9 @@ function Test-HkzDesktop([object]$Interactive = $null, [object]$Session = $null)
 }
 
 function Get-HkzMainWindow([int]$ProcessId) {
-    $m = @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title.StartsWith('ホームズ君「構造EX」 Ver', [StringComparison]::Ordinal) })
+    # Not a message box (#32770) with the same title (Ver.5.20: 「壁量計算や柱の
+    # 小径判定のための条件が未設定です。…」 is titled 「ホームズ君「構造EX」 Ver5.20」).
+    $m = @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title.StartsWith('ホームズ君「構造EX」 Ver', [StringComparison]::Ordinal) -and -not (Test-HkzDialogClass $_.Hwnd) })
     if ($m.Count -eq 0) {
         $why = Test-HkzDesktop
         $more = if ($why) { "; $why, so it cannot see the windows of HomesKZ2: run it on the desktop of the signed-in user" } else { '' }
@@ -509,7 +515,11 @@ $script:RepeatedNotices = @('一括印刷を完了しました。')
 # the button OK only is closed and left out, so that a command does not take
 # one left from an earlier command for its own message, unless -IncludeRepeated.
 function Get-HkzMessage([int]$ProcessId, [switch]$IncludeRepeated) {
-    foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title -ceq 'ホームズ君「構造EX」' -or $_.Title -ceq 'ホームズ君' })) {
+    $boxes = @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object {
+            $_.Title -ceq 'ホームズ君「構造EX」' -or $_.Title -ceq 'ホームズ君' -or
+            ($_.Title.StartsWith('ホームズ君「構造EX」 Ver', [StringComparison]::Ordinal) -and (Test-HkzDialogClass $_.Hwnd))
+        })
+    foreach ($w in $boxes) {
         $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
         if (-not $IncludeRepeated -and @($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0) {
             $buttons = @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
