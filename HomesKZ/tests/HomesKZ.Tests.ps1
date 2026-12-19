@@ -745,6 +745,7 @@ Describe 'paper settings of 印刷選択 (#8)' {
         $plan.Layout | Should -Be $script:PlanLayout.Handle
         $plan.Size | Should -Be $script:PlanSize.Handle
         $plan.Scale | Should -Be $script:PlanScale.Handle
+        @($plan.Duplicate).Count | Should -Be 0
         $elev = & $script:Module { param($w) Get-HkzPaperComboSet $w '立面図の用紙設定' } $script:PaperWindow
         $elev.Layout | Should -Be $script:ElevLayout.Handle
         $elev.Size | Should -Be $script:ElevSize.Handle
