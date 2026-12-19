@@ -3162,8 +3162,19 @@ Shows the menu screen and presses its image button 「BIM図面審査（IFCフ�
 Gives $Path to it and waits for 「IFCファイルの出力が完了しました。」. Returns the
 path and the size of the file.
 
+When some results are not calculated (such as after an edit reset 梁せい計算),
+HomesKZ2 first asks 「…未設定・未計算の部位は、寸法が正しく出力されない場合が
+あります。IFC出力を続行してもよろしいですか？」. Without -AllowUncalculated the
+command answers ［キャンセル］ and throws (nothing is written): calculate first
+(Invoke-HkzBeamCalc, ...). Beams without a calculated depth can be left out of
+the IFC or have another depth (docs/survey-results.md 25).
+
 .PARAMETER Path
 The absolute path of the .ifc file to write. Its folder must exist.
+
+.PARAMETER AllowUncalculated
+Answer OK to 「IFC出力を続行してもよろしいですか？」 and write the IFC with the parts
+that are not calculated.
 
 .PARAMETER Force
 Replace the file if it exists (it is deleted first). Without it, an existing file is an error.
@@ -3180,6 +3191,7 @@ function Export-HkzIfc {
     param(
         [Parameter(Mandatory = $true, Position = 0)]
         [string]$Path,
+        [switch]$AllowUncalculated,
         [switch]$Force,
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
@@ -3195,7 +3207,17 @@ function Export-HkzIfc {
         # 「BIM図面審査（IFCファイル出力）」: 150 x 47 at 995,617 of the menu screen's
         # panel; the other buttons of 「CAD・他ソフト連携」 have the same size (Ver.5.16A, 100 %).
         $null = Invoke-HkzButtonAt $main -Width 150 -Height 47 -Offset 995, 617
-        $save = Wait-HkzWindow -Title 'IFCファイルの保存' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        # 「・梁せいが未設定・未計算の横架材があります。…IFC出力を続行してもよろしいですか？」
+        # ([OK] [キャンセル], Ver.5.20) comes first when results are not calculated.
+        $question = @{ 'IFC出力を続行してもよろしいですか' = $(if ($AllowUncalculated) { 'OK' } else { 'キャンセル' }) }
+        $answer = if ($AllowUncalculated) { $question } else { @{} }
+        $decline = if ($AllowUncalculated) { @{} } else { $question }
+        try {
+            $save = Wait-HkzWindow -Title 'IFCファイルの保存' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $answer -Decline $decline -FailOnMessage
+        } catch {
+            if ($_.Exception.Message.Contains('IFC出力を続行してもよろしいですか')) { throw (New-HkzError "$($_.Exception.Message). Calculate first, or give -AllowUncalculated") }
+            throw
+        }
         # Delete the old file now, so that Windows does not ask to replace it.
         Remove-HkzOldOutput $Path $save
         Set-HkzFileName $save $Path

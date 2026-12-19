@@ -240,6 +240,10 @@ Describe 'Export-HkzIfc' {
         Get-Content -LiteralPath $ifc | Should -Be 'x'
     }
 
+    It 'takes -AllowUncalculated and fails without a HomesKZ2 main window' {
+        { Export-HkzIfc -Path (Join-Path $TestDrive 'u.ifc') -AllowUncalculated -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
     It 'keeps the file with -Force when HomesKZ2 cannot write a new one' {
         $ifc = Join-Path $TestDrive 'keep.ifc'
         Set-Content -LiteralPath $ifc -Value 'x'
