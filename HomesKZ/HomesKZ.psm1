@@ -2992,9 +2992,12 @@ function Close-HkzProject {
 
 # The items of the folder tree $Tree (SysTreeView32 of 「フォルダーの参照」) read
 # with MSAA (Native.AccItems): Id, State, Depth, Name.
-function Read-HkzFolderTree([IntPtr]$Tree) {
+function Read-HkzFolderTree([IntPtr]$Tree, [switch]$Quiet) {
     $lines = [HomesKZ.Native]::AccItems($Tree, 5000)
-    if ($null -eq $lines) { throw (New-HkzError 'the folder tree did not answer (MSAA)') }
+    if ($null -eq $lines) {
+        if ($Quiet) { return }   # nothing: read again later
+        throw (New-HkzError 'the folder tree did not answer (MSAA)')
+    }
     foreach ($l in $lines) {
         $f = $l -split "`t", 5
         $depth = 0
@@ -3018,8 +3021,10 @@ function Find-HkzFolderItem($Items, [string[]]$Names) {
         }
         $depth = $Items[$at].Depth
         $found = -1
-        # An item whose depth could not be read (-1) is passed over.
         for ($i = $at + 1; $i -lt $Items.Count -and ($Items[$i].Depth -gt $depth -or $Items[$i].Depth -eq -1); $i++) {
+            # An item whose depth could not be read (-1): not known where it
+            # belongs, so not found yet (read again).
+            if ($Items[$i].Depth -eq -1) { return -1 }
             if ($Items[$i].Depth -eq $depth + 1 -and $Items[$i].Name -ieq $Names[$n]) { $found = $i; break }
         }
         if ($found -lt 0) { return -1 }
@@ -3047,7 +3052,7 @@ function Select-HkzFolderInTree([IntPtr]$Tree, [string]$Folder) {
         $deadline = [DateTime]::UtcNow.AddSeconds(10)
         while ($true) {
             Start-Sleep -Milliseconds 500
-            $items = @(Read-HkzFolderTree $Tree)
+            $items = @(Read-HkzFolderTree $Tree -Quiet)
             $drive = @($items | Where-Object { & $isDrive $_ })
             if ($drive.Count -gt 0 -or [DateTime]::UtcNow -gt $deadline) { break }
         }
@@ -3057,15 +3062,35 @@ function Select-HkzFolderInTree([IntPtr]$Tree, [string]$Folder) {
     for ($n = 1; $n -le $names.Count; $n++) {
         $i = -1
         $deadline = [DateTime]::UtcNow.AddSeconds(10)
-        # The children of a folder come a moment after it is opened.
+        # The children of a folder come a moment after it is opened, maybe in
+        # parts (the ids are numbered again): the same item and id on two
+        # reads 300 ms apart.
         while ($true) {
-            $items = @(Read-HkzFolderTree $Tree)
+            $items = @(Read-HkzFolderTree $Tree -Quiet)
             $i = Find-HkzFolderItem $items ($names[0..($n - 1)])
-            if ($i -ge 0 -or [DateTime]::UtcNow -gt $deadline) { break }
+            if ($i -ge 0) {
+                Start-Sleep -Milliseconds 300
+                $again = @(Read-HkzFolderTree $Tree -Quiet)
+                $j = Find-HkzFolderItem $again ($names[0..($n - 1)])
+                if ($j -ge 0 -and $again[$j].Id -eq $items[$i].Id -and $again.Count -eq $items.Count) { $items = $again; $i = $j; break }
+                $i = -1
+            }
+            if ([DateTime]::UtcNow -gt $deadline) { break }
             Start-Sleep -Milliseconds 500
         }
         if ($i -lt 0) { throw (New-HkzError "no folder '$($names[$n - 1])' in the folder tree (under $($names[0..([Math]::Max(0, $n - 2))] -join '\')). The tree shows the names Explorer shows: a folder whose name is translated (such as C:\Users), hidden (AppData) or given in a short 8.3 name cannot be chosen") }
-        if (-not [HomesKZ.Native]::AccSelect($Tree, $items[$i].Id, 5000)) { throw (New-HkzError "could not select '$($names[$n - 1])' in the folder tree") }
+        if (-not [HomesKZ.Native]::AccSelect($Tree, $items[$i].Id, 5000)) {
+            # It may still go through a moment later: selected within 5 s, or thrown.
+            $selected = $false
+            $until = [DateTime]::UtcNow.AddSeconds(5)
+            while (-not $selected -and [DateTime]::UtcNow -lt $until) {
+                Start-Sleep -Milliseconds 500
+                $now = @(Read-HkzFolderTree $Tree -Quiet)
+                $k = Find-HkzFolderItem $now ($names[0..($n - 1)])
+                $selected = $k -ge 0 -and ($now[$k].State -band 0x2) -ne 0
+            }
+            if (-not $selected) { throw (New-HkzError "could not select '$($names[$n - 1])' in the folder tree") }
+        }
         Start-Sleep -Milliseconds 500
     }
     $items = @(Read-HkzFolderTree $Tree)
@@ -3181,7 +3206,7 @@ function Save-HkzProject {
                 while ([DateTime]::UtcNow -lt $deadline) {
                     Start-Sleep -Milliseconds 300
                     $labels = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.EndsWith('\') -and $_.Text -match '^[A-Za-z]:\\|^\\\\' })
-                    if ($labels.Count -eq 1) { $shown = $labels[0].Text; if ([string]::Equals($shown, $dir, [StringComparison]::OrdinalIgnoreCase)) { break } }
+                    if ($labels.Count -eq 1) { $shown = [System.IO.Path]::GetFullPath($labels[0].Text); if ([string]::Equals($shown, $dir, [StringComparison]::OrdinalIgnoreCase)) { break } }
                 }
                 if (-not [string]::Equals($shown, $dir, [StringComparison]::OrdinalIgnoreCase)) {
                     & $cancel

@@ -134,9 +134,14 @@ if ($opened) {
         # Next to the project (the folder tree cannot reach translated or hidden folders such as %TEMP%).
         $sub = Join-Path (Split-Path -Parent $Project) 'hkz-e2e-saved'
         $null = New-Item -ItemType Directory -Force -Path $sub
-        $r = Save-HkzProject -Path (Join-Path $sub 'hkz-e2e-save.HK5') -Force
-        if (-not (Test-Path -LiteralPath $r.Path)) { throw "no file: $($r.Path)" }
-        $r
+        try {
+            $r = Save-HkzProject -Path (Join-Path $sub 'hkz-e2e-save.HK5') -Force
+            if (-not (Test-Path -LiteralPath $r.Path)) { throw "no file: $($r.Path)" }
+            $r
+        } finally {
+            # The data folder back to the project's (HomesKZ2 keeps the last one).
+            $null = Save-HkzProject -Path (Join-Path (Split-Path -Parent $Project) 'hkz-e2e-save.HK5') -Force
+        }
     }
     $imported = Invoke-Step 'Import-HkzIfc' { Import-HkzIfc -Path (& $fixture 'box.ifc') }
     if ($imported) {

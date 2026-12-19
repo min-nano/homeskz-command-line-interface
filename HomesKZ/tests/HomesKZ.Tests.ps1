@@ -132,7 +132,7 @@ Describe 'folder tree of Save-HkzProject' {
         & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $script:Tree $names | Should -Be $index
     }
 
-    It 'passes over an item whose depth could not be read, and takes a drive only at depth 2' {
+    It 'is not found while the depth of an item is unknown, and takes a drive only at depth 2' {
         $t = @(
             @{ Name = 'x (C:)'; Depth = 1 }
             @{ Name = 'PC'; Depth = 1 }
@@ -140,6 +140,8 @@ Describe 'folder tree of Save-HkzProject' {
             @{ Name = ''; Depth = -1 }
             @{ Name = 'work'; Depth = 3 }
         ) | ForEach-Object { [pscustomobject]$_ }
+        & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $t @('x (C:)', 'work') | Should -Be -1
+        $t[3].Depth = 3
         & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $t @('x (C:)', 'work') | Should -Be 4
     }
 }
