@@ -649,10 +649,12 @@ function Resolve-HkzNotice($Message, [hashtable]$Answer) {
 function Close-HkzNotice([int]$ProcId, [hashtable]$Answer, [int]$Ms) {
     $texts = @()
     $until = [DateTime]::UtcNow.AddMilliseconds($Ms)
+    $answered = @{}   # window -> when it was answered (one being closed is still listed)
     while ([DateTime]::UtcNow -lt $until) {
         foreach ($m in @(Get-HkzMessage $ProcId)) {
+            if ($answered.ContainsKey($m.Hwnd) -and ([DateTime]::UtcNow - $answered[$m.Hwnd]).TotalSeconds -lt 2) { continue }
             $t = Resolve-HkzNotice $m $Answer
-            if ($null -ne $t) { $texts += $t; $until = [DateTime]::UtcNow.AddMilliseconds($Ms) }
+            if ($null -ne $t) { $texts += $t; $answered[$m.Hwnd] = [DateTime]::UtcNow; $until = [DateTime]::UtcNow.AddMilliseconds($Ms) }
         }
         Start-Sleep -Milliseconds 250
     }
@@ -1622,9 +1624,18 @@ function Invoke-HkzCalc {
         $wall = @{ $script:WallNotice = 'OK' }
         $notices = @()
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        $turns = @{}      # other message -> turns seen (its text can come late)
+        $answered = @{}   # notice window -> when answered (one being closed is still listed)
         while ([DateTime]::UtcNow -lt $deadline -and @(Get-HkzTopWindow -Title $calc.Table -ProcessId $main.ProcessId).Count -eq 0) {
             if (-not (Get-Process -Id $main.ProcessId -ErrorAction SilentlyContinue)) { throw (New-HkzError "HomesKZ2 (process $($main.ProcessId)) exited") }
-            foreach ($m in @(Get-HkzMessage $main.ProcessId)) { $t = Resolve-HkzNotice $m $wall; if ($null -ne $t) { $notices += $t } }
+            foreach ($m in @(Get-HkzMessage $main.ProcessId)) {
+                if ($answered.ContainsKey($m.Hwnd) -and ([DateTime]::UtcNow - $answered[$m.Hwnd]).TotalSeconds -lt 2) { continue }
+                $t = Resolve-HkzNotice $m $wall
+                if ($null -ne $t) { $notices += $t; $answered[$m.Hwnd] = [DateTime]::UtcNow; continue }
+                # Another message that stays 1.5 s: HomesKZ2's answer instead of the table.
+                $turns[$m.Hwnd] = 1 + $(if ($turns.ContainsKey($m.Hwnd)) { $turns[$m.Hwnd] } else { 0 })
+                if ($turns[$m.Hwnd] -ge 6) { Close-HkzMessage $m; throw (New-HkzError "HomesKZ2 says: $($m.Text)") }
+            }
             Start-Sleep -Milliseconds 250
         }
         $table = Wait-HkzWindow -Title $calc.Table -ProcessId $main.ProcessId -TimeoutSeconds ([Math]::Max(1, [int]($deadline - [DateTime]::UtcNow).TotalSeconds))
@@ -1722,7 +1733,12 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
         $msg = @(Get-HkzMessage $ProcId -IncludeRepeated:([bool]$Done))
         if ($msg.Count -eq 0) { continue }
         $text = $msg[0].Text
-        if ($null -ne (Resolve-HkzNotice $msg[0] $script:ReportNotices)) { continue }   # also after 保存
+        if ($null -ne (Resolve-HkzNotice $msg[0] $script:ReportNotices)) {
+            # Also after 保存; if it held the save dialog up, 保存 again.
+            Start-Sleep -Milliseconds 500
+            if ([HomesKZ.Native]::IsWindow($save.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($save.Hwnd)) { Write-Verbose 'the save dialog is still open: 保存 again'; $null = Invoke-HkzButton $save '保存(&S)' }
+            continue
+        }
         # Its text or buttons can come a moment after its window, or a press can
         # fail: 3 turns (1.5 s) before it is taken as it is.
         $turns[$msg[0].Hwnd] = 1 + $(if ($turns.ContainsKey($msg[0].Hwnd)) { $turns[$msg[0].Hwnd] } else { 0 })
