@@ -129,6 +129,20 @@ if ($opened) {
     $null = Invoke-Step 'Export-HkzIfc' { Export-HkzIfc -Path (Join-Path $OutDir 'model.ifc') -Force }
     $null = Invoke-Step 'Save-HkzProject' { Save-HkzProject }
     $null = Invoke-Step 'Save-HkzProject -Path' { Save-HkzProject -Path (Join-Path (Split-Path -Parent $Project) 'hkz-e2e-save.HK5') -Force }
+    # Another folder (#10): HomesKZ2 keeps it as its data folder afterwards.
+    $null = Invoke-Step 'Save-HkzProject -Path (another folder)' {
+        # Next to the project (the folder tree cannot reach translated or hidden folders such as %TEMP%).
+        $sub = Join-Path (Split-Path -Parent $Project) 'hkz-e2e-saved'
+        $null = New-Item -ItemType Directory -Force -Path $sub
+        try {
+            $r = Save-HkzProject -Path (Join-Path $sub 'hkz-e2e-save.HK5') -Force
+            if (-not (Test-Path -LiteralPath $r.Path)) { throw "no file: $($r.Path)" }
+            $r
+        } finally {
+            # The data folder back to the project's (HomesKZ2 keeps the last one).
+            $null = Save-HkzProject -Path (Join-Path (Split-Path -Parent $Project) 'hkz-e2e-save.HK5') -Force
+        }
+    }
     $imported = Invoke-Step 'Import-HkzIfc' { Import-HkzIfc -Path (& $fixture 'box.ifc') }
     if ($imported) {
         # The data read from the IFC is not saved: without -DiscardChanges, HomesKZ2 must stay open.
@@ -163,6 +177,8 @@ if ($opened) {
     $null = Invoke-Step 'Import-HkzIfc 2 storeys' { Import-HkzIfc -Path (& $fixture 'box2.ifc') -Storeys 2 -DiscardChanges }
     $null = Invoke-Step 'Import-HkzIfc 3 storeys' { Import-HkzIfc -Path (& $fixture 'box3.ifc') -Storeys 3 -DiscardChanges }
     $null = Invoke-Step 'Import-HkzIfc 3 storeys, many rows' { Import-HkzIfc -Path (& $fixture 'many3.ifc') -Storeys 3 -DiscardChanges -TimeoutSeconds 600 }
+    # Into the plan of the open (3-storey) data, which becomes 1 storey (#3).
+    $null = Invoke-Step 'Import-HkzIfc -IntoCurrentPlan' { Import-HkzIfc -Path (& $fixture 'box.ifc') -IntoCurrentPlan }
 }
 # Closing is checked even when a step failed, so that HomesKZ2 is not left running.
 if (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue) {
