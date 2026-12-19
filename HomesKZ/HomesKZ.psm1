@@ -2615,11 +2615,12 @@ function Invoke-HkzBeamCalc {
                 if ($choice.Count -gt 0) { $null = Invoke-HkzButton $choice[0] $answer; $manual = $answer; continue }
                 $msg = @(Get-HkzMessage $procId)
                 if ($msg.Count -eq 0) { continue }
+                $msg[0] | Add-Member -NotePropertyName Buttons -NotePropertyValue @(Get-HkzChild $msg[0].Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
                 Close-HkzMessage $msg[0]
                 if ($msg[0].Text.StartsWith('梁せい計算が終了しました。', [StringComparison]::Ordinal)) { break }
                 # Data of Ver.5.10x or older: a notice that the results can change
                 # (グレー本2025年版). Closed with OK; the calculation goes on (Ver.5.20).
-                if ($msg[0].Text.Contains('グレー本2025年版')) { Write-Verbose "notice: $($msg[0].Text)"; continue }
+                if ($msg[0].Buttons.Count -eq 1 -and $msg[0].Buttons[0] -ceq 'OK' -and $msg[0].Text.Contains('グレー本2025年版')) { Write-Verbose "notice: $($msg[0].Text)"; continue }
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
             $list = @(Get-HkzChild $calc.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq '検定結果一覧' })
@@ -2709,6 +2710,11 @@ function Export-HkzBeamReport {
 
     $lock = Enter-HkzLock
     try {
+        # Listed again once the lock is held (another run may have written some).
+        if ($Report -eq '計算書') {
+            $oldParts = @(Get-HkzSplitPdf $Path)
+            foreach ($part in $oldParts) { $null = Test-HkzOutputPath $part '.pdf' $Force.IsPresent }
+        }
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:BeamScreen
         $procId = $main.ProcessId
         $null = Invoke-HkzPress (Get-HkzButtonLoose $main '伏図・計算書 印刷').Hwnd
@@ -2762,7 +2768,20 @@ function Export-HkzBeamReport {
             # waited for, up to 60 s.
             $until = [DateTime]::UtcNow.AddSeconds(60)
             $count = if ($result.Text -match '(\d+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
+            if ($count -eq 0) {
+                # The message taken may be one of an earlier output shown again: this
+                # output's, with the count, can come a moment later (3 s).
+                $later = [DateTime]::UtcNow.AddSeconds(3)
+                while ($count -eq 0 -and [DateTime]::UtcNow -lt $later) {
+                    Start-Sleep -Milliseconds 300
+                    foreach ($m in @(Get-HkzMessage $procId -IncludeRepeated | Where-Object { $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })) {
+                        Close-HkzMessage $m
+                        if ($m.Text -match '(\d+)ファイルに分けて') { $count = [int]$Matches[1] }
+                    }
+                }
+            }
             $parts = @(Get-HkzSplitPdf $Path)
+            if ($count -gt 0 -and $parts.Count + 1 -gt $count) { throw (New-HkzError "HomesKZ2 says it wrote $count files, found $($parts.Count + 1) (another program may write <name>_N.pdf)") }
             while ($count -gt 0 -and $parts.Count + 1 -lt $count) {
                 if ([DateTime]::UtcNow -gt $until) { throw (New-HkzError "HomesKZ2 says it wrote $count files, found $($parts.Count + 1): $($result.Text)") }
                 Start-Sleep -Milliseconds 500
