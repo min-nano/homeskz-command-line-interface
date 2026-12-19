@@ -23,6 +23,10 @@ $script:ActionWaitMs = 2000
 # How long to look again for a button or panel of a window that was just shown.
 $script:FindWaitMs = 5000
 $script:DefaultExe = 'C:\HomesKZ\HomesKZ2.exe'
+$script:CellCopied = $false   # a cell was copied through the clipboard (Read-HkzGridCell)
+$script:CellForeign = $false  # another app copied while the cells were read
+$script:CellSeq = 0           # the clipboard's number when this module last touched it
+$script:CellPid = 0           # the process of HomesKZ2 whose cells are copied
 
 # ================================================================ internal
 
@@ -1010,7 +1014,8 @@ function Read-HkzCountRightOf($Window, [string]$Head) {
 # (the form for a spreadsheet; docs/survey-results.md 26).
 function ConvertFrom-HkzCellText([string]$Text) {
     $t = $Text -replace '(\r?\n)+$', ''
-    if ($t.Length -ge 2 -and $t.StartsWith('"') -and $t.EndsWith('"')) { $t = $t.Substring(1, $t.Length - 2).Replace('""', '"') }
+    # Quoted only when it has a line feed (a text that only starts and ends with " is as it is).
+    if ($t.Length -ge 2 -and $t.StartsWith('"') -and $t.EndsWith('"') -and $t.Contains("`n")) { $t = $t.Substring(1, $t.Length - 2).Replace('""', '"') }
     return $t
 }
 
@@ -1018,15 +1023,51 @@ function ConvertFrom-HkzCellText([string]$Text) {
 # clipboard, sends Ctrl+C (Native.SendCopy) and reads the clipboard ("" if
 # nothing came within 1.5 s, after 2 tries).
 function Read-HkzGridCell([IntPtr]$Grid) {
+    # Changed since this module last touched it by another app's window (not
+    # HomesKZ2's, nor one with no owner: a copy of the cell before that came
+    # late): copied in another app between cells.
+    $script:CellPid = [HomesKZ.Native]::Pid($Grid)
+    $owner = [HomesKZ.Native]::ClipOwnerPid()
+    if ([HomesKZ.Native]::ClipSeq() -ne $script:CellSeq -and $owner -ne 0 -and $owner -ne $script:CellPid) { $script:CellForeign = $true; throw (New-HkzError 'something was copied in another app while the table was read') }
+    try { Read-HkzGridCellCopy $Grid } finally { $script:CellSeq = [HomesKZ.Native]::ClipSeq() }
+}
+function Read-HkzGridCellCopy([IntPtr]$Grid) {
+    $script:CellCopied = $true   # the clipboard is this module's from here
+    $hkz = [HomesKZ.Native]::Pid($Grid)
+    $unowned = $null   # a text with no owner on the clipboard: taken when a second copy gives it again
     for ($try = 0; $try -lt 2; $try++) {
         $null = [HomesKZ.Native]::SetClipboardText('')
-        if (-not [HomesKZ.Native]::SendCopy($Grid, 2000)) { throw (New-HkzError 'could not join the input of the table to copy its cell') }
+        # Only what is put there after the copy (not left from the cell before);
+        # an empty cell may put nothing, or empty text.
+        $seq = [HomesKZ.Native]::ClipSeq()
+        if (-not [HomesKZ.Native]::SendCopy($Grid, 2000)) { throw (New-HkzError 'could not copy a cell of the table (joining its input, the keys, or waiting for them failed)') }
         $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
+        $got = $null
         while ([DateTime]::UtcNow -lt $deadline) {
-            $t = [HomesKZ.Native]::ClipboardText()
-            if ($t) { return (ConvertFrom-HkzCellText $t) }
+            if ([HomesKZ.Native]::ClipSeq() -ne $seq) {
+                # Put there by HomesKZ2 (not copied in another app meanwhile).
+                $owner = [HomesKZ.Native]::ClipOwnerPid()
+                if ($owner -ne 0 -and $owner -ne $hkz) { $script:CellForeign = $true; throw (New-HkzError 'something was copied in another app while the table was read') }
+                $t = [HomesKZ.Native]::ClipboardText()
+                if ($null -eq $t) { Start-Sleep -Milliseconds 100; continue }   # not opened (held by another app): again
+                $got = @{ Text = $t; Owned = ($owner -eq $hkz) }
+                break
+            }
             Start-Sleep -Milliseconds 100
         }
+        if ($got) {
+            # No owner (whose copy cannot be told): the same text from a second copy.
+            if (-not $got.Owned -and $null -eq $unowned) { $unowned = $got.Text; continue }
+            if (-not $got.Owned -and $got.Text -cne $unowned) { $script:CellForeign = $true; throw (New-HkzError 'the clipboard gave two texts for one cell (something copied in another app?)') }
+            return $(if ($got.Text) { ConvertFrom-HkzCellText $got.Text } else { '' })
+        }
+        # A copy that may still come: taken in (HomesKZ2 idle) before the next.
+        $null = [HomesKZ.Native]::Idle($Grid, 5000)
+        Start-Sleep -Milliseconds 300
+    }
+    # Only one copy with no owner came (the others did not come in time): taken.
+    if ($null -ne $unowned) {
+        return $(if ($unowned) { ConvertFrom-HkzCellText $unowned } else { '' })
     }
     return ''
 }
@@ -1037,7 +1078,10 @@ function Read-HkzGridCell([IntPtr]$Grid) {
 # before; docs/survey-results.md 実機確認 PR 47).
 function Send-HkzGridKey([IntPtr]$Grid, [int]$Key, [int]$Times = 1) {
     for ($i = 0; $i -lt $Times; $i++) {
-        [HomesKZ.Native]::PostKey($Grid, $Key); $null = [HomesKZ.Native]::Idle($Grid, 2000)
+        # Idle twice: the first answer can come before the posted key is taken
+        # (a sent message is handled first); the second comes after it.
+        [HomesKZ.Native]::PostKey($Grid, $Key)
+        if (-not ([HomesKZ.Native]::Idle($Grid, 2000) -and [HomesKZ.Native]::Idle($Grid, 2000))) { throw (New-HkzError 'the table does not answer after an arrow key') }
         Start-Sleep -Milliseconds 50
     }
 }
@@ -1058,22 +1102,30 @@ function Read-HkzCheckTable([IntPtr]$Grid, [int]$Count) {
     # the same height: 36 px down is in the first row.
     [HomesKZ.Native]::PostClick($Grid, 8, 36)
     $null = [HomesKZ.Native]::Idle($Grid, 2000)
-    $last = $null
-    for ($r = 0; $r -lt $Count; $r++) {
-        if ($r -gt 0) { Send-HkzGridKey $Grid 0x28 }                     # VK_DOWN
+    # Up to the first row (a table read before may be scrolled down).
+    Send-HkzGridKey $Grid 0x26 ($Count + 2)                              # VK_UP
+    $last = $null   # the cells of the row before (a new row is told by all its cells, not by 番号 alone)
+    $readRow = {
         $cells = @(Read-HkzGridCell $Grid)
-        if ($r -eq 0 -and $cells[0] -notmatch '^\d+$') {                 # the heading
-            Send-HkzGridKey $Grid 0x28
-            $cells = @(Read-HkzGridCell $Grid)
-        }
-        for ($again = 0; $again -lt 3 -and $null -ne $last -and $cells[0] -ceq $last; $again++) {
-            Start-Sleep -Milliseconds 200
-            $cells = @(Read-HkzGridCell $Grid)
-        }
-        if ($cells[0] -notmatch '^\d+$' -or $cells[0] -ceq $last) { Write-Verbose "row $($r + 1): '$($cells[0])' is not a new 番号; stopped"; break }
-        $last = $cells[0]
         for ($c = 1; $c -le 3; $c++) { Send-HkzGridKey $Grid 0x27; $cells += Read-HkzGridCell $Grid }   # VK_RIGHT
         Send-HkzGridKey $Grid 0x25 3                                       # VK_LEFT: back to 番号
+        , $cells
+    }
+    for ($r = 0; $r -lt $Count; $r++) {
+        if ($r -gt 0) { Send-HkzGridKey $Grid 0x28 }                     # VK_DOWN
+        if ($r -eq 0) {
+            # The heading: a text that is not a number (an empty read is read again).
+            $first = Read-HkzGridCell $Grid
+            for ($again = 0; $again -lt 2 -and -not $first; $again++) { Start-Sleep -Milliseconds 200; $first = Read-HkzGridCell $Grid }
+            if ($first -and $first -notmatch '^[0-9]+$') { Send-HkzGridKey $Grid 0x28 }
+        }
+        $cells = & $readRow
+        for ($again = 0; $again -lt 3 -and $null -ne $last -and ($cells -join "`t") -ceq ($last -join "`t"); $again++) {
+            Start-Sleep -Milliseconds 200
+            $cells = & $readRow
+        }
+        if ($cells[0] -notmatch '^[0-9]+$' -or ($null -ne $last -and ($cells -join "`t") -ceq ($last -join "`t"))) { Write-Verbose "row $($r + 1): '$($cells[0])' is not a new row; stopped"; break }
+        $last = $cells
         # 問題箇所 is two columns (the second may repeat the first or be empty).
         $place = @($cells[2], $cells[3] | ForEach-Object { Format-HkzCellLine $_ } | Where-Object { $_ } | Select-Object -Unique)
         $rows += [pscustomobject]@{ Number = [int]$cells[0]; Text = $cells[1]; Place = ($place -join '／') }
@@ -1101,20 +1153,52 @@ function Select-HkzCheckGrid($Kids) {
 function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     $r = [pscustomobject]@{ Errors = @(); Cautions = @() }
     if ($Errors -le 0 -and $Cautions -le 0) { return $r }
-    $saved = [HomesKZ.Native]::ClipboardText()
+    # The cells are read through the clipboard: only when what is there now
+    # (text, or nothing) can be put back.
+    $only = [HomesKZ.Native]::ClipOnlyText()
+    $saved = if ($only -eq 1) { [HomesKZ.Native]::ClipboardText() } else { $null }
+    $script:CellCopied = $false
+    $script:CellForeign = $false
+    $script:CellSeq = [HomesKZ.Native]::ClipSeq()
+    $script:CellPid = 0
+    if ($null -eq $saved) {
+        [HomesKZ.Native]::ReleaseClipOwner()
+        Write-Warning "the items of 入力不備チェック were not read: the clipboard $(if ($only -eq 0) { 'holds something other than text, which could not be put back' } else { 'could not be opened' })"
+        return $r
+    }
     try {
         $grids = @(Select-HkzCheckGrid @(Get-HkzChild $Check.Hwnd))
         if ($grids.Count -lt 2) { throw (New-HkzError "expected 2 tables in '$($Check.Title)', found $($grids.Count)") }
         foreach ($t in @(@{ Name = 'Errors'; Grid = $grids[0]; Count = $Errors; Head = '不備' }, @{ Name = 'Cautions'; Grid = $grids[1]; Count = $Cautions; Head = '注意' })) {
-            $items = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count)
-            if ($items.Count -lt $t.Count) { $items = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count) }
-            if ($items.Count -lt $t.Count) { Write-Warning "read $($items.Count) of the $($t.Count) items of 【$($t.Head)】 of 入力不備チェック" }
-            $r.($t.Name) = $items
+            # Each table on its own: one that fails does not drop the other.
+            try {
+                $items = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count)
+                if ($items.Count -lt $t.Count) {
+                    # Again; the longer of the two is kept (also when the second fails).
+                    try { $again = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count); if ($again.Count -gt $items.Count) { $items = $again } }
+                    catch { if ($script:CellForeign) { throw }; Write-Verbose "the second read of 【$($t.Head)】 failed: $_" }
+                }
+                if ($items.Count -lt $t.Count) { Write-Warning "read $($items.Count) of the $($t.Count) items of 【$($t.Head)】 of 入力不備チェック" }
+                $r.($t.Name) = $items
+            } catch {
+                if ($script:CellForeign) { throw }   # someone else's copy: no more tables, nothing put back
+                Write-Warning "could not read the items of 【$($t.Head)】 of 入力不備チェック: $_"
+            }
         }
     } catch {
         Write-Warning "could not read the items of 入力不備チェック: $_"
+        if ($script:CellForeign) { $r.Errors = @(); $r.Cautions = @() }   # none returned (docs/tools.md)
     } finally {
-        if ($null -ne $saved) { $null = [HomesKZ.Native]::SetClipboardText($saved) }
+        # Only if a cell was copied, and not over something copied by someone
+        # else meanwhile: the clipboard holds the last cell's text, or nothing.
+        if ($script:CellForeign) { Write-Warning 'something was copied in another app during the read: it is left on the clipboard' }
+        elseif ($script:CellCopied) {
+            # Put back unless a window of another app owns the clipboard now.
+            $owner = [HomesKZ.Native]::ClipOwnerPid()
+            if ($owner -ne 0 -and $owner -ne $script:CellPid) { Write-Warning 'the clipboard was changed during the read: the text before it is not put back' }
+            elseif (-not [HomesKZ.Native]::SetClipboardText($saved)) { Write-Warning 'could not put the text back on the clipboard' }
+        }
+        [HomesKZ.Native]::ReleaseClipOwner()
     }
     return $r
 }

@@ -486,20 +486,32 @@ public static class Native {
         uint pid; uint target = GetWindowThreadProcessId(h, out pid), me = GetCurrentThreadId();
         if (target == 0 || !AttachThreadInput(me, target, true)) return false;
         var old = new byte[256];
+        bool idle = true, set = false;
         try {
-            GetKeyboardState(old);
+            if (!GetKeyboardState(old)) return false;   // the state could not be read: nothing set
             var ctrl = (byte[])old.Clone(); ctrl[0x11] = 0x80; ctrl[0xA2] = 0x80;   // VK_CONTROL, VK_LCONTROL
-            SetKeyboardState(ctrl);
-            SendMessage(h, 0x0100, (IntPtr)0x11, (IntPtr)1);                        // WM_KEYDOWN Ctrl
-            SendMessage(h, 0x0100, (IntPtr)0x43, (IntPtr)1);                        // 'C'
-            SendMessage(h, 0x0101, (IntPtr)0x43, (IntPtr)unchecked((int)0xC0000001)); // WM_KEYUP
-            SendMessage(h, 0x0101, (IntPtr)0x11, (IntPtr)unchecked((int)0xC0000001));
-            Idle(h, ms);
+            SetKeyboardState(ctrl); set = true;
+            // Each with a timeout (SMTO_ABORTIFHUNG): a busy HomesKZ2 does not hold this thread.
+            IntPtr r; bool ok = true;
+            ok &= SendMessageTimeout(h, 0x0100, (IntPtr)0x11, null, 0x0002, (uint)ms, out r) != IntPtr.Zero;   // WM_KEYDOWN Ctrl
+            ok &= ok && SendMessageTimeout(h, 0x0100, (IntPtr)0x43, null, 0x0002, (uint)ms, out r) != IntPtr.Zero;   // 'C'
+            SendMessageTimeout(h, 0x0101, (IntPtr)0x43, null, 0x0002, (uint)ms, out r);                          // WM_KEYUP
+            SendMessageTimeout(h, 0x0101, (IntPtr)0x11, null, 0x0002, (uint)ms, out r);
+            if (!ok) return false;
         } finally {
-            SetKeyboardState(old);
+            // The keys handled (also after a timeout: they may still be queued)
+            // before Ctrl is let go; only Ctrl is put back (other keys as they are now).
+            // A key that timed out stays queued: up to 5 waits for it to be taken.
+            if (set) {
+                idle = false;
+                for (int i = 0; i < 5 && !idle; i++) idle = Idle(h, ms);
+                var now = new byte[256];
+                if (GetKeyboardState(now)) { now[0x11] = old[0x11]; now[0xA2] = old[0xA2]; SetKeyboardState(now); }
+                else SetKeyboardState(old);
+            }
             AttachThreadInput(me, target, false);
         }
-        return true;
+        return idle;   // the keys were handled, and HomesKZ2 answered after them
     }
     [DllImport("user32.dll", SetLastError=true)] static extern bool OpenClipboard(IntPtr owner);
     [DllImport("user32.dll")] static extern bool CloseClipboard();
@@ -510,10 +522,44 @@ public static class Native {
     [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr mem);
     [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr mem);
     [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr mem);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(int exStyle, string cls, string name, int style, int x, int y, int w, int hgt, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+    static IntPtr clipOwner = IntPtr.Zero;
+    [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr h);
+    // Destroys the owner window of the clipboard, after each use (this thread
+    // does not answer its messages, which another app's EmptyClipboard would
+    // wait for; the text put there stays).
+    public static void ReleaseClipOwner() { if (clipOwner != IntPtr.Zero) { DestroyWindow(clipOwner); clipOwner = IntPtr.Zero; } }
+    // The clipboard opened with an owner: a message-only window of this
+    // process (with no owner, EmptyClipboard makes SetClipboardData fail).
     static bool OpenClip() {
-        for (int i = 0; i < 20; i++) { if (OpenClipboard(IntPtr.Zero)) return true; System.Threading.Thread.Sleep(50); }
+        if (clipOwner == IntPtr.Zero || !IsWindow(clipOwner)) clipOwner = CreateWindowEx(0, "STATIC", "HomesKZ clipboard", 0, 0, 0, 0, 0, (IntPtr)(-3), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);   // HWND_MESSAGE
+        for (int i = 0; i < 20; i++) { if (OpenClipboard(clipOwner)) return true; System.Threading.Thread.Sleep(50); }
         return false;
     }
+    [DllImport("user32.dll")] static extern uint EnumClipboardFormats(uint format);
+    // Whether the clipboard holds text (with, at most, registered formats
+    // such as HTML Format that go with copied text) or nothing (1), something
+    // else, such as an image or files (0), or could not be opened (-1).
+    public static int ClipOnlyText() {
+        if (!OpenClip()) return -1;
+        try {
+            bool text = false, other = false, registered = false;
+            for (uint f = EnumClipboardFormats(0); f != 0; f = EnumClipboardFormats(f)) {
+                if (f == 13) text = true;
+                else if (f == 1 || f == 7 || f == 16) { }                // CF_TEXT, CF_OEMTEXT, CF_LOCALE
+                else if (f >= 0xC000) registered = true;
+                else other = true;
+            }
+            if (other || (registered && !text)) return 0;
+            return 1;
+        } finally { CloseClipboard(); ReleaseClipOwner(); }
+    }
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] static extern IntPtr GetClipboardOwner();
+    // The process of the window that owns the clipboard (0: none).
+    public static uint ClipOwnerPid() { IntPtr o = GetClipboardOwner(); return o == IntPtr.Zero ? 0 : Pid(o); }
+    // The number that changes with each change of the clipboard.
+    public static uint ClipSeq() { return GetClipboardSequenceNumber(); }
     // The text on the clipboard (CF_UNICODETEXT): "" if none, null if the
     // clipboard could not be opened.
     public static string ClipboardText() {
@@ -524,7 +570,7 @@ public static class Native {
             IntPtr p = GlobalLock(m);
             if (p == IntPtr.Zero) return "";
             try { return Marshal.PtrToStringUni(p) ?? ""; } finally { GlobalUnlock(m); }
-        } finally { CloseClipboard(); }
+        } finally { CloseClipboard(); ReleaseClipOwner(); }
     }
     // Puts the text on the clipboard (empties it for null or ""). False if the
     // clipboard could not be opened.
@@ -542,7 +588,7 @@ public static class Native {
             GlobalUnlock(m);
             if (SetClipboardData(13, m) == IntPtr.Zero) { GlobalFree(m); return false; }
             return true;
-        } finally { CloseClipboard(); }
+        } finally { CloseClipboard(); ReleaseClipOwner(); }
     }
     // A turn of the mouse wheel on one window (WM_MOUSEWHEEL posted to it):
     // delta 120 per notch, negative to scroll down; the point is in screen coordinates.
