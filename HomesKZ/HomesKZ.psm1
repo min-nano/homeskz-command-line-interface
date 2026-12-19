@@ -725,6 +725,10 @@ function Open-HkzInputDialog([int]$ProcessId, [string]$Screen, [string]$Button, 
     return @($dialog, $main)
 }
 
+# The notices that only tell that a change reset results (parts of their
+# text): closed with OK after an input dialog (Close-HkzInputDialog).
+$script:ResetNotices = @('梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。')
+
 # Presses OK of an input dialog and waits until it has closed and the main
 # window takes input again. A message whose text contains one of $Notes is
 # closed with OK and the wait goes on; any other message is closed and thrown
@@ -2072,7 +2076,7 @@ function Set-HkzClearHeight {
                 Set-HkzEditText (& $field $dialog $k) $want[$k] $k
             }
         } catch { & $cancel $dialog; throw }
-        Close-HkzInputDialog $dialog @('梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。') $TimeoutSeconds 'ｷｬﾝｾﾙ'
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds 'ｷｬﾝｾﾙ'
 
         $dialog = & $open
         try {
@@ -2154,7 +2158,7 @@ function Set-HkzLoadSetting {
             $wrong = @($combos.Keys | Where-Object { (& $shown $combos[$_]) -ne $combos[$_].Index })
             if ($wrong.Count -gt 0) { throw (New-HkzError "the load patterns of these parts did not stay: $($wrong -join ', ')") }
         } catch { Stop-HkzInputDialog $dialog; throw }
-        Close-HkzInputDialog $dialog @() $TimeoutSeconds
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
         [pscustomobject]@{ DeadLoadPattern = $DeadLoadPattern }
     } finally { Exit-HkzLock $lock }
 }
@@ -2196,7 +2200,7 @@ function Set-HkzExternalForce {
     try {
         $dialog = (Open-HkzInputDialog $ProcessId '荷重外力' '外力設定' '外力設定' $TimeoutSeconds)[0]
         try { Set-HkzFieldText $dialog $label $text } catch { Stop-HkzInputDialog $dialog; throw }
-        Close-HkzInputDialog $dialog @() $TimeoutSeconds
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
         # Read back what HomesKZ2 kept (it shows 「3.50」 for 3.5).
         $dialog = (Open-HkzInputDialog $ProcessId '荷重外力' '外力設定' '外力設定' $TimeoutSeconds)[0]
         $kept = [HomesKZ.Native]::Text([HomesKZ.Native]::FieldNear((Get-HkzLabel $dialog $label), $false))
@@ -2259,7 +2263,7 @@ function Set-HkzRoofSetting {
                 Write-Verbose "$k $($fields[$k])"
             }
         } catch { Stop-HkzInputDialog $dialog; throw }
-        Close-HkzInputDialog $dialog @() $TimeoutSeconds
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
         [pscustomobject]@{ RoofingSpec = $RoofingSpec; UpliftCapacity = $UpliftCapacity }
     } finally { Exit-HkzLock $lock }
 }
