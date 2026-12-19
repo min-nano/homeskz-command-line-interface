@@ -386,6 +386,42 @@ public static class Native {
             if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2]) n++;
         return n;
     }
+    // Whether the rows y0 to y1 - 1 of an image (ClientImage) of the given
+    // width all have one color (nothing drawn there, such as below the last row
+    // of a table). The left 2 px (border) and the right 24 px (a scroll bar
+    // drawn in the table) are left out.
+    public static bool BandPlain(byte[] bits, int width, int y0, int y1) {
+        if (bits == null || width <= 26) return false;
+        int h = bits.Length / 4 / width;
+        y0 = Math.Max(0, y0); y1 = Math.Min(h, y1);
+        if (y1 <= y0) return false;
+        int first = (y0 * width + 2) * 4;
+        for (int y = y0; y < y1; y++)
+            for (int x = 2; x < width - 24; x++) {
+                int i = (y * width + x) * 4;
+                if (bits[i] != bits[first] || bits[i + 1] != bits[first + 1] || bits[i + 2] != bits[first + 2]) return false;
+            }
+        return true;
+    }
+    // Whether image b is image a moved up by dy rows below the row top (as a
+    // table scrolled by dy px under its heading), comparing what both show.
+    // The right 24 px (a scroll bar drawn in the table, whose thumb moves) and
+    // the left 2 px and the bottom 3 px (borders) are left out.
+    public static bool ShiftedUp(byte[] a, byte[] b, int width, int top, int dy) {
+        if (a == null || b == null || a.Length != b.Length || width <= 26) return false;
+        int h = a.Length / 4 / width;
+        if (top + 4 + dy >= h - 3) return false;
+        // From 4 px below top (the heading's height is known only roughly) to
+        // 3 px above the bottom (a border).
+        for (int y = top + 4; y < h - dy - 3; y++) {
+            int ib = y * width * 4, ia = (y + dy) * width * 4;
+            for (int x = 2 * 4; x < (width - 24) * 4; x += 4)
+                if (a[ia + x] != b[ib + x] || a[ia + x + 1] != b[ib + x + 1] || a[ia + x + 2] != b[ib + x + 2]) return false;
+        }
+        return true;
+    }
+    // The width of the client area of a window.
+    public static int ClientWidth(IntPtr h) { RECT r; GetClientRect(h, out r); return r.R - r.L; }
     // A key pressed on one window (WM_KEYDOWN / WM_KEYUP posted to it).
     public static void PostKey(IntPtr h, int vk) {
         PostMessage(h, 0x0100, (IntPtr)vk, (IntPtr)1);

@@ -25,6 +25,10 @@
 | `Set-HkzColumnBuckling` | `-Storey`、`-GridX`・`-GridY`、`-Length`: 座屈長さ mm（手入力値）または `-Auto`（自動設定値に戻す）、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Buckling`・`BucklingSource` |
 | `Add-HkzColumn` | `-Storey`、`-GridX`・`-GridY`: 柱を置く点、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Added` |
 | `Remove-HkzAtticStorage` | `-Storey`、`-GridX`・`-GridY`: 小屋裏収納の中の点、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Removed` |
+| `Add-HkzBoardWall` | `-Storey`、`-FromX`・`-FromY`・`-ToX`・`-ToY`: 壁の両端（柱の位置。横か縦の壁）、`-Face`: 面材の側 `上`・`下`（横の壁）・`左`・`右`（縦の壁）、`-Row`: 「壁材種」の表の行（1 から）、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`FromX`・`FromY`・`ToX`・`ToY`・`Face`・`Row` |
+| `Move-HkzOpening` | `-Storey`、`-GridX`・`-GridY`: 開口の上の点、`-ToGridX`・`-ToGridY`: その点の移動先（差の分だけ動く）、`-ProcessId`、`-TimeoutSeconds` | 指定の値 |
+| `Resize-HkzOpening` | `-Storey`、`-GridX`・`-GridY`: 動かす端の近くの開口の中の点、`-ToGridX`・`-ToGridY`: 端の新しい位置、`-ProcessId`、`-TimeoutSeconds` | 指定の値 |
+| `Add-HkzDimensionPoint` | `-Storey`、`-GridX`・`-GridY`: 寸法線の端点・分割点、`-Distance`: mm、`-Direction`: `上`・`下`（「上に」「下に」）など、`-ProcessId`、`-TimeoutSeconds` | 指定の値 |
 | `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
 | `Invoke-HkzBeamCalc` | `-ResetManualDepth`（手入力の梁せいをリセット。省略すると残す）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Total`・`NG`・`OverRatio`（検定結果一覧の件数。一覧が無いデータでは空）・`ManualDepth`・`Title` |
 | `Export-HkzBeamReport` | `-Path`: .pdf の絶対パス、`-Report`: `計算書`（既定）・`計算結果一覧表`、`-All`（計算書を「すべて印刷」で）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length` |
@@ -208,7 +212,22 @@ CAD 入力の図は HomesKZ2 が独自に描画しており、部材を名前や
 - `Remove-HkzBearingWall`: 点を右クリック → 「耐力壁削除」（確認なし）。もう一度右クリックして耐力壁が残っていないことを確かめます。面材は取り付いた側を右クリックするので `-Face` で側を指定します（中心線から 9 px。1/100）。
 - `Set-HkzBrace`: 点を右クリック → 「耐力壁変更」→ 窓「耐力壁変更」の［シングル］・［ダブル］→［OK］。もう一度右クリックし、「筋かい向き反転」（シングルの筋かいだけに出る）の有無で確かめます。
 
-- Ver.5.20 で確認しました（2026-12-17。e2e と、面材の壁がある物件のコピーで `-Face`。`Undo-HkzEdit` で図が元と同じになること）。柱の追加は、既に柱があるところをクリックすると確認なしで柱が消え、柱の有無を読む手段がまだ無いため未実装です。
+- Ver.5.20 で確認しました（2026-12-17。e2e と、面材の壁がある物件のコピーで `-Face`。`Undo-HkzEdit` で図が元と同じになること）。柱の追加は `Add-HkzColumn`（「柱と小屋裏」）です。
+
+### 面材の耐力壁の追加・開口・寸法線
+
+[調査の結果](survey-results.md) 23・24 から実装しました。Ver.5.20 で確認しました（2026-12-19。2 階・2 スパン・右側・1 行目の `Add-HkzBoardWall`、`Move-HkzOpening`、`Resize-HkzOpening`、455 mm 上の `Add-HkzDimensionPoint`。どれも図が変わり、`Undo-HkzEdit` で元と同じ図に戻ること。開口に重なる面材・耐力壁に重なる移動はメッセージを例外にし図は変わらないこと、寸法線の外の点は `ArgumentException`）。「壁材種」の表の最後の行の選択は未確認です。
+
+- `Add-HkzBoardWall`: ［壁材種］→ 窓「壁材種」で［部分入力］［耐力壁］を選び、表の行をクリック（見出し約 25 px、1 行 15 px。16 行より下はホイール `WM_MOUSEWHEEL` で 1 ノッチ 3 行動かす。初めに上端まで戻す。1 ノッチごとに表がちょうど 3 行動いたことを画像で確かめ、そうでなければ（表の終わり）`ArgumentException`。行に何も描かれていなければ（最後の行より下）`ArgumentException`）→ ステータスバーが「3点入力」になったことを確かめる → 図で始点・終点・取り付く側の点（壁の中心線から 1/100 で 9 px。側は中心線のどちら側かだけで決まる）→ リセットの知らせに OK →「壁材種」を閉じて入力を抜ける → 側を右クリックして「耐力壁削除」が出ることを確かめる（閉じた直後は出ないことがあるので、間を置いて読み直す）
+  - 表の行の名前は読めないため、`-Row` は数で指定する。表は「使用する」がオンのユーザー定義の材種（※）の後に、「壁材種設定」の「標準材種」のうち「使用する」がオンのものを同じ順に並べたもの（筋かい・「倍率なし」・「高倍率合板張耐力壁」は出ない）
+  - 表の最後の行のあたりは、1 ノッチで 3 行より少なく動くため `ArgumentException` になる場合がある（最後の行の選択は未確認）
+  - 最後の行より下の行は、何も描かれていない（線も無い）ときだけ `ArgumentException` にできる。空の行に罫線が描かれる場合、前の選択のまま入力される場合があるかは未確認
+  - 入れた後は、側の点の右クリックのメニューの「耐力壁削除」に加え、図が入力の前から変わったことを確かめる（既に筋かいのある壁でもメニューは同じため。図は右クリックの前に取る）
+  - 壁の両端が図に入っていなければ、壁の中央を図の中央に動かす。それでも入らなければ `ArgumentException`。開口の移動・幅変更の 2 点も同じ
+  - 同じ側に既に面材がある（「他の面材と重なる位置には入力できません。」）・開口がある（「開口部と重なる位置には入力できません。」）ときは、メッセージを閉じて例外
+- `Move-HkzOpening`・`Resize-HkzOpening`: CAD 入力の［開口部］の下の行の［移動］・［幅変更］→ 1 点目で開口を選ぶ（選ばれると強調されるので、図の窓の画像の差で確かめる。差が無ければ `ArgumentException`）→ 2 点目 → 入力を抜ける。［移動］は 2 点の差の分だけ動き、［幅変更］は 1 点目に近い端が 2 点目に動く。今の位置・幅は読めない
+- `Add-HkzDimensionPoint`: ［　　寸法線］→ 窓「寸法線」の［分割点追加（数値入力）］→ 寸法線の端点・分割点をクリック → 窓「寸法線　位置入力」で「上に」「下に」と mm → ［OK］→「寸法線」を閉じて入力を抜ける（クリックの後のリセットの知らせには OK。図は［寸法線］の前と入力を抜けた後で比べる）。窓が出なければ `ArgumentException`。横の寸法線のラジオの名前は未調査
+- 図の画像は `PrintWindow` で HomesKZ2 の図の窓に描かせたものを、メモリの中で比べるだけで、保存しません。画像は図が落ち着いて 2 回同じになってから取り、開口の選択の前はマウスを点に動かしてから取ります。開口の移動・幅変更は、入力を抜けた後の図を［移動］・［幅変更］の前の図と比べます
 
 ## 柱と小屋裏（#24・#25）
 

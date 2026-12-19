@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Add-HkzColumn', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBearingWall', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
+            Should -Be @('Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBearingWall', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
     }
 
     It 'has a valid manifest' {
@@ -504,6 +504,10 @@ Describe 'drawings (#24)' {
         @{ name = 'Set-HkzColumnBuckling'; params = @{ Storey = 1; GridX = 41; GridY = 28; Auto = $true } }
         @{ name = 'Add-HkzColumn'; params = @{ Storey = 2; GridX = 41; GridY = 28 } }
         @{ name = 'Remove-HkzAtticStorage'; params = @{ Storey = 2; GridX = 41; GridY = 28 } }
+        @{ name = 'Add-HkzBoardWall'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 43; ToY = 28; Face = '下'; Row = 1 } }
+        @{ name = 'Move-HkzOpening'; params = @{ Storey = 1; GridX = 45; GridY = 40; ToGridX = 44.85; ToGridY = 40 } }
+        @{ name = 'Resize-HkzOpening'; params = @{ Storey = 1; GridX = 44.1; GridY = 40; ToGridX = 44.3; ToGridY = 40 } }
+        @{ name = 'Add-HkzDimensionPoint'; params = @{ Storey = 1; GridX = 38; GridY = 40; Distance = 455; Direction = '上' } }
     ) {
         { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
     }
@@ -517,6 +521,12 @@ Describe 'drawings (#24)' {
         @{ name = 'Set-HkzColumnBuckling'; why = 'both -Length and -Auto'; params = @{ Storey = 1; GridX = 41; GridY = 28; Length = 2700; Auto = $true } }
         @{ name = 'Set-HkzColumnBuckling'; why = 'a length of 0'; params = @{ Storey = 1; GridX = 41; GridY = 28; Length = 0 } }
         @{ name = 'Add-HkzColumn'; why = 'storey 0'; params = @{ Storey = 0; GridX = 41; GridY = 28 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'a slanted wall'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 43; ToY = 29; Face = '下'; Row = 1 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'a wall of no length'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 41; ToY = 28; Face = '下'; Row = 1 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'the side 左 of a wall across'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 43; ToY = 28; Face = '左'; Row = 1 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'the side 上 of a wall down'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 41; ToY = 30; Face = '上'; Row = 1 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'row 0'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 43; ToY = 28; Face = '下'; Row = 0 } }
+        @{ name = 'Add-HkzDimensionPoint'; why = 'a distance of 0'; params = @{ Storey = 1; GridX = 38; GridY = 40; Distance = 0; Direction = '上' } }
     ) {
         $err = $null
         try { & $name @params -ProcessId 1 } catch { $err = $_ }
