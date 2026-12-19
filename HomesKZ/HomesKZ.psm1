@@ -1918,9 +1918,17 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     $turns = @{}        # message window -> turns seen without being answered
     $answered = @{}     # notice window -> when answered (still listed while it closes)
     $count = @{}        # notice window -> times answered (one that stays after 3 is thrown)
+    $repress = $false   # a notice was answered: 保存 may have been pressed while it was open
     while ($true) {
         if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the PDF was not written within $TimeoutSeconds s") }
         Start-Sleep -Milliseconds 500
+        # A press of 保存 made while the notice disabled the save dialog is lost:
+        # pressed again once the dialog is enabled (it closes when it is taken).
+        if ($repress -and [HomesKZ.Native]::IsWindow($save.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($save.Hwnd) -and [HomesKZ.Native]::IsWindowEnabled($save.Hwnd)) {
+            Write-Verbose "the save dialog is still open after a notice: 保存 again"
+            $null = Invoke-HkzButton $save '保存(&S)'
+            $repress = $false
+        }
         if ($sawDone -and (Test-HkzPdfFile $Path) -ge 0) {
             $doneText = Read-HkzLaterDone $ProcId $Done $doneText
             if ($script:LaterDoneFound) { $sawDone = $false }   # a later one was taken
@@ -1934,6 +1942,7 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
             $count[$msg[0].Hwnd] = 1 + $(if ($count.ContainsKey($msg[0].Hwnd)) { $count[$msg[0].Hwnd] } else { 0 })
             if ($count[$msg[0].Hwnd] -gt 3) { throw (New-HkzError "a notice of HomesKZ2 does not close: $text") }
             $answered[$msg[0].Hwnd] = [DateTime]::UtcNow
+            $repress = $true
             continue
         }
         # The notice whose OK could not be pressed yet: again on the next turn.
