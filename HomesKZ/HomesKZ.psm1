@@ -1644,6 +1644,14 @@ function Invoke-HkzCalc {
                 $b
             })
         $null = Invoke-HkzPress $close[0].Hwnd
+        # A notice that came later held the table up: answered, and ［閉じる］ again.
+        $late = @(Close-HkzNotice $main.ProcessId $wall 1000)
+        if ($late.Count -gt 0) {
+            $notices += $late
+            if ([HomesKZ.Native]::IsWindow($table.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($table.Hwnd)) { $null = Invoke-HkzPress $close[0].Hwnd }
+        }
+        # One notice can be answered twice while its window closes.
+        $notices = @($notices | Select-Object -Unique)
         [pscustomobject]@{
             Calculation = $calc.Name
             Table       = $title
