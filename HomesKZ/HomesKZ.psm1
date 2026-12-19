@@ -747,24 +747,124 @@ function Open-HkzInputDialog([int]$ProcessId, [string]$Screen, [string]$Button, 
     return @($dialog, $main)
 }
 
-# Presses OK of an input dialog and waits until it has closed. A message whose
-# text contains one of $Notes is closed with OK and the wait goes on; any
-# other message is closed and thrown (the dialog is then cancelled with the
-# button $Cancel).
+# The notices that only tell that a change reset results (parts of their
+# text): closed with OK after an input dialog (Close-HkzInputDialog).
+$script:ResetNotices = @('梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。', '許容応力度計算の結果がリセットされました。')
+
+# Presses OK of an input dialog and waits until it has closed and the main
+# window takes input again. A message whose text contains one of $Notes is
+# closed with OK and the wait goes on; any other message is closed and thrown
+# (the dialog, if still shown, is then cancelled with the button $Cancel).
+# The dialog hides before HomesKZ2 has finished with it: a notice such as
+# 「構造計算結果がリセットされました。」 can come after, while the main window
+# is still disabled, and a press on the main window then makes HomesKZ2 fail
+# (「既にモーダルに表示されているフォームは…」, Ver.5.20 with 「建物概要」).
 function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [string]$Cancel = 'キャンセル') {
+    $main = Get-HkzMainWindow $Dialog.ProcessId
+    # Windows open before OK are not its answer.
+    $before = @(Get-HkzTopWindow -ProcessId $Dialog.ProcessId | ForEach-Object { $_.Hwnd })
     $null = Invoke-HkzButton $Dialog 'OK'
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-    while ($true) {
-        if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "'$($Dialog.Title)' did not close within $TimeoutSeconds s") }
-        Start-Sleep -Milliseconds 300
-        foreach ($m in @(Get-HkzMessage $Dialog.ProcessId)) {
-            $w = [pscustomobject]@{ Hwnd = $m.Hwnd; Title = $m.Title }
-            if (@($Notes | Where-Object { $_ -and $m.Text.Contains($_) }).Count -gt 0) { $null = Invoke-HkzButton $w 'OK'; continue }
-            Close-HkzMessage $m
-            if ([HomesKZ.Native]::IsWindow($Dialog.Hwnd)) { try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" } }
-            throw (New-HkzError "HomesKZ2 says: $($m.Text)")
+    $notes = @($Notes | Where-Object { $_ })
+    $answered = @{}   # notice window -> when OK was pressed (one closing is still listed: 2 s)
+    $presses = @{}    # notice window -> OK presses (it should close after one)
+    $turns = @{}      # message window -> turns seen (its text can come a moment after it)
+    $quiet = $null    # since when the main window takes input with nothing else shown
+    $shown = $true
+    $grace = $false   # once: 3 s more at the deadline when the dialog took OK
+    # Cancels the dialog while it is shown, once it takes input again (a message just
+    # closed above it; up to 2 s, never under another modal window), then throws
+    # (after it hid, OK was taken).
+    $fail = {
+        param([string]$Message)
+        $hid = -not $shown
+        if ($shown) {
+            $until = [DateTime]::UtcNow.AddSeconds(2)
+            while ([HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd) -and
+                -not [HomesKZ.Native]::IsWindowEnabled($Dialog.Hwnd) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
+            if ([HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowEnabled($Dialog.Hwnd)) {
+                try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" }
+            } elseif ([HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)) {
+                $Message += " ('$($Dialog.Title)' is left open under another window)"
+            } else { $hid = $true }   # it hid meanwhile (a message closed with OK let it go on)
         }
-        if (-not [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -or -not [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)) { return }
+        $after = if (-not $hid) { '' } else { " (after '$($Dialog.Title)' took OK: the change may have been made)" }
+        throw (New-HkzError "$Message$after")
+    }
+    while ($true) {
+        $late = [DateTime]::UtcNow -gt $deadline
+        if (-not $late) { Start-Sleep -Milliseconds 300 }
+        if (-not [HomesKZ.Native]::IsWindow($main.Hwnd)) { throw (New-HkzError "the main window of HomesKZ2 is gone after OK of '$($Dialog.Title)' (HomesKZ2 may have failed)") }
+        $shown = [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)
+        $enabled = [HomesKZ.Native]::IsWindowEnabled($main.Hwnd)
+        $busy = $false    # a notice or a message of HomesKZ2 is shown
+        $seen = @()       # the other windows, for errors
+        foreach ($w in @(Get-HkzTopWindow -ProcessId $Dialog.ProcessId | Where-Object { $_.Hwnd -ne $main.Hwnd -and $_.Hwnd -ne $Dialog.Hwnd })) {
+            $children = @(Get-HkzChild $w.Hwnd)
+            $text = (@($children | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
+            $seen += "'$($w.Title)' $text".Trim()
+            $buttons = @($children | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
+            $old = $before -contains $w.Hwnd
+            # A notice is closed with OK, under any title: a pure one (a result reset or a
+            # repeat, with only OK; also one from before OK), or a new one with one of $Notes.
+            $pure = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK' -and
+                (@($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0 -or
+                @($script:ResetNotices | Where-Object { $text.Contains($_) }).Count -gt 0)
+            # One of $Notes: a new message with OK, or one from before OK with only OK (the
+            # caution of 基礎梁 緊結 can come before OK, Ver.5.20).
+            $noted = @($notes | Where-Object { $text.Contains($_) }).Count -gt 0
+            $okOnly = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK'
+            if ($pure -or ($noted -and $(if ($old) { $okOnly } else { $buttons -ccontains 'OK' }))) {
+                $busy = $true
+                if ($answered.ContainsKey($w.Hwnd) -and ([DateTime]::UtcNow - $answered[$w.Hwnd]).TotalSeconds -lt 2) { continue }
+                $presses[$w.Hwnd] = 1 + $(if ($presses.ContainsKey($w.Hwnd)) { $presses[$w.Hwnd] } else { 0 })
+                if ($presses[$w.Hwnd] -gt 3) { & $fail "a notice of HomesKZ2 does not close with OK: $text" }
+                $answered[$w.Hwnd] = [DateTime]::UtcNow
+                try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
+                continue
+            }
+            # A message: a window with a button Close-HkzMessage presses, under a message
+            # title, or a message box (#32770 with a text, no progress bar and only the
+            # buttons of a message box; one can come under the main window's title).
+            $answer = @($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ', 'いいえ(&N)') -ccontains $_ }).Count -gt 0
+            $box = [HomesKZ.Native]::Cls($w.Hwnd) -ceq '#32770' -and $text -and
+                @($children | Where-Object { $_.Class -like '*msctls_progress32*' }).Count -eq 0 -and
+                @($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ', 'いいえ(&N)', 'はい', 'はい(&Y)') -cnotcontains $_ }).Count -eq 0
+            if (-not $answer -or -not ($box -or @('ホームズ君「構造EX」', 'ホームズ君', 'ホームズ君構造EX') -ccontains $w.Title)) { continue }
+            $message = [pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title; ProcessId = $Dialog.ProcessId; Text = $text }
+            if ($old) {
+                # A message from before OK: if it keeps the dialog from taking OK (the dialog
+                # stays shown and disabled 2 s), or keeps HomesKZ2 waiting at the deadline
+                # after the dialog hid, it is the reason (closed as well as it can be).
+                $stuck = $shown -and -not [HomesKZ.Native]::IsWindowEnabled($Dialog.Hwnd)
+                if (-not $stuck -and ($shown -or $enabled -or -not $late)) { continue }
+                $turns[$w.Hwnd] = 1 + $(if ($turns.ContainsKey($w.Hwnd)) { $turns[$w.Hwnd] } else { 0 })
+                if ($stuck -and $turns[$w.Hwnd] -lt 7 -and -not $late) { continue }
+                Close-HkzMessage $message
+                & $fail "a message of HomesKZ2 from before OK keeps it waiting: $text"
+            }
+            # A new message that stays 2 s (or is shown at the deadline): HomesKZ2's answer.
+            $busy = $true
+            $turns[$w.Hwnd] = 1 + $(if ($turns.ContainsKey($w.Hwnd)) { $turns[$w.Hwnd] } else { 0 })
+            if ($turns[$w.Hwnd] -lt 7 -and -not $late) { continue }
+            Close-HkzMessage $message
+            & $fail "HomesKZ2 says: $text"
+        }
+        if ($late) {
+            # Taken and quiet at the deadline (the 1 s of quiet did not fit): done.
+            if (-not $shown -and $enabled -and -not $busy) { return }
+            # Taken, or a notice was just answered (the main window may be enabled late):
+            # once, 3 s more.
+            if ((-not $shown -or $busy) -and -not $grace) { $grace = $true; $deadline = [DateTime]::UtcNow.AddSeconds(3); continue }
+            $open = $seen -join '; '
+            $was = if ($shown) { "'$($Dialog.Title)' did not close" } else { 'the main window of HomesKZ2 did not take input again' }
+            & $fail "$was within $TimeoutSeconds s after OK$(if ($open) { " (open: $open)" })"
+        }
+        # Done once the main window has taken input for 1 s with no notice or message
+        # (a notice can come a moment after the main window is enabled again).
+        if ($shown -or $busy -or -not $enabled) { $quiet = $null; continue }
+        if ($null -eq $quiet) { $quiet = [DateTime]::UtcNow; continue }
+        if (([DateTime]::UtcNow - $quiet).TotalMilliseconds -ge 1000) { return }
     }
 }
 
@@ -2066,7 +2166,7 @@ function Set-HkzDesignerInfo {
             }
             if ($radio) { Set-HkzRadio $dialog $radio }
         } catch { Stop-HkzInputDialog $dialog; throw }
-        Close-HkzInputDialog $dialog @() $TimeoutSeconds
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
 
         $dialog = & $open
         try {
@@ -2180,7 +2280,7 @@ function Set-HkzClearHeight {
                 Set-HkzEditText (& $field $dialog $k) $want[$k] $k
             }
         } catch { & $cancel $dialog; throw }
-        Close-HkzInputDialog $dialog @('梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。') $TimeoutSeconds 'ｷｬﾝｾﾙ'
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds 'ｷｬﾝｾﾙ'
 
         $dialog = & $open
         try {
@@ -2262,7 +2362,7 @@ function Set-HkzLoadSetting {
             $wrong = @($combos.Keys | Where-Object { (& $shown $combos[$_]) -ne $combos[$_].Index })
             if ($wrong.Count -gt 0) { throw (New-HkzError "the load patterns of these parts did not stay: $($wrong -join ', ')") }
         } catch { Stop-HkzInputDialog $dialog; throw }
-        Close-HkzInputDialog $dialog @() $TimeoutSeconds
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
         [pscustomobject]@{ DeadLoadPattern = $DeadLoadPattern }
     } finally { Exit-HkzLock $lock }
 }
@@ -2304,7 +2404,7 @@ function Set-HkzExternalForce {
     try {
         $dialog = (Open-HkzInputDialog $ProcessId '荷重外力' '外力設定' '外力設定' $TimeoutSeconds)[0]
         try { Set-HkzFieldText $dialog $label $text } catch { Stop-HkzInputDialog $dialog; throw }
-        Close-HkzInputDialog $dialog @() $TimeoutSeconds
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
         # Read back what HomesKZ2 kept (it shows 「3.50」 for 3.5).
         $dialog = (Open-HkzInputDialog $ProcessId '荷重外力' '外力設定' '外力設定' $TimeoutSeconds)[0]
         $kept = [HomesKZ.Native]::Text([HomesKZ.Native]::FieldNear((Get-HkzLabel $dialog $label), $false))
@@ -2367,7 +2467,7 @@ function Set-HkzRoofSetting {
                 Write-Verbose "$k $($fields[$k])"
             }
         } catch { Stop-HkzInputDialog $dialog; throw }
-        Close-HkzInputDialog $dialog @() $TimeoutSeconds
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
         [pscustomobject]@{ RoofingSpec = $RoofingSpec; UpliftCapacity = $UpliftCapacity }
     } finally { Exit-HkzLock $lock }
 }
@@ -2456,7 +2556,7 @@ function Set-HkzFoundationSpec {
         # 変更されています。…よろしいですか？」, OK/キャンセル); the results reset (Ver.5.20).
         # The caution of フックなし (「▼留意事項 ：…プログラム認定の対象外になります。…」) is the
         # designer's to read: it is thrown.
-        Close-HkzInputDialog $dialog @('［基礎梁のせん断補強筋と主筋の緊結］が', '[基礎梁のせん断補強筋と主筋の緊結]', '梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。') $TimeoutSeconds
+        Close-HkzInputDialog $dialog (@('［基礎梁のせん断補強筋と主筋の緊結］が', '[基礎梁のせん断補強筋と主筋の緊結]') + $script:ResetNotices) $TimeoutSeconds
 
         # Read back what HomesKZ2 kept.
         $dialog = & $open
