@@ -119,6 +119,9 @@ if ($opened) {
     $null = Invoke-Step 'Export-HkzReport 偏心率・四分割法' { Invoke-HkzCalc -Calculation 偏心率・四分割法; Export-HkzReport -Calculation 偏心率・四分割法 -Path (Join-Path $OutDir 'wall-layout.pdf') -Force }
     $null = Invoke-Step 'Invoke-HkzCalc 柱小径' { Invoke-HkzCalc -Calculation 柱小径 }
     $null = Invoke-Step 'Export-HkzReport 柱小径' { Export-HkzReport -Calculation 柱小径 -Path (Join-Path $OutDir 'column.pdf') -Force }
+    # Paper (#8): HomesKZ2 keeps what a PDF was written with, so 自動 is given back after.
+    $null = Invoke-Step 'Export-HkzReport -PlanScale 1/100' { Export-HkzReport -Calculation 柱小径 -PlanScale 1/100 -PlanPaperSize A3 -Path (Join-Path $OutDir 'column-100.pdf') -Force }
+    $null = Invoke-Step 'Export-HkzReport -PlanScale 自動' { Export-HkzReport -Calculation 柱小径 -PlanScale 自動 -Path (Join-Path $OutDir 'column-auto.pdf') -Force }
     $null = Invoke-Step 'Invoke-HkzCalc 接合部' { Invoke-HkzCalc -Calculation 接合部 }
     $null = Invoke-Step 'Export-HkzReport 接合部' { Export-HkzReport -Calculation 接合部 -Path (Join-Path $OutDir 'joint.pdf') -Force }
     $null = Invoke-Step 'Export-HkzPermitReport' { Export-HkzPermitReport -Path (Join-Path $OutDir 'permit.pdf') -Force }

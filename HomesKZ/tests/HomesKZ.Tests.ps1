@@ -497,6 +497,73 @@ Describe 'Native' {
     }
 }
 
+Describe 'paper settings of 印刷選択 (#8)' {
+    BeforeAll {
+        Add-Type -AssemblyName System.Windows.Forms
+        $script:Paper = New-Object System.Windows.Forms.Form
+        $script:Paper.ShowInTaskbar = $false
+        $script:Paper.Opacity = 0
+        $script:Paper.SetBounds(0, 0, 420, 200)
+        function Add-PaperControl($c, [int]$x, [int]$y, [int]$w, [string[]]$Items, [string]$Text) {
+            $c.SetBounds($x, $y, $w, 20)
+            if ($Items) { [void]$c.Items.AddRange($Items); $c.DropDownStyle = 'DropDownList'; $c.SelectedIndex = 0 }
+            if ($Text) { $c.Text = $Text }
+            $script:Paper.Controls.Add($c); $c
+        }
+        $null = Add-PaperControl (New-Object System.Windows.Forms.Label) 10 10 150 -Text '平面図の用紙設定'
+        $script:PlanLayout = Add-PaperControl (New-Object System.Windows.Forms.ComboBox) 10 32 120 -Items @('用紙　縦', '用紙　横', '用紙　横　階別', '用紙　縦　階別')
+        $script:PlanSize = Add-PaperControl (New-Object System.Windows.Forms.ComboBox) 140 32 60 -Items @('A4', 'A3')
+        $script:PlanScale = Add-PaperControl (New-Object System.Windows.Forms.ComboBox) 210 32 80 -Items @('自動', '1/50', '1/100', '1/200')
+        $null = Add-PaperControl (New-Object System.Windows.Forms.Label) 10 70 150 -Text '立面図の用紙設定'
+        $script:ElevLayout = Add-PaperControl (New-Object System.Windows.Forms.ComboBox) 10 92 120 -Items @('用紙　縦', '用紙　横')
+        $script:ElevSize = Add-PaperControl (New-Object System.Windows.Forms.ComboBox) 140 92 60 -Items @('A4', 'A3')
+        $script:Paper.Show()
+        [System.Windows.Forms.Application]::DoEvents()
+        $script:PaperWindow = [pscustomobject]@{ Hwnd = $script:Paper.Handle; Title = '印刷選択' }
+    }
+    AfterAll { $script:Paper.Close(); $script:Paper.Dispose() }
+
+    It 'finds the combo boxes of each group by their items' {
+        $plan = & $script:Module { param($w) Get-HkzPaperCombos $w '平面図の用紙設定' } $script:PaperWindow
+        $plan.Layout | Should -Be $script:PlanLayout.Handle
+        $plan.Size | Should -Be $script:PlanSize.Handle
+        $plan.Scale | Should -Be $script:PlanScale.Handle
+        $elev = & $script:Module { param($w) Get-HkzPaperCombos $w '立面図の用紙設定' } $script:PaperWindow
+        $elev.Layout | Should -Be $script:ElevLayout.Handle
+        $elev.Size | Should -Be $script:ElevSize.Handle
+        $elev.ContainsKey('Scale') | Should -BeFalse
+        & $script:Module { param($w) Get-HkzPaperCombos $w '基礎詳細図の用紙設定' } $script:PaperWindow | Should -BeNullOrEmpty
+    }
+
+    # The item is chosen already, so that no message is sent from another
+    # thread to this form (whose thread waits): this tells which item is meant.
+    It 'takes <want> for <item>' -ForEach @(
+        @{ want = '横階別'; item = '用紙　横　階別'; combo = 'PlanLayout' }
+        @{ want = '縦'; item = '用紙　縦'; combo = 'PlanLayout' }
+        @{ want = 'A3'; item = 'A3'; combo = 'PlanSize' }
+        @{ want = '1/100'; item = '1/100'; combo = 'PlanScale' }
+    ) {
+        $c = Get-Variable -Scope Script -Name $combo -ValueOnly
+        $c.SelectedItem = $item
+        [System.Windows.Forms.Application]::DoEvents()
+        { & $script:Module { param($h, $w) Set-HkzComboItem $h $w 'x' } $c.Handle $want } | Should -Not -Throw
+        $c.SelectedItem | Should -Be $item
+    }
+
+    It 'rejects an item the combo box does not have, with the items' {
+        { & $script:Module { param($h) Set-HkzComboItem $h '1/75' '平面図の縮尺' } $script:PlanScale.Handle } | Should -Throw '*1/50, 1/100*'
+    }
+
+    It 'rejects <why> before HomesKZ2 is touched' -ForEach @(
+        @{ why = 'an unknown layout'; params = @{ PlanLayout = '斜め' } }
+        @{ why = 'an unknown paper'; params = @{ PlanPaperSize = 'B4' } }
+        @{ why = 'a scale that is not 1/n'; params = @{ PlanScale = '100' } }
+        @{ why = 'a layout of the elevations by storey'; params = @{ ElevationLayout = '横階別' } }
+    ) {
+        { Export-HkzReport -Path (Join-Path $TestDrive 'p.pdf') -ProcessId 1 @params } | Should -Throw -ExceptionType ([System.Management.Automation.ParameterBindingException])
+    }
+}
+
 Describe 'drawings (#24)' {
     It '<name> fails without a HomesKZ2 main window' -ForEach @(
         @{ name = 'Get-HkzGridLine'; params = @{} }
