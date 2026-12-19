@@ -95,6 +95,9 @@ function Test-HkzTextHas([string]$Text, [string]$Key) { return ($Text -replace '
 function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$TimeoutSeconds = 60, [string[]]$StopOn = @(), [hashtable]$Answer = @{}, [hashtable]$Decline = @{}, [switch]$FailOnMessage) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $seen = @{}   # message window -> turns seen in a row (-FailOnMessage)
+    # The texts answered by $Answer, one per window, for the caller.
+    $script:WaitAnswered = @()
+    $answeredBy = @{}
     do {
         foreach ($w in @(Get-HkzTopWindow -Title $Title -ProcessId $ProcessId)) {
             if (-not $Label) { return $w }
@@ -113,7 +116,10 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
                 foreach ($t in $Answer.Keys) {
                     if ((Test-HkzTextHas $text $t) -and $buttons -ccontains $Answer[$t]) {
                         Write-Verbose "$($text.Trim()) -> $($Answer[$t])"
-                        try { $null = Invoke-HkzButton $w $Answer[$t] } catch { Write-Verbose "could not answer: $_" }
+                        try {
+                            $null = Invoke-HkzButton $w $Answer[$t]
+                            if (-not $answeredBy.ContainsKey([string]$w.Hwnd)) { $answeredBy[[string]$w.Hwnd] = $true; $script:WaitAnswered += $text.Trim() }
+                        } catch { Write-Verbose "could not answer: $_" }
                         break
                     }
                 }
@@ -592,6 +598,20 @@ function Set-HkzFileName($Window, [string]$Path) {
 
 # Shows the menu screen of the main window (the first screen after a project is
 # opened): from an input screen with ［メニュー］. Returns the main window.
+# 「基礎の構造計算について、入力不備または注意事項があります。表示しますか？」
+# (Ver.5.20, entering 耐震等級 after 許容応力度計算, and leaving it): only whether
+# to show them. Answers いいえ on message $Message, the text told; returns
+# whether it was that question.
+function Resolve-HkzFoundationQuestion($Message) {
+    $flat = $Message.Text -replace '\s+', ''
+    if (-not $flat.Contains('基礎の構造計算について、入力不備または注意事項があります。表示しますか')) { return $false }
+    $no = @(Get-HkzChild $Message.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -in @('いいえ(&N)', 'いいえ') })
+    if ($no.Count -eq 0) { return $false }
+    Write-Warning "HomesKZ2 says: $($Message.Text) -> $($no[0].Text)"
+    try { $null = Invoke-HkzPress $no[0].Hwnd } catch { Write-Verbose "could not answer: $_" }
+    return $true
+}
+
 function Enter-HkzMenuScreen($Main, [int]$TimeoutSeconds) {
     Clear-HkzStaleMessage $Main.ProcessId
     $hasMenuButton = { param($w) @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq 'メニュー' }).Count -gt 0 }
@@ -600,6 +620,7 @@ function Enter-HkzMenuScreen($Main, [int]$TimeoutSeconds) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 500
+        foreach ($m in @(Get-HkzMessage $Main.ProcessId)) { $null = Resolve-HkzFoundationQuestion $m }   # leaving 耐震等級
         $main = Get-HkzMainWindow $Main.ProcessId
         if (-not (& $hasMenuButton $main)) { return $main }
     }
@@ -649,10 +670,18 @@ function Resolve-HkzNotice($Message, [hashtable]$Answer) {
 function Close-HkzNotice([int]$ProcId, [hashtable]$Answer, [int]$Ms) {
     $texts = @()
     $until = [DateTime]::UtcNow.AddMilliseconds($Ms)
+    $answered = @{}   # window -> when it was answered (one being closed is still listed)
+    $count = @{}      # window -> times answered (one that stays after 3 is thrown)
     while ([DateTime]::UtcNow -lt $until) {
         foreach ($m in @(Get-HkzMessage $ProcId)) {
+            if ($answered.ContainsKey($m.Hwnd) -and ([DateTime]::UtcNow - $answered[$m.Hwnd]).TotalSeconds -lt 2) { continue }
             $t = Resolve-HkzNotice $m $Answer
-            if ($null -ne $t) { $texts += $t; $until = [DateTime]::UtcNow.AddMilliseconds($Ms) }
+            if ($null -eq $t) { continue }
+            $count[$m.Hwnd] = 1 + $(if ($count.ContainsKey($m.Hwnd)) { $count[$m.Hwnd] } else { 0 })
+            if ($count[$m.Hwnd] -gt 3) { throw (New-HkzError "a notice of HomesKZ2 does not close: $t") }
+            if ($count[$m.Hwnd] -eq 1) { $texts += $t }
+            $answered[$m.Hwnd] = [DateTime]::UtcNow
+            $until = [DateTime]::UtcNow.AddMilliseconds($Ms)
         }
         Start-Sleep -Milliseconds 250
     }
@@ -662,7 +691,7 @@ function Close-HkzNotice([int]$ProcId, [hashtable]$Answer, [int]$Ms) {
 $script:UnsetNotice = 'このまま帳票を出力してよろしいですか'
 
 $script:Calculations = @{
-    '壁量計算' = @{ Name = '建築基準法 壁量計算'; Button = '壁量'; Image = @(110, 55, 14, 198); Has = @('判定'); HasNot = @('四分割法', '① 座屈の検定式', '柱出隅設定'); Radio = $null; Table = '判定表' }
+    '壁量計算' = @{ Name = '建築基準法 壁量計算'; Button = '壁量'; Image = @(110, 55, 14, 198); Has = @('判定'); HasNot = @('四分割法', '① 座屈の検定式', '柱出隅設定', '耐震等級チェック'); Radio = $null; Table = '判定表' }
     '偏心率'   = @{ Name = '建築基準法 偏心率'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '偏心率'; Table = '壁の配置判定表' }
     # 「判定方法」 ［四分割法］ / ［両方］ of the same screen (Ver.5.20, docs/survey-results.md 27).
     '四分割法' = @{ Name = '建築基準法 四分割法'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '四分割法'; Table = '壁の配置判定表' }
@@ -706,19 +735,34 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
         return $true
     }
     if (-not (& $isScreen $Main)) {
+        $viaStarted = $null
+        # From the screen of 住宅性能表示 耐震等級 straight to one of 建築基準法: not
+        # checked on the product (whether that tab has buttons of the same names).
+        if ($Calc.Name.StartsWith('建築基準法', [StringComparison]::Ordinal) -and @(Get-HkzButtonStarting $Main '耐震等級チェック').Count -gt 0) {
+            throw (New-Object System.NotImplementedException "going from the screen of 耐震等級 straight to $($Calc.Name) is not checked on HomesKZ2: show another screen first (such as Export-HkzPermitReport)")
+        }
         $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { $Calc.Button -and (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button })
         # No image button (Image $null): show the screen Via first, which has the text button.
         if ($buttons.Count -eq 0 -and $null -eq $Calc.Image -and $Calc.ContainsKey('Via')) {
-            $Main = Enter-HkzCalcScreen $Main $TimeoutSeconds $script:Calculations[$Calc.Via]
+            $viaStarted = [DateTime]::UtcNow
+            try { $Main = Enter-HkzCalcScreen $Main $TimeoutSeconds $script:Calculations[$Calc.Via] }
+            catch { throw (New-HkzError "cannot show the screen of $($script:Calculations[$Calc.Via].Name), the way to $($Calc.Name): $($_.Exception.Message)") }
             $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button })
             if ($buttons.Count -eq 0) { throw (New-HkzError "no button '$($Calc.Button)' on the screen of $($script:Calculations[$Calc.Via].Name)") }
+        }
+        # Entering 耐震等級 resets 許容応力度計算 (docs/survey-results.md 29): told.
+        if ($Calc.Name -ceq '住宅性能表示 耐震等級' -and (@([HomesKZ.Native]::StatusTexts($Main.Hwnd, 3000)) -join ' ').Contains('許容-済')) {
+            Write-Warning 'entering 耐震等級 resets the result of 許容応力度計算 (許容-済 becomes 許容-未)'
         }
         if ($buttons.Count -gt 0) { $null = Invoke-HkzPress $buttons[0].Hwnd }
         else {
             $Main = Enter-HkzMenuScreen $Main $TimeoutSeconds
             $null = Invoke-HkzButtonAt $Main -Width $Calc.Image[0] -Height $Calc.Image[1] -Offset $Calc.Image[2], $Calc.Image[3]   # height 0: any
         }
+        # From the press (less the time the screen Via took: one timeout in all).
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        if ($null -ne $viaStarted) { $deadline = $deadline - ([DateTime]::UtcNow - $viaStarted) }
+        if ($deadline -lt [DateTime]::UtcNow.AddSeconds(5)) { $deadline = [DateTime]::UtcNow.AddSeconds(5) }   # 5 s at least
         while ($true) {
             if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the screen of $($Calc.Name) did not open within $TimeoutSeconds s") }
             Start-Sleep -Milliseconds 500
@@ -738,15 +782,7 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                     try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
                     continue
                 }
-                # 「基礎の構造計算について、入力不備または注意事項があります。表示しますか？」
-                # (Ver.5.20, entering 耐震等級 after 許容応力度計算): only whether to show
-                # them; いいえ goes on to the screen.
-                $no = @($buttons | Where-Object { $_ -in @('いいえ(&N)', 'いいえ') })
-                if (($msg[0].Text -replace '\s+', '').Contains('入力不備または注意事項があります。表示しますか') -and $no.Count -gt 0) {
-                    Write-Verbose "$($msg[0].Text) -> $($no[0])"
-                    try { $null = Invoke-HkzButton $msg[0] $no[0] } catch { Write-Verbose "could not answer: $_" }
-                    continue
-                }
+                if (Resolve-HkzFoundationQuestion $msg[0]) { continue }
                 Close-HkzMessage $msg[0]
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
@@ -1649,13 +1685,8 @@ function Invoke-HkzCalc {
         # after its OK (Ver.5.20, 実機確認 PR 44), and can come again on top
         # of the table: answered while waiting for the table and 1.5 s after.
         $wall = @{ $script:WallNotice = 'OK' }
-        $notices = @()
-        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-        while ([DateTime]::UtcNow -lt $deadline -and @(Get-HkzTopWindow -Title $calc.Table -ProcessId $main.ProcessId).Count -eq 0) {
-            foreach ($m in @(Get-HkzMessage $main.ProcessId)) { $t = Resolve-HkzNotice $m $wall; if ($null -ne $t) { $notices += $t } }
-            Start-Sleep -Milliseconds 250
-        }
-        $table = Wait-HkzWindow -Title $calc.Table -ProcessId $main.ProcessId -TimeoutSeconds ([Math]::Max(1, [int]($deadline - [DateTime]::UtcNow).TotalSeconds))
+        $table = Wait-HkzWindow -Title $calc.Table -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds -Answer $wall
+        $notices = @($script:WaitAnswered)
         $title = $table.Title
         $notices += @(Close-HkzNotice $main.ProcessId $wall 1500)
         # 「柱の小径判定表」 names the method it judged by (「検討方法：③ 柱の負担面積 …」).
@@ -1670,6 +1701,14 @@ function Invoke-HkzCalc {
                 $b
             })
         $null = Invoke-HkzPress $close[0].Hwnd
+        # A notice that came later held the table up: answered, and ［閉じる］ again.
+        $late = @(Close-HkzNotice $main.ProcessId $wall 1000)
+        if ($late.Count -gt 0) {
+            $notices += $late
+            if ([HomesKZ.Native]::IsWindow($table.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($table.Hwnd)) { $null = Invoke-HkzPress $close[0].Hwnd }
+        }
+        # One notice can be answered twice while its window closes.
+        $notices = @($notices | ForEach-Object { ($_ -replace '\s+', ' ').Trim() } | Select-Object -Unique)
         [pscustomobject]@{
             Calculation = $calc.Name
             Table       = $title
@@ -1730,10 +1769,12 @@ function Test-HkzMessagePath([string]$Text, [string]$Path) {
 # the size. HomesKZ2 then opens the PDF in the default PDF viewer, which is
 # another app and is left as it is.
 function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '') {
-    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds
     # The notice of 1/2 of 壁量 NG data comes with the save dialog of the
-    # permit reports (#12): answer it before the file name is given.
-    $null = Close-HkzNotice $ProcId $script:ReportNotices 1000
+    # permit reports (#12): answered while waiting for it, and after it
+    # before the file name is given.
+    $wall = @{ $script:WallNotice = 'OK' }   # only it (the others were not seen here)
+    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds -Answer $wall
+    $null = Close-HkzNotice $ProcId $wall 1500
     # ［キャンセル］ of the save dialog also closes the report window (Ver.5.16A).
     Remove-HkzOldOutput $Path $save
     Set-HkzFileName $save $Path
@@ -1742,14 +1783,29 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
 
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $sawDone = $false   # $Done came before the PDF was whole
+    $turns = @{}        # message window -> turns seen without being answered
+    $answered = @{}     # notice window -> when answered (still listed while it closes)
+    $count = @{}        # notice window -> times answered (one that stays after 3 is thrown)
     while ($true) {
         if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the PDF was not written within $TimeoutSeconds s") }
         Start-Sleep -Milliseconds 500
         if ($sawDone -and (Test-HkzPdfFile $Path) -ge 0) { break }
-        $msg = @(Get-HkzMessage $ProcId -IncludeRepeated:([bool]$Done))
+        # Not a notice answered in the last 2 s (it is still listed while it closes).
+        $msg = @(Get-HkzMessage $ProcId -IncludeRepeated:([bool]$Done) | Where-Object { -not ($answered.ContainsKey($_.Hwnd) -and ([DateTime]::UtcNow - $answered[$_.Hwnd]).TotalSeconds -lt 2) })
         if ($msg.Count -eq 0) { continue }
         $text = $msg[0].Text
-        if ($null -ne (Resolve-HkzNotice $msg[0] $script:ReportNotices)) { continue }   # also after 保存
+        if ($null -ne (Resolve-HkzNotice $msg[0] $wall)) {   # also after 保存
+            $count[$msg[0].Hwnd] = 1 + $(if ($count.ContainsKey($msg[0].Hwnd)) { $count[$msg[0].Hwnd] } else { 0 })
+            if ($count[$msg[0].Hwnd] -gt 3) { throw (New-HkzError "a notice of HomesKZ2 does not close: $text") }
+            $answered[$msg[0].Hwnd] = [DateTime]::UtcNow
+            continue
+        }
+        # The notice whose OK could not be pressed yet: again on the next turn.
+        if (Test-HkzTextHas $text $script:WallNotice) { continue }
+        # Its text or buttons can come a moment after its window, or a press can
+        # fail: 3 turns (1.5 s) before it is taken as it is.
+        $turns[$msg[0].Hwnd] = 1 + $(if ($turns.ContainsKey($msg[0].Hwnd)) { $turns[$msg[0].Hwnd] } else { 0 })
+        if ($turns[$msg[0].Hwnd] -lt 3) { continue }
         Close-HkzMessage $msg[0]
         if ($Done) {
             if (-not $text.StartsWith($Done, [StringComparison]::Ordinal)) { throw (New-HkzError "HomesKZ2 says: $text") }
@@ -1910,7 +1966,7 @@ function Export-HkzReport {
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $calc
         $procId = $main.ProcessId
-        if ($calc.ContainsKey('Print')) { $null = Invoke-HkzPress (Get-HkzButtonLoose $main $calc.Print).Hwnd }
+        if ($calc.ContainsKey('Print')) { $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $main $calc.Print }).Hwnd }
         else { $null = Invoke-HkzButton $main '印刷' }
         # HomesKZ2 may first ask 「設計者情報が未設定です。設定を行いますか？」 (いいえ)
         # and tell that the program's certification number is not printed (OK).
