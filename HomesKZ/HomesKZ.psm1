@@ -2816,13 +2816,13 @@ function Export-HkzBeamReport {
             $count = if (($result.Text -replace '\s', '') -match '([0-9]+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
             if ($result.Early) {
                 # The message came before <name>.pdf was whole: it may be an earlier
-                # output's shown again, while HomesKZ2 goes on to <name>_2.pdf. If a
-                # part appears within 30 s, wait while it is still being written (or
-                # until a later message comes).
-                $watch = [DateTime]::UtcNow.AddSeconds(30)
+                # output's shown again, while HomesKZ2 goes on to <name>_2.pdf. A later
+                # message is waited for up to -TimeoutSeconds; without one, a warning
+                # (the message may have been this output's, taken while the file was
+                # still being flushed).
                 $outputEnd = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-                while ([DateTime]::UtcNow -lt $outputEnd -and ([DateTime]::UtcNow -lt $watch -or
-                        @(Get-HkzSplitPdf $Path | Where-Object { (Test-HkzPdfFile $_) -lt 0 }).Count -gt 0)) {
+                $gotLater = $false
+                while ([DateTime]::UtcNow -lt $outputEnd) {
                     Start-Sleep -Milliseconds 500
                     $all = @(Get-HkzMessage $procId -IncludeRepeated)
                     $other = @($all | Where-Object { -not $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })
@@ -2831,9 +2831,11 @@ function Export-HkzBeamReport {
                     if ($later.Count -gt 0) {
                         Close-HkzMessage $later[0]
                         $count = if (($later[0].Text -replace '\s', '') -match '([0-9]+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
+                        $gotLater = $true
                         break
                     }
                 }
+                if (-not $gotLater) { Write-Warning "no later 「一括印刷を完了しました。」 within $TimeoutSeconds s after the PDF was whole: the parts found are returned" }
                 $until = [DateTime]::UtcNow.AddSeconds(60)
             }
             $parts = @(Get-HkzSplitPdf $Path)
