@@ -4232,7 +4232,8 @@ function Get-HkzIfcBeam {
     # (no prefix), cm and dm are scaled; another is an error.
     $scale = 1.0
     $units = @($map.Keys | Where-Object { $map[$_].Type -eq 'IFCUNITASSIGNMENT' })
-    $lengths = @(foreach ($a in $units) { foreach ($u in @((Get-HkzStepEntity $map $a).Values[0])) { $e = Get-HkzStepEntity $map $u; if ($e -and $e.Type -eq 'IFCSIUNIT' -and $e.Values[1] -eq '.LENGTHUNIT.') { $e } } })
+    $lengths = @(foreach ($a in $units) { foreach ($u in @((Get-HkzStepEntity $map $a).Values[0])) { $e = Get-HkzStepEntity $map $u; if ($e -and $map[$u].Args -match '\.LENGTHUNIT\.') { $e } } })
+    if ($lengths.Count -gt 0 -and $lengths[0].Type -ne 'IFCSIUNIT') { throw (New-HkzError "unsupported length unit $($lengths[0].Type) in $Path") }
     if ($lengths.Count -gt 0) {
         $scale = switch ($lengths[0].Values[2]) { '.MILLI.' { 1.0 } '.CENTI.' { 10.0 } '.DECI.' { 100.0 } $null { 1000.0 } default { throw (New-HkzError "unsupported length unit prefix $($lengths[0].Values[2]) in $Path") } }
     }
