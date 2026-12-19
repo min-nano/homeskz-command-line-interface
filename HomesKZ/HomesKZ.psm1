@@ -3092,9 +3092,12 @@ function Select-HkzFolderInTree([IntPtr]$Tree, [string]$Folder) {
         $items = $w.Items; $i = $w.Index
         if ($i -lt 0) { throw (New-HkzError "no folder '$($names[$n - 1])' in the folder tree (under $($names[0..([Math]::Max(0, $n - 2))] -join '\')). The tree shows the names Explorer shows: a folder whose name is translated (such as C:\Users), hidden (AppData) or given in a short 8.3 name cannot be chosen") }
         # Selected already but not open (such as the drive of the data folder
-        # C:\): selecting it again opens nothing, so another item first.
-        if (($items[$i].State -band 0x2) -ne 0 -and ($items[$i].State -band 0x400) -ne 0 -and $i -gt 0) {
-            if (-not [HomesKZ.Native]::AccSelect($Tree, $items[$i - 1].Id, 5000)) { throw (New-HkzError "could not select another item before '$($names[$n - 1])' in the folder tree") }
+        # C:\): selecting it again opens nothing, so its parent first (open
+        # already; not another drive, which may ask for a disk).
+        $parent = -1
+        for ($k = $i - 1; $k -ge 0; $k--) { if ($items[$k].Depth -ge 0 -and $items[$k].Depth -lt $items[$i].Depth) { $parent = $k; break } }
+        if (($items[$i].State -band 0x2) -ne 0 -and ($items[$i].State -band 0x400) -ne 0 -and $parent -ge 0) {
+            if (-not [HomesKZ.Native]::AccSelect($Tree, $items[$parent].Id, 5000)) { throw (New-HkzError "could not select the item above '$($names[$n - 1])' in the folder tree") }
             $w = Wait-HkzFolderItem $Tree ($names[0..($n - 1)])
             $items = $w.Items; $i = $w.Index
             if ($i -lt 0) { throw (New-HkzError "'$($names[$n - 1])' is gone from the folder tree after another item was selected") }
@@ -3214,6 +3217,12 @@ function Save-HkzProject {
                     if ($trees.Count -ne 1) { throw (New-HkzError "expected 1 folder tree in '$($browse.Title)', found $($trees.Count)") }
                     Select-HkzFolderInTree $trees[0].Hwnd $dir
                     $null = Invoke-HkzButton $browse 'OK'
+                    # It closes (else its キャンセル below, before that of the save dialog).
+                    $until = [DateTime]::UtcNow.AddSeconds(5)
+                    while ([HomesKZ.Native]::IsWindow($browse.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($browse.Hwnd)) {
+                        if ([DateTime]::UtcNow -gt $until) { throw (New-HkzError "'$($browse.Title)' did not close after OK") }
+                        Start-Sleep -Milliseconds 200
+                    }
                 } catch {
                     $err = $_
                     if ($browse -and [HomesKZ.Native]::IsWindow($browse.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($browse.Hwnd)) {
