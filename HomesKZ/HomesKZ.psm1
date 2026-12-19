@@ -1857,7 +1857,8 @@ function Get-HkzPaperComboSet($Window, [string]$Group) {
     $left = $h.Rect[0] - 20
     $right = if ($isBox) { $h.Rect[0] + $h.Rect[2] } else { [int]::MaxValue }
     foreach ($other in @($kids | Where-Object { $_.Visible -and $_.Text -and $_.Hwnd -ne $h.Hwnd -and $_.Text.Trim() -match '^\S+の用紙設定$' })) {
-        if ($other.Rect[1] -gt $top + 4) { $bottom = [Math]::Min($bottom, $other.Rect[1]) }
+        $overlaps = $other.Rect[0] -lt $right -and $other.Rect[0] + $other.Rect[2] -gt $left   # in the same column
+        if ($other.Rect[1] -gt $top + 4) { if ($overlaps) { $bottom = [Math]::Min($bottom, $other.Rect[1]) } }
         elseif ($other.Rect[1] -ge $top - 4 -and $other.Rect[0] -gt $h.Rect[0] + 4) { $right = [Math]::Min($right, $other.Rect[0]) }   # beside it, to the right
     }
     $r = @{}
@@ -1896,6 +1897,9 @@ function Set-HkzComboItem([IntPtr]$Combo, [string]$Want, [string]$What) {
             throw (New-HkzError "choosing $What '$Want' did not finish")
         }
         Start-Sleep -Milliseconds 200
+        # A message HomesKZ2 showed for the choice: closed, and its text thrown.
+        $m = @(Get-HkzMessage ([int][HomesKZ.Native]::Pid($Combo)))
+        if ($m.Count -gt 0) { Close-HkzMessage $m[0]; throw (New-HkzError "choosing $What '$Want': HomesKZ2 says: $($m[0].Text)") }
         if ([HomesKZ.Native]::ComboCur($Combo) -ne $i) { throw (New-HkzError "$What '$Want' is not chosen") }
     }
     Write-Verbose "$What`: $($items[$i])"
