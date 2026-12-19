@@ -1723,7 +1723,10 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
         Length = $length
     }
     # With $Done, its text too (for the caller, not the user).
-    if ($Done) { $r | Add-Member -NotePropertyName Text -NotePropertyValue $doneText }
+    if ($Done) {
+        $r | Add-Member -NotePropertyName Text -NotePropertyValue $doneText
+        $r | Add-Member -NotePropertyName Early -NotePropertyValue $sawDone   # $Done came before the file was whole
+    }
     $r
 }
 
@@ -2787,6 +2790,25 @@ function Export-HkzBeamReport {
             # waited for, up to 60 s.
             $until = [DateTime]::UtcNow.AddSeconds(60)
             $count = if ($result.Text -match '(\d+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
+            if ($result.Early -and $count -eq 0) {
+                # The message came before <name>.pdf was whole: it may be an earlier
+                # output's shown again, while HomesKZ2 goes on to <name>_2.pdf. If a
+                # part appears within 30 s, wait while it is still being written (or
+                # until a later message comes).
+                $watch = [DateTime]::UtcNow.AddSeconds(30)
+                $outputEnd = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+                while ([DateTime]::UtcNow -lt $watch -or
+                    (@(Get-HkzSplitPdf $Path | Where-Object { (Test-HkzPdfFile $_) -lt 0 }).Count -gt 0 -and [DateTime]::UtcNow -lt $outputEnd)) {
+                    Start-Sleep -Milliseconds 500
+                    $later = @(Get-HkzMessage $procId -IncludeRepeated | Where-Object { $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })
+                    if ($later.Count -gt 0) {
+                        Close-HkzMessage $later[0]
+                        if ($later[0].Text -match '(\d+)ファイルに分けて') { $count = [int]$Matches[1] }
+                        break
+                    }
+                }
+                $until = [DateTime]::UtcNow.AddSeconds(60)
+            }
             $parts = @(Get-HkzSplitPdf $Path)
             # The count is checked with a warning only (the message may be an earlier
             # output's shown again).
