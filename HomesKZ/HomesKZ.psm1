@@ -3677,7 +3677,10 @@ function Enter-HkzColumnInput([int]$ProcessId, [int]$Storey, [double]$X, [double
     if ($Storey) { Select-HkzStorey $main $Storey }
     $view = Show-HkzPlanPoint $main $X $Y $TimeoutSeconds
     $point = Get-HkzPlanPoint $view $X $Y
-    Start-HkzColumnInput $main $TimeoutSeconds
+    # If starting fails after its button was pressed, end the input (as the
+    # callers' finally would) so that HomesKZ2 is not left in it.
+    try { Start-HkzColumnInput $main $TimeoutSeconds }
+    catch { $err = $_; try { Exit-HkzColumnInput $main $TimeoutSeconds } catch { Write-Verbose "could not end the input: $_" }; throw $err }
     return @{ Main = $main; View = $view; Point = $point }
 }
 
@@ -3981,8 +3984,19 @@ function Remove-HkzAtticStorage {
         $null = Invoke-HkzPress $b.Hwnd
         $diff = -1
         try {
-            Start-Sleep -Milliseconds 300
-            $before = [HomesKZ.Native]::ClientImage($view.Hwnd)
+            # The image before: taken once the drawing is idle and the same twice
+            # (a repaint after ［削除］ would read as a change); without it, nothing is clicked.
+            $before = $null
+            for ($i = 0; $i -lt 10; $i++) {
+                $null = [HomesKZ.Native]::Idle($view.Hwnd, 2000)
+                Start-Sleep -Milliseconds 300
+                $a = [HomesKZ.Native]::ClientImage($view.Hwnd)
+                if ($null -eq $a) { break }
+                if ($null -ne $before -and [HomesKZ.Native]::ImageDiff($before, $a) -eq 0) { break }
+                $before = $a
+            }
+            if ($null -eq $a) { throw (New-HkzError "cannot read the image of the drawing ($([HomesKZ.Native]::LastImageError)); nothing was removed") }
+            if ([HomesKZ.Native]::ImageDiff($before, $a) -ne 0) { throw (New-HkzError 'the drawing does not stay the same before the click; nothing was removed') }
             Send-HkzPlanClick $view $point
             Complete-HkzEdit $main.ProcessId
             if (-not [HomesKZ.Native]::Idle($view.Hwnd, $TimeoutSeconds * 1000)) { throw (New-HkzError "HomesKZ2 does not answer after the click (within $TimeoutSeconds s)") }

@@ -329,7 +329,10 @@ public static class Native {
         int w = r.R - r.L, ht = r.B - r.T;
         if (w <= 0 || ht <= 0) { LastImageError = "the window has no client area"; return null; }
         byte[] bits = Paint(h, w, ht, 1, 0, 0);                    // PW_CLIENTONLY
-        if (bits != null) return bits;
+        // A window that does not paint for PrintWindow gives a bitmap of one
+        // color (black) although PrintWindow succeeds: then the root is tried.
+        if (bits != null && !Plain(bits)) return bits;
+        if (bits != null) LastImageError = "the window painted nothing for PrintWindow";
         IntPtr root = GetAncestor(h, 2);                            // GA_ROOT
         if (root == IntPtr.Zero || root == h) return null;
         RECT rr; GetWindowRect(root, out rr);
@@ -337,6 +340,12 @@ public static class Native {
         bits = Paint(root, w, ht, 0, p.X - rr.L, p.Y - rr.T, rr.R - rr.L, rr.B - rr.T);
         if (bits != null) LastImageError = "";                      // the error of the child's own attempt
         return bits;
+    }
+    // Whether every pixel of the bits has the same color.
+    static bool Plain(byte[] bits) {
+        for (int i = 4; i + 3 < bits.Length; i += 4)
+            if (bits[i] != bits[0] || bits[i + 1] != bits[1] || bits[i + 2] != bits[2]) return false;
+        return true;
     }
     // PrintWindow of $h into a bitmap of fw x fh (its own size if 0), and the
     // part w x ht at x, y of it.
