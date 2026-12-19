@@ -3011,13 +3011,15 @@ function Find-HkzFolderItem($Items, [string[]]$Names) {
     $at = -1
     for ($n = 0; $n -lt $Names.Count; $n++) {
         if ($n -eq 0) {
-            for ($i = 0; $i -lt $Items.Count; $i++) { if ($Items[$i].Name -ieq $Names[0]) { $at = $i; break } }
+            # The drive: an item at the depth of drives (2: under PC).
+            for ($i = 0; $i -lt $Items.Count; $i++) { if ($Items[$i].Depth -eq 2 -and $Items[$i].Name -ieq $Names[0]) { $at = $i; break } }
             if ($at -lt 0) { return -1 }
             continue
         }
         $depth = $Items[$at].Depth
         $found = -1
-        for ($i = $at + 1; $i -lt $Items.Count -and $Items[$i].Depth -gt $depth; $i++) {
+        # An item whose depth could not be read (-1) is passed over.
+        for ($i = $at + 1; $i -lt $Items.Count -and ($Items[$i].Depth -gt $depth -or $Items[$i].Depth -eq -1); $i++) {
             if ($Items[$i].Depth -eq $depth + 1 -and $Items[$i].Name -ieq $Names[$n]) { $found = $i; break }
         }
         if ($found -lt 0) { return -1 }
@@ -3035,14 +3037,20 @@ function Select-HkzFolderInTree([IntPtr]$Tree, [string]$Folder) {
     $parts = @($Folder.TrimEnd('\') -split '\\')
     $driveTail = '(' + $parts[0].ToUpperInvariant() + ')'
     $items = @(Read-HkzFolderTree $Tree)
-    $drive = @($items | Where-Object { $_.Name.ToUpperInvariant().EndsWith($driveTail) })
+    $isDrive = { param($it) $it.Depth -eq 2 -and $it.Name.ToUpperInvariant().EndsWith($driveTail) }
+    $drive = @($items | Where-Object { & $isDrive $_ })
     if ($drive.Count -eq 0) {
         $pc = @($items | Where-Object { $_.Name -ceq 'PC' })
         if ($pc.Count -eq 0) { throw (New-HkzError "no drive '$($parts[0])' nor 'PC' in the folder tree") }
         $null = [HomesKZ.Native]::AccSelect($Tree, $pc[0].Id, 5000)
-        Start-Sleep -Milliseconds 800
-        $items = @(Read-HkzFolderTree $Tree)
-        $drive = @($items | Where-Object { $_.Name.ToUpperInvariant().EndsWith($driveTail) })
+        # The drives come a moment after PC is opened (up to 10 s).
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while ($true) {
+            Start-Sleep -Milliseconds 500
+            $items = @(Read-HkzFolderTree $Tree)
+            $drive = @($items | Where-Object { & $isDrive $_ })
+            if ($drive.Count -gt 0 -or [DateTime]::UtcNow -gt $deadline) { break }
+        }
         if ($drive.Count -eq 0) { throw (New-HkzError "no drive '$($parts[0])' in the folder tree") }
     }
     $names = @($drive[0].Name) + @($parts | Select-Object -Skip 1)
@@ -3151,16 +3159,17 @@ function Save-HkzProject {
             if (-not $sameFolder) {
                 if ($dir -notmatch '^[A-Za-z]:\\') { & $cancel; throw (New-Object System.ArgumentException "Path must be on a drive (C:\...): $Path") }
                 Write-Verbose "choosing the folder $dir (was $folder)"
-                $null = Invoke-HkzButton $dialog 'フォルダ選択'
-                $browse = Wait-HkzWindow -Title 'フォルダーの参照' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -FailOnMessage
+                $browse = $null
                 try {
+                    $null = Invoke-HkzButton $dialog 'フォルダ選択'
+                    $browse = Wait-HkzWindow -Title 'フォルダーの参照' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -FailOnMessage
                     $trees = @(Get-HkzChild $browse.Hwnd | Where-Object { $_.Visible -and $_.Class -ceq 'SysTreeView32' })
                     if ($trees.Count -ne 1) { throw (New-HkzError "expected 1 folder tree in '$($browse.Title)', found $($trees.Count)") }
                     Select-HkzFolderInTree $trees[0].Hwnd $dir
                     $null = Invoke-HkzButton $browse 'OK'
                 } catch {
                     $err = $_
-                    if ([HomesKZ.Native]::IsWindow($browse.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($browse.Hwnd)) {
+                    if ($browse -and [HomesKZ.Native]::IsWindow($browse.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($browse.Hwnd)) {
                         try { $null = Invoke-HkzButton $browse 'キャンセル' } catch { Write-Verbose "could not cancel: $_" }
                     }
                     & $cancel

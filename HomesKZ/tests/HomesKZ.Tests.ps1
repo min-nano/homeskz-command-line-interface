@@ -131,6 +131,17 @@ Describe 'folder tree of Save-HkzProject' {
     ) {
         & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $script:Tree $names | Should -Be $index
     }
+
+    It 'passes over an item whose depth could not be read, and takes a drive only at depth 2' {
+        $t = @(
+            @{ Name = 'x (C:)'; Depth = 1 }
+            @{ Name = 'PC'; Depth = 1 }
+            @{ Name = 'x (C:)'; Depth = 2 }
+            @{ Name = ''; Depth = -1 }
+            @{ Name = 'work'; Depth = 3 }
+        ) | ForEach-Object { [pscustomobject]$_ }
+        & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $t @('x (C:)', 'work') | Should -Be 4
+    }
 }
 
 Describe 'Export-HkzPermitReport' {
