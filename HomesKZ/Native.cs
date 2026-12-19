@@ -359,18 +359,25 @@ public static class Native {
     // The clipboard opened with an owner: a message-only window of this
     // process (with no owner, EmptyClipboard makes SetClipboardData fail).
     static bool OpenClip() {
-        if (clipOwner == IntPtr.Zero) clipOwner = CreateWindowEx(0, "STATIC", "HomesKZ clipboard", 0, 0, 0, 0, 0, (IntPtr)(-3), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);   // HWND_MESSAGE
+        if (clipOwner == IntPtr.Zero || !IsWindow(clipOwner)) clipOwner = CreateWindowEx(0, "STATIC", "HomesKZ clipboard", 0, 0, 0, 0, 0, (IntPtr)(-3), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);   // HWND_MESSAGE
         for (int i = 0; i < 20; i++) { if (OpenClipboard(clipOwner)) return true; System.Threading.Thread.Sleep(50); }
         return false;
     }
     [DllImport("user32.dll")] static extern uint EnumClipboardFormats(uint format);
-    // Whether the clipboard holds text only, or nothing (1), something else
-    // too, such as an image or files (0), or could not be opened (-1).
+    // Whether the clipboard holds text (with, at most, registered formats
+    // such as HTML Format that go with copied text) or nothing (1), something
+    // else, such as an image or files (0), or could not be opened (-1).
     public static int ClipOnlyText() {
         if (!OpenClip()) return -1;
         try {
-            for (uint f = EnumClipboardFormats(0); f != 0; f = EnumClipboardFormats(f))
-                if (f != 1 && f != 7 && f != 13 && f != 16) return 0;   // CF_TEXT, CF_OEMTEXT, CF_UNICODETEXT, CF_LOCALE
+            bool text = false, other = false, registered = false;
+            for (uint f = EnumClipboardFormats(0); f != 0; f = EnumClipboardFormats(f)) {
+                if (f == 13) text = true;
+                else if (f == 1 || f == 7 || f == 16) { }                // CF_TEXT, CF_OEMTEXT, CF_LOCALE
+                else if (f >= 0xC000) registered = true;
+                else other = true;
+            }
+            if (other || (registered && !text)) return 0;
             return 1;
         } finally { CloseClipboard(); }
     }

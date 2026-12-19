@@ -23,6 +23,7 @@ $script:ActionWaitMs = 2000
 # How long to look again for a button or panel of a window that was just shown.
 $script:FindWaitMs = 5000
 $script:DefaultExe = 'C:\HomesKZ\HomesKZ2.exe'
+$script:CellClipSeq = $null   # the clipboard's number after the last cell of a table was read (Read-HkzGridCell)
 
 # ================================================================ internal
 
@@ -912,7 +913,7 @@ function Read-HkzGridCell([IntPtr]$Grid) {
         $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
         while ([DateTime]::UtcNow -lt $deadline) {
             $t = if ([HomesKZ.Native]::ClipSeq() -ne $seq) { [HomesKZ.Native]::ClipboardText() } else { $null }
-            if ($t) { return (ConvertFrom-HkzCellText $t) }
+            if ($t) { $script:CellClipSeq = [HomesKZ.Native]::ClipSeq(); return (ConvertFrom-HkzCellText $t) }
             Start-Sleep -Milliseconds 100
         }
     }
@@ -1001,6 +1002,7 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     if ($Errors -le 0 -and $Cautions -le 0) { return $r }
     # The cells are read through the clipboard: only when what is there now
     # (text, or nothing) can be put back.
+    $script:CellClipSeq = $null
     $only = [HomesKZ.Native]::ClipOnlyText()
     $saved = if ($only -eq 1) { [HomesKZ.Native]::ClipboardText() } else { $null }
     if ($null -eq $saved) {
@@ -1019,7 +1021,10 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     } catch {
         Write-Warning "could not read the items of 入力不備チェック: $_"
     } finally {
-        if ($null -ne $saved -and -not [HomesKZ.Native]::SetClipboardText($saved)) { Write-Warning 'could not put the text back on the clipboard' }
+        # Not over something copied by someone else meanwhile (the clipboard
+        # changed after the last cell was read).
+        if ($null -ne $script:CellClipSeq -and [HomesKZ.Native]::ClipSeq() -ne $script:CellClipSeq) { Write-Warning 'the clipboard was changed during the read: the text before it is not put back' }
+        elseif ($null -ne $saved -and -not [HomesKZ.Native]::SetClipboardText($saved)) { Write-Warning 'could not put the text back on the clipboard' }
     }
     return $r
 }
