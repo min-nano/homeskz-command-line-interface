@@ -4017,7 +4017,7 @@ function Get-HkzPlanImage($View) {
     $null = [HomesKZ.Native]::Idle($View.Hwnd, 10000)
     Start-Sleep -Milliseconds 300
     $img = [HomesKZ.Native]::ClientImage($View.Hwnd)
-    if ($null -eq $img) { throw (New-HkzError "cannot read the image of the drawing ()") }
+    if ($null -eq $img) { throw (New-HkzError "cannot read the image of the drawing ($([HomesKZ.Native]::LastImageError))") }
     return , $img
 }
 
