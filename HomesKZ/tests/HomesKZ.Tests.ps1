@@ -532,7 +532,7 @@ Describe 'Get-HkzIfcBeam' {
     }
 
     It 'parses strings with quotes and typed values' {
-        $v = & $script:Module { ConvertFrom-HkzStepArgument "'it''s; a',#1,(1.,2.),\$,.T.,IFCLABEL('x')" }
+        $v = & $script:Module { ConvertFrom-HkzStepArgument "'it''s; a',#1,(1.,2.),`$,.T.,IFCLABEL('x')" }
         $v[0] | Should -Be "it's; a"
         $v[1] | Should -Be '#1'
         $v[2] | Should -Be @(1, 2)
