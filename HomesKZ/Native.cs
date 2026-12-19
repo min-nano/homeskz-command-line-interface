@@ -314,15 +314,16 @@ public static class Native {
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] state);
     [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] state);
-    // Ctrl+C posted to one window (a cell of a table that HomesKZ2 draws, such
+    // Ctrl+C sent to one window (a cell of a table that HomesKZ2 draws, such
     // as those of 「許容応力度計算　入力不備チェック」, which copies the selected
     // cell; docs/survey-results.md 26). The window reads Ctrl with GetKeyState,
-    // which posted keys do not change, so this thread joins the input of the
-    // window's thread (AttachThreadInput), sets Ctrl down in the keyboard state
-    // they then share, waits until the window has handled the keys (at most ms),
-    // and puts the state back. Nothing is sent to the desktop. False if the
-    // input could not be joined.
-    public static bool PostCopy(IntPtr h, int ms) {
+    // which keys sent as messages do not change, so this thread joins the input
+    // of the window's thread (AttachThreadInput), sets Ctrl down in the keyboard
+    // state they then share, sends the keys (SendMessage: posted, they copied
+    // only every other time on Ver.5.20), waits until the window is idle (at
+    // most ms), and puts the state back. Nothing is sent to the desktop. False
+    // if the input could not be joined.
+    public static bool SendCopy(IntPtr h, int ms) {
         uint pid; uint target = GetWindowThreadProcessId(h, out pid), me = GetCurrentThreadId();
         if (target == 0 || !AttachThreadInput(me, target, true)) return false;
         var old = new byte[256];
@@ -330,11 +331,10 @@ public static class Native {
             GetKeyboardState(old);
             var ctrl = (byte[])old.Clone(); ctrl[0x11] = 0x80; ctrl[0xA2] = 0x80;   // VK_CONTROL, VK_LCONTROL
             SetKeyboardState(ctrl);
-            PostMessage(h, 0x0100, (IntPtr)0x11, (IntPtr)1);                        // WM_KEYDOWN Ctrl
-            PostMessage(h, 0x0100, (IntPtr)0x43, (IntPtr)1);                        // 'C'
-            PostMessage(h, 0x0101, (IntPtr)0x43, (IntPtr)unchecked((int)0xC0000001)); // WM_KEYUP
-            Idle(h, ms);
-            PostMessage(h, 0x0101, (IntPtr)0x11, (IntPtr)unchecked((int)0xC0000001));
+            SendMessage(h, 0x0100, (IntPtr)0x11, (IntPtr)1);                        // WM_KEYDOWN Ctrl
+            SendMessage(h, 0x0100, (IntPtr)0x43, (IntPtr)1);                        // 'C'
+            SendMessage(h, 0x0101, (IntPtr)0x43, (IntPtr)unchecked((int)0xC0000001)); // WM_KEYUP
+            SendMessage(h, 0x0101, (IntPtr)0x11, (IntPtr)unchecked((int)0xC0000001));
             Idle(h, ms);
         } finally {
             SetKeyboardState(old);

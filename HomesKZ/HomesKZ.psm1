@@ -901,30 +901,42 @@ function ConvertFrom-HkzCellText([string]$Text) {
 }
 
 # The text of the selected cell of the table window $Grid: empties the
-# clipboard, posts Ctrl+C (Native.PostCopy) and reads the clipboard ("" if
-# nothing came within 1.5 s).
+# clipboard, sends Ctrl+C (Native.SendCopy) and reads the clipboard ("" if
+# nothing came within 1.5 s, after 2 tries).
 function Read-HkzGridCell([IntPtr]$Grid) {
-    $null = [HomesKZ.Native]::SetClipboardText('')
-    if (-not [HomesKZ.Native]::PostCopy($Grid, 2000)) { throw (New-HkzError 'could not join the input of the table to copy its cell') }
-    $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
-    while ([DateTime]::UtcNow -lt $deadline) {
-        $t = [HomesKZ.Native]::ClipboardText()
-        if ($t) { return (ConvertFrom-HkzCellText $t) }
-        Start-Sleep -Milliseconds 100
+    for ($try = 0; $try -lt 2; $try++) {
+        $null = [HomesKZ.Native]::SetClipboardText('')
+        if (-not [HomesKZ.Native]::SendCopy($Grid, 2000)) { throw (New-HkzError 'could not join the input of the table to copy its cell') }
+        $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $t = [HomesKZ.Native]::ClipboardText()
+            if ($t) { return (ConvertFrom-HkzCellText $t) }
+            Start-Sleep -Milliseconds 100
+        }
     }
     return ''
 }
 
-# A key posted to the table window $Grid, then waits until it is handled.
+# A key posted to the table window $Grid (keys sent with SendMessage do not
+# move its selection), then waits until it is handled: idle, and 50 ms more
+# (without them, a copy right after an arrow key could still read the cell
+# before; docs/survey-results.md 実機確認 PR 47).
 function Send-HkzGridKey([IntPtr]$Grid, [int]$Key, [int]$Times = 1) {
-    for ($i = 0; $i -lt $Times; $i++) { [HomesKZ.Native]::PostKey($Grid, $Key); $null = [HomesKZ.Native]::Idle($Grid, 2000) }
+    for ($i = 0; $i -lt $Times; $i++) {
+        [HomesKZ.Native]::PostKey($Grid, $Key); $null = [HomesKZ.Native]::Idle($Grid, 2000)
+        Start-Sleep -Milliseconds 50
+    }
 }
+
+# One cell's text with its line feeds as one space.
+function Format-HkzCellLine([string]$Text) { return ($Text -replace '\s*\r?\n\s*', ' ').Trim() }
 
 # The rows of a table of 「許容応力度計算　入力不備チェック」 (番号, 内容, 問題箇所 in
 # two columns), read cell by cell: clicks the first cell of the first row, then
 # copies each cell (Read-HkzGridCell) and moves with the arrow keys, $Count
-# rows. Stops early when a 番号 is not a number or does not change (the keys
-# did not move). Returns Number, Text, Place.
+# rows. After VK_DOWN, a 番号 that did not change is read again (the move may
+# not be done yet), up to 3 times. Stops early when a 番号 is not a number or
+# still does not change. Returns Number, Text, Place.
 function Read-HkzCheckTable([IntPtr]$Grid, [int]$Count) {
     $rows = @()
     if ($Count -le 0) { return $rows }
@@ -940,31 +952,50 @@ function Read-HkzCheckTable([IntPtr]$Grid, [int]$Count) {
             Send-HkzGridKey $Grid 0x28
             $cells = @(Read-HkzGridCell $Grid)
         }
+        for ($again = 0; $again -lt 3 -and $null -ne $last -and $cells[0] -ceq $last; $again++) {
+            Start-Sleep -Milliseconds 200
+            $cells = @(Read-HkzGridCell $Grid)
+        }
         if ($cells[0] -notmatch '^\d+$' -or $cells[0] -ceq $last) { Write-Verbose "row $($r + 1): '$($cells[0])' is not a new 番号; stopped"; break }
         $last = $cells[0]
         for ($c = 1; $c -le 3; $c++) { Send-HkzGridKey $Grid 0x27; $cells += Read-HkzGridCell $Grid }   # VK_RIGHT
         Send-HkzGridKey $Grid 0x25 3                                       # VK_LEFT: back to 番号
         # 問題箇所 is two columns (the second may repeat the first or be empty).
-        $place = @($cells[2], $cells[3] | Where-Object { $_ } | Select-Object -Unique)
+        $place = @($cells[2], $cells[3] | ForEach-Object { Format-HkzCellLine $_ } | Where-Object { $_ } | Select-Object -Unique)
         $rows += [pscustomobject]@{ Number = [int]$cells[0]; Text = $cells[1]; Place = ($place -join '／') }
     }
     return $rows
 }
 
+# The two tables of 「許容応力度計算　入力不備チェック」 among the children $Kids
+# (Get-HkzChild) of its window: visible, at least 600 x 80, and not the parent
+# of another such window (the table of 【注意】 is inside a frame of about the
+# same size), from the top.
+function Select-HkzCheckGrid($Kids) {
+    $big = @($Kids | Where-Object { $_.Visible -and $_.Rect[2] -ge 600 -and $_.Rect[3] -ge 80 })
+    $parents = @($big | ForEach-Object { [int64]$_.Parent })
+    return @($big | Where-Object { $parents -notcontains [int64]$_.Hwnd } | Sort-Object { $_.Rect[1] })
+}
+
 # The items of 【不備】 and 【注意】 of 「許容応力度計算　入力不備チェック」 $Check:
-# its two tables (the windows at least 600 x 80, from the top), read with
-# Read-HkzCheckTable. The text of the clipboard is put back after. A failure
-# to read is a warning, not an error (the counts are read apart): Errors and
-# Cautions are then empty.
+# its two tables (Select-HkzCheckGrid), read with Read-HkzCheckTable; a table
+# that gives fewer rows than its count is read once more. The text of the
+# clipboard is put back after. A failure to read, or fewer rows than the count,
+# is a warning, not an error (the counts are read apart): the items read are
+# returned.
 function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     $r = [pscustomobject]@{ Errors = @(); Cautions = @() }
     if ($Errors -le 0 -and $Cautions -le 0) { return $r }
     $saved = [HomesKZ.Native]::ClipboardText()
     try {
-        $grids = @(Get-HkzChild $Check.Hwnd | Where-Object { $_.Visible -and $_.Rect[2] -ge 600 -and $_.Rect[3] -ge 80 } | Sort-Object { $_.Rect[1] })
+        $grids = @(Select-HkzCheckGrid @(Get-HkzChild $Check.Hwnd))
         if ($grids.Count -lt 2) { throw (New-HkzError "expected 2 tables in '$($Check.Title)', found $($grids.Count)") }
-        $r.Errors = @(Read-HkzCheckTable $grids[0].Hwnd $Errors)
-        $r.Cautions = @(Read-HkzCheckTable $grids[1].Hwnd $Cautions)
+        foreach ($t in @(@{ Name = 'Errors'; Grid = $grids[0]; Count = $Errors; Head = '不備' }, @{ Name = 'Cautions'; Grid = $grids[1]; Count = $Cautions; Head = '注意' })) {
+            $items = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count)
+            if ($items.Count -lt $t.Count) { $items = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count) }
+            if ($items.Count -lt $t.Count) { Write-Warning "read $($items.Count) of the $($t.Count) items of 【$($t.Head)】 of 入力不備チェック" }
+            $r.($t.Name) = $items
+        }
     } catch {
         Write-Warning "could not read the items of 入力不備チェック: $_"
     } finally {
@@ -975,7 +1006,7 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
 
 # One line of each item: 「番号 内容（問題箇所）」.
 function Format-HkzCheckItem($Items) {
-    @($Items | ForEach-Object { ('{0} {1}' -f $_.Number, ($_.Text -replace '\s*\r?\n\s*', ' ')) + $(if ($_.Place) { "（$($_.Place)）" } else { '' }) })
+    @($Items | ForEach-Object { ('{0} {1}' -f $_.Number, (Format-HkzCellLine $_.Text)) + $(if ($_.Place) { "（$(Format-HkzCellLine $_.Place)）" } else { '' }) })
 }
 
 # ---------------------------------------------------------------- drawings (#24, #26)
