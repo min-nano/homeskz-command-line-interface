@@ -1603,9 +1603,18 @@ function Test-HkzOutputPath([string]$Path, [string]$Extension, [bool]$Force) {
 }
 
 # Deletes the old files at $Path once the save dialog $Dialog is shown (HomesKZ2
-# is about to write them, so an earlier failure keeps the old files). If one
-# cannot be deleted, cancels the dialog and throws.
+# is about to write them, so an earlier failure keeps the old files). Each is
+# first opened alone to see that it can go; if one cannot, none is deleted, the
+# dialog is cancelled and it throws.
 function Remove-HkzOldOutput([string[]]$Path, $Dialog) {
+    foreach ($p in $Path) {
+        if (-not (Test-Path -LiteralPath $p)) { continue }
+        try { ([System.IO.File]::Open($p, 'Open', 'ReadWrite', 'None')).Dispose() }
+        catch {
+            try { $null = Invoke-HkzButton $Dialog 'キャンセル' } catch { Write-Verbose "could not cancel the save dialog: $_" }
+            throw (New-HkzError "the old file cannot be replaced: $p ($($_.Exception.InnerException.Message))")
+        }
+    }
     foreach ($p in $Path) {
         if (-not (Test-Path -LiteralPath $p)) { continue }
         try { Remove-Item -LiteralPath $p; Write-Verbose "removed the old $p" }
@@ -2721,12 +2730,24 @@ function Export-HkzBeamReport {
                 Start-Sleep -Milliseconds 300
             }
             $result = Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。' $oldParts
-            # 「一括印刷を完了しました。」 comes after all the parts are written.
-            $parts = @(Get-HkzSplitPdf $Path)
-            foreach ($part in $parts) {
-                if ((Test-HkzPdfFile $part) -lt 0) { throw (New-HkzError "the file is not a complete PDF: $part") }
-                Write-Verbose "HomesKZ2 split the PDF: $part"
+            # The parts: Save-HkzPdf can return on a 「一括印刷を完了しました。」 left
+            # from an earlier output as soon as <name>.pdf is whole, so wait until
+            # the parts are all whole PDFs and stay the same (names and sizes) for 3 s.
+            $parts = @(); $sig = $null; $since = [DateTime]::UtcNow
+            while ($true) {
+                $parts = @(Get-HkzSplitPdf $Path)
+                $now = ($parts | ForEach-Object { "$_=$((Get-Item -LiteralPath $_).Length)" }) -join '|'
+                $whole = @($parts | Where-Object { (Test-HkzPdfFile $_) -lt 0 }).Count -eq 0
+                if ($now -cne $sig -or -not $whole) { $sig = $now; $since = [DateTime]::UtcNow }
+                elseif (([DateTime]::UtcNow - $since).TotalSeconds -ge 3) { break }
+                if ([DateTime]::UtcNow -gt $deadline) {
+                    $bad = @($parts | Where-Object { (Test-HkzPdfFile $_) -lt 0 })
+                    if ($bad.Count -gt 0) { throw (New-HkzError "the file is not a complete PDF: $($bad[0])") }
+                    break
+                }
+                Start-Sleep -Milliseconds 500
             }
+            foreach ($part in $parts) { Write-Verbose "HomesKZ2 split the PDF: $part" }
             [pscustomobject]@{
                 Path   = $result.Path
                 Length = $result.Length
