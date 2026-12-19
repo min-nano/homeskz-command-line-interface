@@ -1854,11 +1854,14 @@ function Get-HkzPaperComboSet($Window, [string]$Group) {
         $bottom = [Math]::Min($bottom, $other.Rect[1])
     }
     $r = @{}
-    foreach ($c in @($kids | Where-Object { $_.Visible -and $_.Class -like '*COMBOBOX*' -and $_.Rect[1] -ge $top -and $_.Rect[1] -lt $bottom })) {
+    # Not left of the heading (a group beside it at the same height is another).
+    foreach ($c in @($kids | Where-Object { $_.Visible -and $_.Class -like '*COMBOBOX*' -and $_.Rect[1] -ge $top -and $_.Rect[1] -lt $bottom -and $_.Rect[0] -ge $g[0].Rect[0] - 20 })) {
         $items = @([HomesKZ.Native]::ComboItems($c.Hwnd))
-        if ($items -ccontains 'A4') { $r.Size = $c.Hwnd }
-        elseif ($items -ccontains '自動') { $r.Scale = $c.Hwnd }
-        elseif (@($items | Where-Object { $_ -like '用紙*' }).Count -gt 0) { $r.Layout = $c.Hwnd }
+        $part = if ($items -ccontains 'A4') { 'Size' } elseif ($items -ccontains '自動') { 'Scale' } elseif (@($items | Where-Object { $_ -like '用紙*' }).Count -gt 0) { 'Layout' } else { $null }
+        if (-not $part) { continue }
+        # Two of one part: which belongs to the group cannot be told.
+        if ($r.ContainsKey($part)) { throw (New-HkzError "more than one combo box of $part under '$Group'") }
+        $r[$part] = $c.Hwnd
     }
     return $r
 }
@@ -1878,7 +1881,12 @@ function Set-HkzComboItem([IntPtr]$Combo, [string]$Want, [string]$What) {
     }
     if ($i -lt 0) { throw (New-Object System.ArgumentException ("No {0} '{1}'. The items are: {2}" -f $What, $Want, ($items -join ', '))) }
     if ([HomesKZ.Native]::ComboCur($Combo) -ne $i) {
-        if (-not [HomesKZ.Native]::ComboSelectWithin($Combo, $i, 5000)) { throw (New-HkzError "choosing $What '$Want' did not finish") }
+        if (-not [HomesKZ.Native]::ComboSelectWithin($Combo, $i, $script:ActionWaitMs * 2)) {
+            # A message of HomesKZ2 holds it up: closed, and its text thrown.
+            $m = @(Get-HkzMessage ([int][HomesKZ.Native]::Pid($Combo)))
+            if ($m.Count -gt 0) { Close-HkzMessage $m[0]; throw (New-HkzError "choosing $What '$Want': HomesKZ2 says: $($m[0].Text)") }
+            throw (New-HkzError "choosing $What '$Want' did not finish")
+        }
         Start-Sleep -Milliseconds 200
         if ([HomesKZ.Native]::ComboCur($Combo) -ne $i) { throw (New-HkzError "$What '$Want' is not chosen") }
     }
