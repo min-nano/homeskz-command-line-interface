@@ -494,6 +494,20 @@ $script:RepeatedNotices = @('一括印刷を完了しました。')
 # (only OK; broken into lines, so compared without white space. Ver.5.20, #32).
 $script:ManualDepthNotice = '手入力した梁せいが算定で求めた梁せいに満たない梁があります。'
 
+# Closes the notice $script:ManualDepthNotice shown within $Ms ms, writing its
+# text as a warning unless $Warned. Returns whether it was written.
+function Close-HkzManualDepthNotice([int]$ProcId, [int]$Ms, [bool]$Warned) {
+    $until = [DateTime]::UtcNow.AddMilliseconds($Ms)
+    while ([DateTime]::UtcNow -lt $until) {
+        Start-Sleep -Milliseconds 200
+        foreach ($m in @(Get-HkzMessage $ProcId | Where-Object { ($_.Text -replace '\s', '').StartsWith($script:ManualDepthNotice, [StringComparison]::Ordinal) })) {
+            if (-not $Warned) { Write-Warning ($m.Text -replace '\s+', ' '); $Warned = $true }
+            Close-HkzMessage $m
+        }
+    }
+    return $Warned
+}
+
 $script:PassingNotices = @('構造EXVer.5.11より、『グレー本2025年版』に準拠しました。')
 
 # The message boxes of HomesKZ2 shown now (title 「ホームズ君「構造EX」」 or
@@ -2645,6 +2659,7 @@ function Invoke-HkzBeamCalc {
             $null = Invoke-HkzPress $run.Hwnd
             $answer = if ($ResetManualDepth) { '手入力値をリセット' } else { '手入力値を残す' }
             $manual = $null
+            $warned = $false
             $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
             while ($true) {
                 if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "梁せい計算 did not finish within $TimeoutSeconds s") }
@@ -2657,24 +2672,17 @@ function Invoke-HkzBeamCalc {
                 if ($msg[0].Text.StartsWith('梁せい計算が終了しました。', [StringComparison]::Ordinal)) { break }
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
+            $warned = Close-HkzManualDepthNotice $procId 500 $false
             $list = @(Get-HkzChild $calc.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq '検定結果一覧' })
             $counts = if ($list.Count -gt 0) { Read-HkzResultList $list[0].Hwnd $procId $TimeoutSeconds } else { $null }
         } finally {
             if ([HomesKZ.Native]::IsWindow($calc.Hwnd)) { try { Close-HkzWindow $calc } catch { Write-Verbose "could not close '梁せい計算': $_" } }
         }
         # 「手入力した梁せいが算定で求めた梁せいに満たない梁があります。…」 (only OK)
-        # comes about when the calculation ends (Ver.5.20, #32); looked for after
-        # 「梁せい計算」 is closed: a warning, closed (2 s).
-        # (One that comes later is closed by the next command, Clear-HkzStaleMessage.)
-        $until = [DateTime]::UtcNow.AddSeconds(2)
-        $warned = $false
-        while ([DateTime]::UtcNow -lt $until) {
-            Start-Sleep -Milliseconds 200
-            foreach ($m in @(Get-HkzMessage $procId | Where-Object { ($_.Text -replace '\s', '').StartsWith($script:ManualDepthNotice, [StringComparison]::Ordinal) })) {
-                if (-not $warned) { Write-Warning ($m.Text -replace '\s+', ' '); $warned = $true }
-                Close-HkzMessage $m
-            }
-        }
+        # comes about when the calculation ends (Ver.5.20, #32): looked for also
+        # after 「梁せい計算」 is closed (2 s). (One that comes later is closed by the
+        # next command that enters a menu or calculation screen, Clear-HkzStaleMessage.)
+        $warned = Close-HkzManualDepthNotice $procId 2000 $warned
         [pscustomobject]@{
             Total       = if ($counts) { $counts.Total } else { $null }
             NG          = if ($counts) { $counts.NG } else { $null }
