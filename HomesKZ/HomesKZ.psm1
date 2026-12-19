@@ -756,41 +756,25 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
         $after = if ($shown) { '' } else { " (after '$($Dialog.Title)' took OK: the change may have been made)" }
         throw (New-HkzError "$Message$after")
     }
-    # The open windows other than the main window, with their texts (for errors).
-    $list = {
-        @(Get-HkzTopWindow -ProcessId $Dialog.ProcessId | Where-Object { $_.Hwnd -ne $main.Hwnd -and $_.Hwnd -ne $Dialog.Hwnd } | ForEach-Object {
-                "'$($_.Title)' $((@(Get-HkzChild $_.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim())".Trim() }) -join '; '
-    }
     while ($true) {
-        if ([DateTime]::UtcNow -gt $deadline) {
-            $open = & $list
-            if ($shown) { & $fail "'$($Dialog.Title)' did not close within $TimeoutSeconds s$(if ($open) { " (open: $open)" })" }
-            # The dialog took OK and no message answered: the change is in, HomesKZ2 may
-            # still be busy (or wait on a window from before).
-            Write-Warning "the main window of HomesKZ2 did not take input again within $TimeoutSeconds s after OK of '$($Dialog.Title)' (the change was taken)$(if ($open) { "; open: $open" })"
-            return
-        }
-        Start-Sleep -Milliseconds 300
+        $late = [DateTime]::UtcNow -gt $deadline
+        if (-not $late) { Start-Sleep -Milliseconds 300 }
         if (-not [HomesKZ.Native]::IsWindow($main.Hwnd)) { throw (New-HkzError "the main window of HomesKZ2 is gone after OK of '$($Dialog.Title)' (HomesKZ2 may have failed)") }
         $shown = [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)
+        $enabled = [HomesKZ.Native]::IsWindowEnabled($main.Hwnd)
         $busy = $false    # a notice or a message of HomesKZ2 is shown
-        $others = @(Get-HkzTopWindow -ProcessId $Dialog.ProcessId | Where-Object { $_.Hwnd -ne $main.Hwnd -and $_.Hwnd -ne $Dialog.Hwnd })
-        foreach ($w in $others) {
-            # A message: under a message title, or a message box (#32770 with a text and
-            # no progress bar; a notice can come under the main window's title).
+        $seen = @()       # the other windows, for errors
+        foreach ($w in @(Get-HkzTopWindow -ProcessId $Dialog.ProcessId | Where-Object { $_.Hwnd -ne $main.Hwnd -and $_.Hwnd -ne $Dialog.Hwnd })) {
             $children = @(Get-HkzChild $w.Hwnd)
             $text = (@($children | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
-            $box = [HomesKZ.Native]::Cls($w.Hwnd) -ceq '#32770' -and $text -and @($children | Where-Object { $_.Class -ceq 'msctls_progress32' }).Count -eq 0
-            if (-not ($box -or $w.Title -ceq 'ホームズ君「構造EX」' -or $w.Title -ceq 'ホームズ君')) { continue }
-            $old = $before -contains $w.Hwnd
-            # A notice is closed with OK: a new message with one of $Notes; also one shown
-            # before OK, if it is a pure notice (a result reset or a repeat) with only OK.
-            # A pure notice has only OK (a question that starts the same is not one).
+            $seen += "'$($w.Title)' $text".Trim()
             $buttons = @($children | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
+            $old = $before -contains $w.Hwnd
+            # A notice is closed with OK, under any title: a pure one (a result reset or a
+            # repeat, with only OK; also one from before OK), or a new one with one of $Notes.
             $pure = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK' -and
                 @(@($script:RepeatedNotices) + @($script:ResetNotices) | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0
-            $notice = $pure -or (-not $old -and @($notes | Where-Object { $text.Contains($_) }).Count -gt 0)
-            if ($notice) {
+            if ($pure -or (-not $old -and @($notes | Where-Object { $text.Contains($_) }).Count -gt 0)) {
                 $busy = $true
                 if ($answered.ContainsKey($w.Hwnd) -and ([DateTime]::UtcNow - $answered[$w.Hwnd]).TotalSeconds -lt 2) { continue }
                 $presses[$w.Hwnd] = 1 + $(if ($presses.ContainsKey($w.Hwnd)) { $presses[$w.Hwnd] } else { 0 })
@@ -799,16 +783,32 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
                 try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
                 continue
             }
-            # Another message from before OK is not its answer (it is listed if it blocks).
-            if ($old) { continue }
-            # A new message that stays 2 s: HomesKZ2's answer (closed as well as it can be).
+            # A message: a window with an answer button, under a message title or a message
+            # box (#32770; one can come under the main window's title).
+            $answer = @($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ', 'いいえ(&N)', 'はい', 'はい(&Y)', '閉じる') -ccontains $_ }).Count -gt 0
+            if (-not $answer -or -not ([HomesKZ.Native]::Cls($w.Hwnd) -ceq '#32770' -or $w.Title -ceq 'ホームズ君「構造EX」' -or $w.Title -ceq 'ホームズ君')) { continue }
+            $message = [pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title; ProcessId = $Dialog.ProcessId; Text = $text }
+            if ($old) {
+                # A message from before OK: if it keeps HomesKZ2 waiting after the dialog
+                # hid, it is the reason (closed as well as it can be).
+                if ($shown -or $enabled) { continue }
+                $turns[$w.Hwnd] = 1 + $(if ($turns.ContainsKey($w.Hwnd)) { $turns[$w.Hwnd] } else { 0 })
+                if ($turns[$w.Hwnd] -lt 4 -and -not $late) { continue }
+                Close-HkzMessage $message
+                & $fail "a message of HomesKZ2 from before OK keeps it waiting: $text"
+            }
+            # A new message that stays 2 s (or is shown at the deadline): HomesKZ2's answer.
             $busy = $true
             $turns[$w.Hwnd] = 1 + $(if ($turns.ContainsKey($w.Hwnd)) { $turns[$w.Hwnd] } else { 0 })
-            if ($turns[$w.Hwnd] -lt 7) { continue }
-            Close-HkzMessage ([pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title; ProcessId = $Dialog.ProcessId; Text = $text })
+            if ($turns[$w.Hwnd] -lt 7 -and -not $late) { continue }
+            Close-HkzMessage $message
             & $fail "HomesKZ2 says: $text"
         }
-        $enabled = [HomesKZ.Native]::IsWindowEnabled($main.Hwnd)
+        if ($late) {
+            $open = $seen -join '; '
+            $was = if ($shown) { "'$($Dialog.Title)' did not close" } else { 'the main window of HomesKZ2 did not take input again' }
+            & $fail "$was within $TimeoutSeconds s after OK$(if ($open) { " (open: $open)" })"
+        }
         # Done once the main window has taken input for 1 s with no notice or message
         # (a notice can come a moment after the main window is enabled again).
         if ($shown -or $busy -or -not $enabled) { $quiet = $null; continue }
