@@ -759,23 +759,26 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
         Start-Sleep -Milliseconds 300
         if (-not [HomesKZ.Native]::IsWindow($main.Hwnd)) { throw (New-HkzError "the main window of HomesKZ2 is gone after OK of '$($Dialog.Title)' (HomesKZ2 may have failed)") }
         $shown = [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)
-        $others = @(Get-HkzTopWindow -ProcessId $Dialog.ProcessId | Where-Object { $_.Hwnd -ne $main.Hwnd -and $_.Hwnd -ne $Dialog.Hwnd -and $before -notcontains $_.Hwnd })
-        # Every new window of HomesKZ2 (a message, or a notice under any title).
-        foreach ($w in $others) {
-            if ($answered.ContainsKey($w.Hwnd) -and ([DateTime]::UtcNow - $answered[$w.Hwnd]).TotalSeconds -lt 2) { continue }
+        $busy = $false    # a notice or a message of HomesKZ2 is shown
+        foreach ($w in @(Get-HkzTopWindow -ProcessId $Dialog.ProcessId | Where-Object { $_.Hwnd -ne $main.Hwnd -and $_.Hwnd -ne $Dialog.Hwnd })) {
             $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
+            # A notice (under any title; also one shown before OK) is closed with OK.
             $repeated = @($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0
             if ($repeated -or @($notes | Where-Object { $text.Contains($_) }).Count -gt 0) {
+                $busy = $true
+                if ($answered.ContainsKey($w.Hwnd) -and ([DateTime]::UtcNow - $answered[$w.Hwnd]).TotalSeconds -lt 2) { continue }
                 $presses[$w.Hwnd] = 1 + $(if ($presses.ContainsKey($w.Hwnd)) { $presses[$w.Hwnd] } else { 0 })
                 if ($presses[$w.Hwnd] -gt 3) { throw (New-HkzError "a notice of HomesKZ2 does not close with OK: $text") }
                 $answered[$w.Hwnd] = [DateTime]::UtcNow
                 try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
                 continue
             }
-            # Another message (it has an answer button) that stays 2 s: HomesKZ2's answer
-            # (closed as well as it can be). Other new windows only hold off the end.
-            $buttons = @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and @('OK', 'キャンセル', 'いいえ', 'いいえ(&N)') -ccontains $_.Text })
-            if ($buttons.Count -eq 0) { continue }
+            # A window open before OK is not its answer.
+            if ($before -contains $w.Hwnd) { continue }
+            # A new message box (#32770, or a message title) that stays 2 s: HomesKZ2's
+            # answer (closed as well as it can be). Other new windows are not waited for.
+            if ([HomesKZ.Native]::Cls($w.Hwnd) -cne '#32770' -and $w.Title -cne 'ホームズ君「構造EX」' -and $w.Title -cne 'ホームズ君') { continue }
+            $busy = $true
             $turns[$w.Hwnd] = 1 + $(if ($turns.ContainsKey($w.Hwnd)) { $turns[$w.Hwnd] } else { 0 })
             if ($turns[$w.Hwnd] -lt 7) { continue }
             Close-HkzMessage ([pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title; ProcessId = $Dialog.ProcessId; Text = $text })
@@ -784,9 +787,9 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
             $after = if ($shown) { '' } else { " (after '$($Dialog.Title)' took OK: the change may have been made)" }
             throw (New-HkzError "HomesKZ2 says: $text$after")
         }
-        # Done once the main window has taken input for 1 s with nothing new shown
+        # Done once the main window has taken input for 1 s with no notice or message
         # (a notice can come a moment after the main window is enabled again).
-        if ($shown -or $others.Count -gt 0 -or -not [HomesKZ.Native]::IsWindowEnabled($main.Hwnd)) { $quiet = $null; continue }
+        if ($shown -or $busy -or -not [HomesKZ.Native]::IsWindowEnabled($main.Hwnd)) { $quiet = $null; continue }
         if ($null -eq $quiet) { $quiet = [DateTime]::UtcNow; continue }
         if (([DateTime]::UtcNow - $quiet).TotalMilliseconds -ge 1000) { return }
     }
