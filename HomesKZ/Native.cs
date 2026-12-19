@@ -354,8 +354,13 @@ public static class Native {
     [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr mem);
     [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr mem);
     [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr mem);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(int exStyle, string cls, string name, int style, int x, int y, int w, int hgt, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+    static IntPtr clipOwner = IntPtr.Zero;
+    // The clipboard opened with an owner: a message-only window of this
+    // process (with no owner, EmptyClipboard makes SetClipboardData fail).
     static bool OpenClip() {
-        for (int i = 0; i < 20; i++) { if (OpenClipboard(IntPtr.Zero)) return true; System.Threading.Thread.Sleep(50); }
+        if (clipOwner == IntPtr.Zero) clipOwner = CreateWindowEx(0, "STATIC", "HomesKZ clipboard", 0, 0, 0, 0, 0, (IntPtr)(-3), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);   // HWND_MESSAGE
+        for (int i = 0; i < 20; i++) { if (OpenClipboard(clipOwner)) return true; System.Threading.Thread.Sleep(50); }
         return false;
     }
     [DllImport("user32.dll")] static extern uint EnumClipboardFormats(uint format);

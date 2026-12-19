@@ -1019,7 +1019,7 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     } catch {
         Write-Warning "could not read the items of 入力不備チェック: $_"
     } finally {
-        if ($null -ne $saved) { $null = [HomesKZ.Native]::SetClipboardText($saved) }
+        if ($null -ne $saved -and -not [HomesKZ.Native]::SetClipboardText($saved)) { Write-Warning 'could not put the text back on the clipboard' }
     }
     return $r
 }
