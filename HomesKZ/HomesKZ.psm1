@@ -1710,7 +1710,11 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     while ($true) {
         if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the PDF was not written within $TimeoutSeconds s") }
         Start-Sleep -Milliseconds 500
-        if ($sawDone -and (Test-HkzPdfFile $Path) -ge 0) { $doneText = Read-HkzLaterDone $ProcId $Done $doneText; break }
+        if ($sawDone -and (Test-HkzPdfFile $Path) -ge 0) {
+            $doneText = Read-HkzLaterDone $ProcId $Done $doneText
+            if ($script:LaterDoneFound) { $sawDone = $false }   # a later one was taken
+            break
+        }
         $msg = @(Get-HkzMessage $ProcId -IncludeRepeated:([bool]$Done))
         if ($msg.Count -eq 0) { continue }
         $text = $msg[0].Text
@@ -1727,6 +1731,7 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
             # Also when HomesKZ2 still writes it: it is taken once it is whole.
             if ((Test-HkzPdfFile $Path) -lt 0) { Write-Verbose "'$text' before the PDF is whole: waiting on"; $sawDone = $true; $doneText = $text; continue }
             $doneText = Read-HkzLaterDone $ProcId $Done $text
+            $sawDone = $false   # taken after the file was whole
             break
         }
         if (-not $text.StartsWith('PDFファイルを出力しました。')) { throw (New-HkzError "HomesKZ2 says: $text") }
@@ -1744,7 +1749,7 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     # With $Done, its text too (for the caller, not the user).
     if ($Done) {
         $r | Add-Member -NotePropertyName Text -NotePropertyValue $doneText
-        $r | Add-Member -NotePropertyName Early -NotePropertyValue $sawDone   # $Done came before the file was whole
+        $r | Add-Member -NotePropertyName Early -NotePropertyValue $sawDone   # only a $Done from before the file was whole
     }
     $r
 }
@@ -1752,12 +1757,14 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
 # The text of $Done to take: one that comes within 3 s after $Text (the first
 # one seen may be of an earlier output, shown again), else $Text. Closes them.
 function Read-HkzLaterDone([int]$ProcId, [string]$Done, [string]$Text) {
+    $script:LaterDoneFound = $false   # whether one came
     $until = [DateTime]::UtcNow.AddSeconds(3)
     while ([DateTime]::UtcNow -lt $until) {
         Start-Sleep -Milliseconds 300
         foreach ($m in @(Get-HkzMessage $ProcId -IncludeRepeated | Where-Object { $_.Text.StartsWith($Done, [StringComparison]::Ordinal) })) {
             Close-HkzMessage $m
             $Text = $m.Text
+            $script:LaterDoneFound = $true
         }
     }
     return $Text
@@ -2815,14 +2822,16 @@ function Export-HkzBeamReport {
             $until = [DateTime]::UtcNow.AddSeconds(60)
             $count = if (($result.Text -replace '\s', '') -match '([0-9]+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
             if ($result.Early) {
-                # The message came before <name>.pdf was whole: it may be an earlier
+                # The only message came before <name>.pdf was whole: it may be an earlier
                 # output's shown again, while HomesKZ2 goes on to <name>_2.pdf. A later
-                # message is waited for up to -TimeoutSeconds; without one, a warning
-                # (the message may have been this output's, taken while the file was
-                # still being flushed).
+                # message is waited for 120 s, and on while a part is still being
+                # written (up to -TimeoutSeconds); without one, a warning (the message
+                # may have been this output's, taken while the file was being flushed).
+                $watch = [DateTime]::UtcNow.AddSeconds(120)
                 $outputEnd = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
                 $gotLater = $false
-                while ([DateTime]::UtcNow -lt $outputEnd) {
+                while ([DateTime]::UtcNow -lt $outputEnd -and ([DateTime]::UtcNow -lt $watch -or
+                        @(Get-HkzSplitPdf $Path | Where-Object { (Test-HkzPdfFile $_) -lt 0 }).Count -gt 0)) {
                     Start-Sleep -Milliseconds 500
                     $all = @(Get-HkzMessage $procId -IncludeRepeated)
                     $other = @($all | Where-Object { -not $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })
@@ -2835,7 +2844,7 @@ function Export-HkzBeamReport {
                         break
                     }
                 }
-                if (-not $gotLater) { Write-Warning "no later 「一括印刷を完了しました。」 within $TimeoutSeconds s after the PDF was whole: the parts found are returned" }
+                if (-not $gotLater) { Write-Warning "no later 「一括印刷を完了しました。」 after the PDF was whole: the parts found are returned" }
                 $until = [DateTime]::UtcNow.AddSeconds(60)
             }
             $parts = @(Get-HkzSplitPdf $Path)
