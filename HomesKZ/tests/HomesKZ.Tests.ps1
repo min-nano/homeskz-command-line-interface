@@ -524,15 +524,15 @@ Describe 'paper settings of 印刷選択 (#8)' {
     AfterAll { $script:Paper.Close(); $script:Paper.Dispose() }
 
     It 'finds the combo boxes of each group by their items' {
-        $plan = & $script:Module { param($w) Get-HkzPaperCombos $w '平面図の用紙設定' } $script:PaperWindow
+        $plan = & $script:Module { param($w) Get-HkzPaperComboSet $w '平面図の用紙設定' } $script:PaperWindow
         $plan.Layout | Should -Be $script:PlanLayout.Handle
         $plan.Size | Should -Be $script:PlanSize.Handle
         $plan.Scale | Should -Be $script:PlanScale.Handle
-        $elev = & $script:Module { param($w) Get-HkzPaperCombos $w '立面図の用紙設定' } $script:PaperWindow
+        $elev = & $script:Module { param($w) Get-HkzPaperComboSet $w '立面図の用紙設定' } $script:PaperWindow
         $elev.Layout | Should -Be $script:ElevLayout.Handle
         $elev.Size | Should -Be $script:ElevSize.Handle
         $elev.ContainsKey('Scale') | Should -BeFalse
-        & $script:Module { param($w) Get-HkzPaperCombos $w '基礎詳細図の用紙設定' } $script:PaperWindow | Should -BeNullOrEmpty
+        & $script:Module { param($w) Get-HkzPaperComboSet $w '基礎詳細図の用紙設定' } $script:PaperWindow | Should -BeNullOrEmpty
     }
 
     # The item is chosen already, so that no message is sent from another

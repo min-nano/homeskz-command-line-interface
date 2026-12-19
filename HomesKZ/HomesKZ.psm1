@@ -1765,7 +1765,7 @@ function Test-HkzPdfFile([string]$Path) {
 # heading of a group (or 80 px), told apart by their items: Size (A4, A3),
 # Scale (自動, 1/…), Layout (用紙　縦 …). $null if there is no such group
 # (docs/survey-results.md 28).
-function Get-HkzPaperCombos($Window, [string]$Group) {
+function Get-HkzPaperComboSet($Window, [string]$Group) {
     $kids = @(Get-HkzChild $Window.Hwnd)
     $g = @($kids | Where-Object { $_.Visible -and $_.Text -and $_.Text.Trim() -ceq $Group })
     if ($g.Count -eq 0) { return $null }
@@ -1902,7 +1902,7 @@ function Export-HkzReport {
         ) | Where-Object { $_.Value }
         try {
             foreach ($setting in $paper) {
-                $combos = Get-HkzPaperCombos $select $setting.Group
+                $combos = Get-HkzPaperComboSet $select $setting.Group
                 if ($null -eq $combos) { throw (New-Object System.ArgumentException "The reports of $($calc.Name) have no '$($setting.Group)'.") }
                 if (-not $combos.ContainsKey($setting.Part)) { throw (New-HkzError "no combo box of $($setting.What) in '$($setting.Group)'") }
                 Set-HkzComboItem $combos[$setting.Part] $setting.Value $setting.What
