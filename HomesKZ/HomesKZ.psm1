@@ -755,6 +755,7 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
     # (after it hid, OK was taken).
     $fail = {
         param([string]$Message)
+        $hid = -not $shown
         if ($shown) {
             $until = [DateTime]::UtcNow.AddSeconds(2)
             while ([HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd) -and
@@ -763,9 +764,9 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
                 try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" }
             } elseif ([HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)) {
                 $Message += " ('$($Dialog.Title)' is left open under another window)"
-            }
+            } else { $hid = $true }   # it hid meanwhile (a message closed with OK let it go on)
         }
-        $after = if ($shown) { '' } else { " (after '$($Dialog.Title)' took OK: the change may have been made)" }
+        $after = if (-not $hid) { '' } else { " (after '$($Dialog.Title)' took OK: the change may have been made)" }
         throw (New-HkzError "$Message$after")
     }
     while ($true) {
