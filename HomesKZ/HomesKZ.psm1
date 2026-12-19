@@ -738,39 +738,45 @@ $script:ResetNotices = @('梁せい計算の結果がリセットされました
 # is still disabled, and a press on the main window then makes HomesKZ2 fail
 # (「既にモーダルに表示されているフォームは…」, Ver.5.20 with 「建物概要」).
 function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [string]$Cancel = 'キャンセル') {
+    $main = Get-HkzMainWindow $Dialog.ProcessId
+    # Windows open before OK are not its answer.
+    $before = @(Get-HkzTopWindow -ProcessId $Dialog.ProcessId | ForEach-Object { $_.Hwnd })
     $null = Invoke-HkzButton $Dialog 'OK'
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-    $main = Get-HkzMainWindow $Dialog.ProcessId
     $notes = @($Notes | Where-Object { $_ })
     $answered = @{}   # notice window -> when OK was pressed (one closing is still listed: 2 s)
     $turns = @{}      # other window -> turns seen (its text can come a moment after it)
+    $quiet = $null    # since when the main window takes input with nothing else shown
     while ($true) {
         if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "'$($Dialog.Title)' did not close within $TimeoutSeconds s") }
         Start-Sleep -Milliseconds 300
         if (-not [HomesKZ.Native]::IsWindow($main.Hwnd)) { throw (New-HkzError "the main window of HomesKZ2 is gone after OK of '$($Dialog.Title)' (HomesKZ2 may have failed)") }
         $shown = [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)
-        # Every other window of HomesKZ2 (a message, or a notice under any title).
-        foreach ($w in @(Get-HkzTopWindow -ProcessId $Dialog.ProcessId | Where-Object { $_.Hwnd -ne $main.Hwnd -and $_.Hwnd -ne $Dialog.Hwnd })) {
+        $others = @(Get-HkzTopWindow -ProcessId $Dialog.ProcessId | Where-Object { $_.Hwnd -ne $main.Hwnd -and $_.Hwnd -ne $Dialog.Hwnd -and $before -notcontains $_.Hwnd })
+        # Every new window of HomesKZ2 (a message, or a notice under any title).
+        foreach ($w in $others) {
             if ($answered.ContainsKey($w.Hwnd) -and ([DateTime]::UtcNow - $answered[$w.Hwnd]).TotalSeconds -lt 2) { continue }
             $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
-            if (@($notes | Where-Object { $text.Contains($_) }).Count -gt 0) {
+            $repeated = @($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0
+            if ($repeated -or @($notes | Where-Object { $text.Contains($_) }).Count -gt 0) {
                 $answered[$w.Hwnd] = [DateTime]::UtcNow
                 try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
                 continue
             }
-            # Another window that can be closed and stays 2 s: HomesKZ2's answer.
-            $buttons = @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
-            if (@($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ(&N)', 'いいえ') -ccontains $_ }).Count -eq 0) { continue }
+            # Another window that stays 2 s: HomesKZ2's answer (closed as well as it can be).
             $turns[$w.Hwnd] = 1 + $(if ($turns.ContainsKey($w.Hwnd)) { $turns[$w.Hwnd] } else { 0 })
             if ($turns[$w.Hwnd] -lt 7) { continue }
-            Close-HkzMessage ([pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title })
+            Close-HkzMessage ([pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title; ProcessId = $Dialog.ProcessId; Text = $text })
             if ($shown) { try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" } }
             # After the dialog hid, OK was taken: the change may be in already.
             $after = if ($shown) { '' } else { " (after '$($Dialog.Title)' took OK: the change may have been made)" }
             throw (New-HkzError "HomesKZ2 says: $text$after")
         }
-        if ($shown) { continue }
-        if ([HomesKZ.Native]::IsWindowEnabled($main.Hwnd)) { return }
+        # Done once the main window has taken input for 1 s with nothing new shown
+        # (a notice can come a moment after the main window is enabled again).
+        if ($shown -or $others.Count -gt 0 -or -not [HomesKZ.Native]::IsWindowEnabled($main.Hwnd)) { $quiet = $null; continue }
+        if ($null -eq $quiet) { $quiet = [DateTime]::UtcNow; continue }
+        if (([DateTime]::UtcNow - $quiet).TotalMilliseconds -ge 1000) { return }
     }
 }
 
