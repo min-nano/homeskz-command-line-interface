@@ -613,14 +613,63 @@ function Enter-HkzMenuScreen($Main, [int]$TimeoutSeconds) {
 $script:ReportNotices = @{
     '設計者情報が未設定です。' = 'いいえ(&N)'
     '認定番号は表記されません。' = 'OK'
+    # 「いずれかの階・方向で耐力壁の壁量が必要壁量の1/2を下回っています。…」 (OK only):
+    # 壁量 NG data, before 「印刷選択」 and with the save dialog of the permit
+    # reports (Ver.5.20, docs/survey-results.md 27). The report shows the NG.
+    '必要壁量の1/2を下回っています' = 'OK'
+}
+# The same notice with the judgement table of 壁量計算 (Invoke-HkzCalc).
+$script:WallNotice = '必要壁量の1/2を下回っています'
+
+# If the message $Message (of Get-HkzMessage) contains a key of $Answer (white
+# space folded) and has its button, presses it and returns the text; else $null.
+function Resolve-HkzNotice($Message, [hashtable]$Answer) {
+    $flat = $Message.Text -replace '\s+', ' '
+    $buttons = @(Get-HkzChild $Message.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
+    foreach ($k in $Answer.Keys) {
+        if ($flat.Contains($k) -and $buttons -ccontains $Answer[$k]) {
+            Write-Verbose "$($Message.Text) -> $($Answer[$k])"
+            try { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $Message.Hwnd; Title = $Message.Title }) $Answer[$k] }
+            catch { Write-Verbose "could not answer: $_"; return $null }
+            return $Message.Text
+        }
+    }
+    return $null
+}
+
+# Answers the messages of $Answer (Resolve-HkzNotice) that come within $Ms ms
+# (counted again after each one). Other messages are left as they are. Returns
+# the texts of those answered.
+function Close-HkzNotice([int]$ProcId, [hashtable]$Answer, [int]$Ms) {
+    $texts = @()
+    $until = [DateTime]::UtcNow.AddMilliseconds($Ms)
+    while ([DateTime]::UtcNow -lt $until) {
+        foreach ($m in @(Get-HkzMessage $ProcId)) {
+            $t = Resolve-HkzNotice $m $Answer
+            if ($null -ne $t) { $texts += $t; $until = [DateTime]::UtcNow.AddMilliseconds($Ms) }
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    return $texts
 }
 # The question of Export-HkzPermitReport when an input is not set (part of its text).
 $script:UnsetNotice = 'このまま帳票を出力してよろしいですか'
 
 $script:Calculations = @{
-    '壁量計算' = @{ Name = '建築基準法 壁量計算'; Button = '壁量'; Image = @(110, 55, 14, 198); Has = @('判定'); HasNot = @('四分割法', '① 座屈の検定式'); Radio = $null; Table = '判定表' }
+    '壁量計算' = @{ Name = '建築基準法 壁量計算'; Button = '壁量'; Image = @(110, 55, 14, 198); Has = @('判定'); HasNot = @('四分割法', '① 座屈の検定式', '柱出隅設定'); Radio = $null; Table = '判定表' }
     '偏心率'   = @{ Name = '建築基準法 偏心率'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '偏心率'; Table = '壁の配置判定表' }
+    # 「判定方法」 ［四分割法］ / ［両方］ of the same screen (Ver.5.20, docs/survey-results.md 27).
+    '四分割法' = @{ Name = '建築基準法 四分割法'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '四分割法'; Table = '壁の配置判定表' }
+    '偏心率・四分割法' = @{ Name = '建築基準法 偏心率・四分割法'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '両方'; Table = '壁の配置判定表' }
     '柱小径'   = @{ Name = '建築基準法 柱の小径（柱の負担面積）'; Button = '柱の小径'; Image = @(110, 55, 14, 362); Has = @('判定', '① 座屈の検定式'); HasNot = @(); Radio = '③ 柱の負担面積'; Table = '柱の小径判定表' }
+    # 柱頭柱脚 (N値計算): ［柱頭柱脚］ of the tab 「建築基準法」; its image button
+    # on the menu screen is not known, so it is reached from the screen of
+    # 壁量計算 (Via), which shows that tab (Ver.5.20, docs/survey-results.md 29).
+    '接合部'   = @{ Name = '建築基準法 接合部（N値計算）'; Button = '柱頭柱脚'; Image = $null; Via = '壁量計算'; Has = @('判定', '柱出隅設定'); HasNot = @(); Radio = $null; Table = '接合部判定表' }
+    # 住宅性能表示 耐震等級: ［耐震等級］ of the tab 「住宅性能表示」, or the image
+    # button 111 x 55 at 154,537. ［耐震等級チェック］ opens 「耐震等級チェック」;
+    # the report is ［耐震等級　耐風等級 計算書］ (docs/survey-results.md 29).
+    '耐震等級' = @{ Name = '住宅性能表示 耐震等級'; Button = '耐震等級'; Image = @(111, 55, 154, 537); Has = @('耐震等級チェック'); HasNot = @(); Radio = $null; Table = '耐震等級チェック'; Judge = '耐震等級チェック'; Print = '耐震等級　耐風等級 計算書' }
 }
 
 # The screen 「確認申請」 (Export-HkzPermitReport): 「建築基準法」 tab ［確認申請］,
@@ -652,6 +701,12 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
     }
     if (-not (& $isScreen $Main)) {
         $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { $Calc.Button -and (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button })
+        # No image button (Image $null): show the screen Via first, which has the text button.
+        if ($buttons.Count -eq 0 -and $null -eq $Calc.Image -and $Calc.ContainsKey('Via')) {
+            $Main = Enter-HkzCalcScreen $Main $TimeoutSeconds $script:Calculations[$Calc.Via]
+            $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button })
+            if ($buttons.Count -eq 0) { throw (New-HkzError "no button '$($Calc.Button)' on the screen of $($script:Calculations[$Calc.Via].Name)") }
+        }
         if ($buttons.Count -gt 0) { $null = Invoke-HkzPress $buttons[0].Hwnd }
         else {
             $Main = Enter-HkzMenuScreen $Main $TimeoutSeconds
@@ -1527,20 +1582,30 @@ function Import-HkzIfc {
 
 <#
 .SYNOPSIS
-Runs a check of the open data: ［判定］ of 建築基準法 壁量計算, 偏心率 or 柱の小径.
+Runs a check of the open data: ［判定］ of 建築基準法 壁量計算, 壁の配置, 柱の小径
+or 接合部 (N値計算), or ［耐震等級チェック］ of 住宅性能表示 耐震等級.
 
 .DESCRIPTION
 Shows the screen of the calculation (「建築基準法 壁量計算」; 「壁の配置」 with
 「判定方法」 偏心率; 「柱の小径」 with 「検討方法」 ③ 柱の負担面積) and presses
 ［判定］, which opens the judgement table (「建築基準法 壁量計算　判定表」,
-「壁の配置判定表」 or 「柱の小径判定表」), then closes it. HomesKZ2
+「壁の配置判定表」, 「柱の小径判定表」, 「接合部判定表」 or 「耐震等級チェック」), then
+closes it. HomesKZ2
 draws the table itself and exposes nothing of it, so the result is not
 returned: write the report with Export-HkzReport to read it. A message that
 HomesKZ2 shows instead (such as 「壁量計算や柱の小径判定のための条件が未設定です。」)
 is thrown.
 
+With the table, HomesKZ2 tells when 壁量 is below half of what is needed
+(「いずれかの階・方向で耐力壁の壁量が必要壁量の1/2を下回っています。…」, OK only):
+it is answered OK and returned in Notices (the judgement is NG).
+
 .PARAMETER Calculation
-壁量計算 (the default), 偏心率 or 柱小径 (柱の小径 by ③ 柱の負担面積).
+壁量計算 (the default); 偏心率, 四分割法 or 偏心率・四分割法 (壁の配置 with
+「判定方法」 偏心率, 四分割法 or 両方); 柱小径 (柱の小径 by ③ 柱の負担面積);
+接合部 (柱頭柱脚, N値計算); 耐震等級 (住宅性能表示). Showing the screen of
+耐震等級 resets the result of 許容応力度計算 (「許容-済」 becomes 「許容-未」,
+without a message; Ver.5.20).
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -1552,7 +1617,7 @@ function Invoke-HkzCalc {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
-        [ValidateSet('壁量計算', '偏心率', '柱小径')]
+        [ValidateSet('壁量計算', '偏心率', '四分割法', '偏心率・四分割法', '柱小径', '接合部', '耐震等級')]
         [string]$Calculation = '壁量計算',
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
@@ -1563,9 +1628,13 @@ function Invoke-HkzCalc {
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $calc
-        $null = Invoke-HkzButton $main '判定'
+        $judge = if ($calc.ContainsKey('Judge')) { $calc.Judge } else { '判定' }
+        $null = Invoke-HkzButton $main $judge
         $table = Wait-HkzWindow -Title $calc.Table -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds
         $title = $table.Title
+        # The notice of 1/2 comes with the table, on top of it (#12): OK first,
+        # else ［閉じる］ of the table waits behind it.
+        $notices = @(Close-HkzNotice $main.ProcessId @{ $script:WallNotice = 'OK' } 1500)
         # 「柱の小径判定表」 names the method it judged by (「検討方法：③ 柱の負担面積 …」).
         $method = @(Get-HkzChild $table.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.StartsWith('検討方法：', [StringComparison]::Ordinal) })
         if ($calc.Radio -and $method.Count -gt 0 -and -not $method[0].Text.Contains($calc.Radio)) {
@@ -1582,6 +1651,7 @@ function Invoke-HkzCalc {
             Calculation = $calc.Name
             Table       = $title
             Title       = $main.Title
+            Notices     = $notices
         }
     } finally { Exit-HkzLock $lock }
 }
@@ -1654,6 +1724,9 @@ function Test-HkzMessagePath([string]$Text, [string]$Path) {
 # output) are deleted with the old $Path.
 function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '', [string[]]$Also = @()) {
     $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds
+    # The notice of 1/2 of 壁量 NG data comes with the save dialog of the
+    # permit reports (#12): answer it before the file name is given.
+    $null = Close-HkzNotice $ProcId $script:ReportNotices 1000
     # ［キャンセル］ of the save dialog also closes the report window (Ver.5.16A).
     Remove-HkzOldOutput (@($Path) + @($Also)) $save
     Set-HkzFileName $save $Path
@@ -1669,6 +1742,7 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
         $msg = @(Get-HkzMessage $ProcId -IncludeRepeated:([bool]$Done))
         if ($msg.Count -eq 0) { continue }
         $text = $msg[0].Text
+        if ($null -ne (Resolve-HkzNotice $msg[0] $script:ReportNotices)) { continue }   # also after 保存
         Close-HkzMessage $msg[0]
         if ($Done) {
             if (-not $text.StartsWith($Done, [StringComparison]::Ordinal)) { throw (New-HkzError "HomesKZ2 says: $text") }
@@ -1702,14 +1776,62 @@ function Test-HkzPdfFile([string]$Path) {
     return $bytes.Length
 }
 
+# The combo boxes of the group $Group (「平面図の用紙設定」, 「立面図の用紙設定」)
+# of a 「印刷選択」 $Window: those from the top of its heading down to the next
+# heading of a group (or 80 px), told apart by their items: Size (A4, A3),
+# Scale (自動, 1/…), Layout (用紙　縦 …). $null if there is no such group
+# (docs/survey-results.md 28).
+function Get-HkzPaperComboSet($Window, [string]$Group) {
+    $kids = @(Get-HkzChild $Window.Hwnd)
+    $g = @($kids | Where-Object { $_.Visible -and $_.Text -and $_.Text.Trim() -ceq $Group })
+    if ($g.Count -eq 0) { return $null }
+    $top = $g[0].Rect[1]
+    $bottom = $top + [Math]::Max($g[0].Rect[3], 80)
+    foreach ($other in @($kids | Where-Object { $_.Visible -and $_.Text -and $_.Text.Trim() -match '^\S+の用紙設定$' -and $_.Rect[1] -gt $top + 4 })) {
+        $bottom = [Math]::Min($bottom, $other.Rect[1])
+    }
+    $r = @{}
+    foreach ($c in @($kids | Where-Object { $_.Visible -and $_.Class -like '*COMBOBOX*' -and $_.Rect[1] -ge $top -and $_.Rect[1] -lt $bottom })) {
+        $items = @([HomesKZ.Native]::ComboItems($c.Hwnd))
+        if ($items -ccontains 'A4') { $r.Size = $c.Hwnd }
+        elseif ($items -ccontains '自動') { $r.Scale = $c.Hwnd }
+        elseif (@($items | Where-Object { $_ -like '用紙*' }).Count -gt 0) { $r.Layout = $c.Hwnd }
+    }
+    return $r
+}
+
+# Chooses the item $Want of the combo box $Combo, white space ignored (for the
+# layout, also without the 「用紙」 in front: 横階別 is 「用紙　横　階別」), and
+# checks it is chosen. An item it does not have is an ArgumentException that
+# lists the items.
+function Set-HkzComboItem([IntPtr]$Combo, [string]$Want, [string]$What) {
+    $items = @([HomesKZ.Native]::ComboItems($Combo))
+    $flat = { param($t) $t -replace '\s', '' }
+    $w = & $flat $Want
+    $i = -1
+    for ($k = 0; $k -lt $items.Count; $k++) {
+        $t = & $flat $items[$k]
+        if ($t -ceq $w -or $t -ceq ('用紙' + $w)) { $i = $k; break }
+    }
+    if ($i -lt 0) { throw (New-Object System.ArgumentException ("No {0} '{1}'. The items are: {2}" -f $What, $Want, ($items -join ', '))) }
+    if ([HomesKZ.Native]::ComboCur($Combo) -ne $i) {
+        if (-not [HomesKZ.Native]::ComboSelectWithin($Combo, $i, 5000)) { throw (New-HkzError "choosing $What '$Want' did not finish") }
+        Start-Sleep -Milliseconds 200
+        if ([HomesKZ.Native]::ComboCur($Combo) -ne $i) { throw (New-HkzError "$What '$Want' is not chosen") }
+    }
+    Write-Verbose "$What`: $($items[$i])"
+}
+
 <#
 .SYNOPSIS
-Writes the report (帳票) of 建築基準法 壁量計算, 偏心率 or 柱の小径 as PDF.
+Writes the report (帳票) of 建築基準法 壁量計算, 壁の配置, 柱の小径 or 接合部, or
+the report of 住宅性能表示 耐震等級, as PDF.
 
 .DESCRIPTION
-Shows the screen of the calculation (as Invoke-HkzCalc), presses ［印刷］, and in
-「印刷選択」 ［PDF出力］ with the reports and paper settings as they are (for
-偏心率, 「判定方法」 偏心率 leaves only the reports of 偏心率). Gives $Path to the
+Shows the screen of the calculation (as Invoke-HkzCalc), presses ［印刷］ (for
+耐震等級, ［耐震等級　耐風等級 計算書］), and in
+「印刷選択」 ［PDF出力］ with the reports and paper settings as they are (the
+「判定方法」 of 壁の配置 decides its reports: 偏心率, 四分割法 or both). Gives $Path to the
 save dialog and waits for 「PDFファイルを出力しました。」. Returns the path and the
 size of the file.
 
@@ -1717,7 +1839,29 @@ size of the file.
 The absolute path of the .pdf file to write. Its folder must exist.
 
 .PARAMETER Calculation
-壁量計算 (the default), 偏心率 or 柱小径 (柱の小径 by ③ 柱の負担面積).
+壁量計算 (the default); 偏心率, 四分割法 or 偏心率・四分割法 (壁の配置 with
+「判定方法」 偏心率, 四分割法 or 両方); 柱小径 (柱の小径 by ③ 柱の負担面積);
+接合部 (柱頭柱脚金物算定表 and the rest, N値計算); 耐震等級 (耐震等級・耐風等級
+計算書 of 住宅性能表示; showing its screen resets the result of 許容応力度計算).
+
+.PARAMETER PlanLayout
+「平面図の用紙設定」 of 「印刷選択」: 縦, 横, 縦階別 or 横階別 (「用紙　縦」 …,
+「用紙　横　階別」). The paper settings are left as they are when not given.
+HomesKZ2 keeps the settings of a PDF it wrote as its own (C:\HomesKZ\Def2,
+for every project), so they stay for the next report too (Ver.5.20).
+
+.PARAMETER PlanPaperSize
+The paper of the plans: A4 or A3.
+
+.PARAMETER PlanScale
+The scale of the plans: 自動 or 1/n (such as 1/100; the items of HomesKZ2,
+1/30 to 1/500).
+
+.PARAMETER ElevationLayout
+「立面図の用紙設定」: 縦 or 横.
+
+.PARAMETER ElevationPaperSize
+The paper of the elevations: A4 or A3.
 
 .PARAMETER Force
 Replace the file if it exists (it is deleted first). Without it, an existing file is an error.
@@ -1734,8 +1878,18 @@ function Export-HkzReport {
     param(
         [Parameter(Mandatory = $true, Position = 0)]
         [string]$Path,
-        [ValidateSet('壁量計算', '偏心率', '柱小径')]
+        [ValidateSet('壁量計算', '偏心率', '四分割法', '偏心率・四分割法', '柱小径', '接合部', '耐震等級')]
         [string]$Calculation = '壁量計算',
+        [ValidateSet('縦', '横', '縦階別', '横階別')]
+        [string]$PlanLayout,
+        [ValidateSet('A4', 'A3')]
+        [string]$PlanPaperSize,
+        [ValidatePattern('^(自動|1/[0-9]+)$')]
+        [string]$PlanScale,
+        [ValidateSet('縦', '横')]
+        [string]$ElevationLayout,
+        [ValidateSet('A4', 'A3')]
+        [string]$ElevationPaperSize,
         [switch]$Force,
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
@@ -1749,10 +1903,31 @@ function Export-HkzReport {
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $calc
         $procId = $main.ProcessId
-        $null = Invoke-HkzButton $main '印刷'
+        if ($calc.ContainsKey('Print')) { $null = Invoke-HkzPress (Get-HkzButtonLoose $main $calc.Print).Hwnd }
+        else { $null = Invoke-HkzButton $main '印刷' }
         # HomesKZ2 may first ask 「設計者情報が未設定です。設定を行いますか？」 (いいえ)
         # and tell that the program's certification number is not printed (OK).
         $select = Wait-HkzWindow -Title '印刷選択' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $script:ReportNotices -FailOnMessage
+        # The paper settings (#8): group, part, value, name for the errors.
+        $paper = @(
+            @{ Group = '平面図の用紙設定'; Part = 'Layout'; Value = $PlanLayout; What = '平面図の用紙設定' }
+            @{ Group = '平面図の用紙設定'; Part = 'Size'; Value = $PlanPaperSize; What = '平面図の用紙サイズ' }
+            @{ Group = '平面図の用紙設定'; Part = 'Scale'; Value = $PlanScale; What = '平面図の縮尺' }
+            @{ Group = '立面図の用紙設定'; Part = 'Layout'; Value = $ElevationLayout; What = '立面図の用紙設定' }
+            @{ Group = '立面図の用紙設定'; Part = 'Size'; Value = $ElevationPaperSize; What = '立面図の用紙サイズ' }
+        ) | Where-Object { $_.Value }
+        try {
+            foreach ($setting in $paper) {
+                $combos = Get-HkzPaperComboSet $select $setting.Group
+                if ($null -eq $combos) { throw (New-Object System.ArgumentException "The reports of $($calc.Name) have no '$($setting.Group)'.") }
+                if (-not $combos.ContainsKey($setting.Part)) { throw (New-HkzError "no combo box of $($setting.What) in '$($setting.Group)'") }
+                Set-HkzComboItem $combos[$setting.Part] $setting.Value $setting.What
+            }
+        } catch {
+            $err = $_
+            try { Close-HkzWindow $select } catch { Write-Verbose "could not close: $_" }
+            throw $err
+        }
         $null = Invoke-HkzButton $select 'PDF出力'
         Save-HkzPdf $Path $procId $TimeoutSeconds
     } finally { Exit-HkzLock $lock }

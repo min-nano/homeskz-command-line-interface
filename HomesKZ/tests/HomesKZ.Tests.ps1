@@ -74,21 +74,50 @@ Describe 'commands that need HomesKZ2' {
 }
 
 Describe 'calculations' {
-    It '<_> takes -Calculation <calc>' -ForEach @(
+    It '<cmd> takes -Calculation <calc>' -ForEach @(
         @{ cmd = 'Invoke-HkzCalc'; calc = '偏心率' }
+        @{ cmd = 'Invoke-HkzCalc'; calc = '四分割法' }
+        @{ cmd = 'Invoke-HkzCalc'; calc = '偏心率・四分割法' }
         @{ cmd = 'Invoke-HkzCalc'; calc = '柱小径' }
+        @{ cmd = 'Invoke-HkzCalc'; calc = '接合部' }
+        @{ cmd = 'Invoke-HkzCalc'; calc = '耐震等級' }
+        @{ cmd = 'Export-HkzReport'; calc = '接合部' }
+        @{ cmd = 'Export-HkzReport'; calc = '耐震等級' }
     ) {
-        { & $cmd -Calculation $calc -ProcessId 1 } | Should -Throw '*no main window*'
+        $params = @{ Calculation = $calc; ProcessId = 1 }
+        if ($cmd -eq 'Export-HkzReport') { $params.Path = Join-Path $TestDrive "$calc.pdf" }
+        { & $cmd @params } | Should -Throw '*no main window*'
+    }
+
+    It 'tells the screens of the calculations apart' {
+        $calcs = & $script:Module { $script:Calculations }
+        # The screen of 接合部 has ［判定］ too: it must not be taken for 壁量計算.
+        $calcs['壁量計算'].HasNot | Should -Contain $calcs['接合部'].Has[1]
+        # 接合部 has no image button: it is reached from 壁量計算, whose tab has ［柱頭柱脚］.
+        $calcs['接合部'].Image | Should -BeNullOrEmpty
+        $calcs['接合部'].Via | Should -Be '壁量計算'
+        $calcs['耐震等級'].Judge | Should -Be '耐震等級チェック'
+        $calcs['耐震等級'].Print | Should -Not -BeNullOrEmpty
     }
 
     It 'rejects an unknown calculation' {
         { Invoke-HkzCalc -Calculation '許容応力度計算' -ProcessId 1 } | Should -Throw -ExceptionType ([System.Management.Automation.ParameterBindingException])
     }
 
-    It 'knows the screen of every calculation it accepts' {
-        $set = (Get-Command Invoke-HkzCalc).Parameters['Calculation'].Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] }
+    It '<_> knows the screen of every calculation it accepts' -ForEach @('Invoke-HkzCalc', 'Export-HkzReport') {
+        $set = (Get-Command $_).Parameters['Calculation'].Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] }
         $known = & $script:Module { @($script:Calculations.Keys) }
         @($set.ValidValues | Sort-Object) | Should -Be @($known | Sort-Object)
+    }
+
+    It 'chooses the 判定方法 <radio> for <calc>' -ForEach @(
+        @{ calc = '偏心率'; radio = '偏心率' }
+        @{ calc = '四分割法'; radio = '四分割法' }
+        @{ calc = '偏心率・四分割法'; radio = '両方' }
+    ) {
+        $c = & $script:Module { param($k) $script:Calculations[$k] } $calc
+        $c.Radio | Should -Be $radio
+        $c.Table | Should -Be '壁の配置判定表'
     }
 }
 
@@ -429,6 +458,25 @@ Describe 'messages' {
         @($script:Pressed).Count | Should -Be 0
     }
 
+    It 'answers the notice of 1/2 of 壁量 and leaves other messages' {
+        Mock -ModuleName HomesKZ Get-HkzMessage {
+            if ($script:Shown++ -eq 0) {
+                New-Message 9 'いずれかの階・方向で耐力壁の壁量が必要壁量の1/2を下回っています。 確認してください。'
+                New-Message 10 '許容応力度計算が未計算です。'
+            }
+        }
+        $texts = @(& $script:Module { Close-HkzNotice 1 @{ $script:WallNotice = 'OK' } 300 })
+        $texts.Count | Should -Be 1
+        $texts[0] | Should -BeLike '*1/2*'
+        @($script:Pressed) | Should -Be @('9 OK')
+    }
+
+    It 'answers the notice of 1/2 before a report and its save dialog' {
+        $m = New-Message 11 "いずれかの階・方向で耐力壁の壁量が`r`n必要壁量の1/2を下回っています。"
+        & $script:Module { param($m) Resolve-HkzNotice $m $script:ReportNotices } $m | Should -Not -BeNullOrEmpty
+        @($script:Pressed) | Should -Be @('11 OK')
+    }
+
     It 'closes a completion notice left from before, and no other message' {
         Mock -ModuleName HomesKZ Get-HkzMessage {
             if ($script:Shown++ -eq 0) {
@@ -524,6 +572,73 @@ Describe 'Native' {
             [System.Windows.Forms.Application]::DoEvents()
             [HomesKZ.Native]::ImageDiff($a, [HomesKZ.Native]::ClientImage($box.Handle)) | Should -BeGreaterThan 0
         } finally { $f.Close(); $f.Dispose() }
+    }
+}
+
+Describe 'paper settings of 印刷選択 (#8)' {
+    BeforeAll {
+        Add-Type -AssemblyName System.Windows.Forms
+        $script:Paper = New-Object System.Windows.Forms.Form
+        $script:Paper.ShowInTaskbar = $false
+        $script:Paper.Opacity = 0
+        $script:Paper.SetBounds(0, 0, 420, 200)
+        function Add-PaperControl($c, [int]$x, [int]$y, [int]$w, [string[]]$Items, [string]$Text) {
+            $c.SetBounds($x, $y, $w, 20)
+            if ($Items) { [void]$c.Items.AddRange($Items); $c.DropDownStyle = 'DropDownList'; $c.SelectedIndex = 0 }
+            if ($Text) { $c.Text = $Text }
+            $script:Paper.Controls.Add($c); $c
+        }
+        $null = Add-PaperControl (New-Object System.Windows.Forms.Label) 10 10 150 -Text '平面図の用紙設定'
+        $script:PlanLayout = Add-PaperControl (New-Object System.Windows.Forms.ComboBox) 10 32 120 -Items @('用紙　縦', '用紙　横', '用紙　横　階別', '用紙　縦　階別')
+        $script:PlanSize = Add-PaperControl (New-Object System.Windows.Forms.ComboBox) 140 32 60 -Items @('A4', 'A3')
+        $script:PlanScale = Add-PaperControl (New-Object System.Windows.Forms.ComboBox) 210 32 80 -Items @('自動', '1/50', '1/100', '1/200')
+        $null = Add-PaperControl (New-Object System.Windows.Forms.Label) 10 70 150 -Text '立面図の用紙設定'
+        $script:ElevLayout = Add-PaperControl (New-Object System.Windows.Forms.ComboBox) 10 92 120 -Items @('用紙　縦', '用紙　横')
+        $script:ElevSize = Add-PaperControl (New-Object System.Windows.Forms.ComboBox) 140 92 60 -Items @('A4', 'A3')
+        $script:Paper.Show()
+        [System.Windows.Forms.Application]::DoEvents()
+        $script:PaperWindow = [pscustomobject]@{ Hwnd = $script:Paper.Handle; Title = '印刷選択' }
+    }
+    AfterAll { $script:Paper.Close(); $script:Paper.Dispose() }
+
+    It 'finds the combo boxes of each group by their items' {
+        $plan = & $script:Module { param($w) Get-HkzPaperComboSet $w '平面図の用紙設定' } $script:PaperWindow
+        $plan.Layout | Should -Be $script:PlanLayout.Handle
+        $plan.Size | Should -Be $script:PlanSize.Handle
+        $plan.Scale | Should -Be $script:PlanScale.Handle
+        $elev = & $script:Module { param($w) Get-HkzPaperComboSet $w '立面図の用紙設定' } $script:PaperWindow
+        $elev.Layout | Should -Be $script:ElevLayout.Handle
+        $elev.Size | Should -Be $script:ElevSize.Handle
+        $elev.ContainsKey('Scale') | Should -BeFalse
+        & $script:Module { param($w) Get-HkzPaperComboSet $w '基礎詳細図の用紙設定' } $script:PaperWindow | Should -BeNullOrEmpty
+    }
+
+    # The item is chosen already, so that no message is sent from another
+    # thread to this form (whose thread waits): this tells which item is meant.
+    It 'takes <want> for <item>' -ForEach @(
+        @{ want = '横階別'; item = '用紙　横　階別'; combo = 'PlanLayout' }
+        @{ want = '縦'; item = '用紙　縦'; combo = 'PlanLayout' }
+        @{ want = 'A3'; item = 'A3'; combo = 'PlanSize' }
+        @{ want = '1/100'; item = '1/100'; combo = 'PlanScale' }
+    ) {
+        $c = Get-Variable -Scope Script -Name $combo -ValueOnly
+        $c.SelectedItem = $item
+        [System.Windows.Forms.Application]::DoEvents()
+        { & $script:Module { param($h, $w) Set-HkzComboItem $h $w 'x' } $c.Handle $want } | Should -Not -Throw
+        $c.SelectedItem | Should -Be $item
+    }
+
+    It 'rejects an item the combo box does not have, with the items' {
+        { & $script:Module { param($h) Set-HkzComboItem $h '1/75' '平面図の縮尺' } $script:PlanScale.Handle } | Should -Throw '*1/50, 1/100*'
+    }
+
+    It 'rejects <why> before HomesKZ2 is touched' -ForEach @(
+        @{ why = 'an unknown layout'; params = @{ PlanLayout = '斜め' } }
+        @{ why = 'an unknown paper'; params = @{ PlanPaperSize = 'B4' } }
+        @{ why = 'a scale that is not 1/n'; params = @{ PlanScale = '100' } }
+        @{ why = 'a layout of the elevations by storey'; params = @{ ElevationLayout = '横階別' } }
+    ) {
+        { Export-HkzReport -Path (Join-Path $TestDrive 'p.pdf') -ProcessId 1 @params } | Should -Throw -ExceptionType ([System.Management.Automation.ParameterBindingException])
     }
 }
 

@@ -12,7 +12,7 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
       -Beam, Get-HkzBeam there, Set-HkzBeamLevel -100 and +100, each undone, and
       Get-HkzBeam again (the same)
    2. Set-HkzClearHeight -Storey1 2800, Invoke-HkzCalc, Export-HkzReport (壁量計算) into -OutDir
-   3. Invoke-HkzCalc, Export-HkzReport -Calculation 偏心率, then 柱小径
+   3. Invoke-HkzCalc, Export-HkzReport -Calculation 偏心率, 四分割法 and both, then 柱小径
       Export-HkzPermitReport: as it is, Set-HkzDesignerInfo, then with -Include (3 reports) into a
       Japanese file name (full-width space and brackets, #28)
       Invoke-HkzBeamCalc, Export-HkzBeamReport (計算結果一覧表, then 計算書: about 5 min)
@@ -115,8 +115,15 @@ if ($opened) {
     $null = Invoke-Step 'Export-HkzReport' { Export-HkzReport -Path (Join-Path $OutDir 'report.pdf') -Force }
     $null = Invoke-Step 'Invoke-HkzCalc 偏心率' { Invoke-HkzCalc -Calculation 偏心率 }
     $null = Invoke-Step 'Export-HkzReport 偏心率' { Export-HkzReport -Calculation 偏心率 -Path (Join-Path $OutDir 'eccentricity.pdf') -Force }
+    $null = Invoke-Step 'Invoke-HkzCalc 四分割法' { Invoke-HkzCalc -Calculation 四分割法 }
+    $null = Invoke-Step 'Export-HkzReport 偏心率・四分割法' { Invoke-HkzCalc -Calculation 偏心率・四分割法; Export-HkzReport -Calculation 偏心率・四分割法 -Path (Join-Path $OutDir 'wall-layout.pdf') -Force }
     $null = Invoke-Step 'Invoke-HkzCalc 柱小径' { Invoke-HkzCalc -Calculation 柱小径 }
     $null = Invoke-Step 'Export-HkzReport 柱小径' { Export-HkzReport -Calculation 柱小径 -Path (Join-Path $OutDir 'column.pdf') -Force }
+    # Paper (#8): HomesKZ2 keeps what a PDF was written with, so 自動 is given back after.
+    $null = Invoke-Step 'Export-HkzReport -PlanScale 1/100' { Export-HkzReport -Calculation 柱小径 -PlanScale 1/100 -PlanPaperSize A3 -Path (Join-Path $OutDir 'column-100.pdf') -Force }
+    $null = Invoke-Step 'Export-HkzReport -PlanScale 自動' { Export-HkzReport -Calculation 柱小径 -PlanScale 自動 -Path (Join-Path $OutDir 'column-auto.pdf') -Force }
+    $null = Invoke-Step 'Invoke-HkzCalc 接合部' { Invoke-HkzCalc -Calculation 接合部 }
+    $null = Invoke-Step 'Export-HkzReport 接合部' { Export-HkzReport -Calculation 接合部 -Path (Join-Path $OutDir 'joint.pdf') -Force }
     $null = Invoke-Step 'Export-HkzPermitReport' { Export-HkzPermitReport -Path (Join-Path $OutDir 'permit.pdf') -Force }
     $null = Invoke-Step 'Set-HkzDesignerInfo' { Set-HkzDesignerInfo -Line1 'e2e 設計事務所　一級建築士事務所' -Line2 '一級建築士 e2e' -PostalCode '000-0000' -Address 'e2e' -Phone '00-0000-0000' -Url 'example.com' }
     $null = Invoke-Step 'Export-HkzPermitReport -Include' { Export-HkzPermitReport -Path (Join-Path $OutDir '確認申請　計算書（e2e）.pdf') -Include '壁量計算表 兼 耐力壁図', '柱頭柱脚金物算定', '柱の小径' -Force }
@@ -127,6 +134,9 @@ if ($opened) {
     $null = Invoke-Step 'Invoke-HkzAllowableStressCalc' { Invoke-HkzAllowableStressCalc }
     $null = Invoke-Step 'Export-HkzAllowableStressReport' { Export-HkzAllowableStressReport -Path (Join-Path $OutDir 'stress.pdf') -Force }
     $null = Invoke-Step 'Export-HkzIfc' { Export-HkzIfc -Path (Join-Path $OutDir 'model.ifc') -Force }
+    # 耐震等級 resets the result of 許容応力度計算: after its report and the IFC.
+    $null = Invoke-Step 'Invoke-HkzCalc 耐震等級' { Invoke-HkzCalc -Calculation 耐震等級 }
+    $null = Invoke-Step 'Export-HkzReport 耐震等級' { Export-HkzReport -Calculation 耐震等級 -Path (Join-Path $OutDir 'seismic.pdf') -Force -TimeoutSeconds 600 }
     $null = Invoke-Step 'Save-HkzProject' { Save-HkzProject }
     $null = Invoke-Step 'Save-HkzProject -Path' { Save-HkzProject -Path (Join-Path (Split-Path -Parent $Project) 'hkz-e2e-save.HK5') -Force }
     $imported = Invoke-Step 'Import-HkzIfc' { Import-HkzIfc -Path (& $fixture 'box.ifc') }
