@@ -1025,10 +1025,13 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
         $grids = @(Select-HkzCheckGrid @(Get-HkzChild $Check.Hwnd))
         if ($grids.Count -lt 2) { throw (New-HkzError "expected 2 tables in '$($Check.Title)', found $($grids.Count)") }
         foreach ($t in @(@{ Name = 'Errors'; Grid = $grids[0]; Count = $Errors; Head = '不備' }, @{ Name = 'Cautions'; Grid = $grids[1]; Count = $Cautions; Head = '注意' })) {
-            $items = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count)
-            if ($items.Count -lt $t.Count) { $items = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count) }
-            if ($items.Count -lt $t.Count) { Write-Warning "read $($items.Count) of the $($t.Count) items of 【$($t.Head)】 of 入力不備チェック" }
-            $r.($t.Name) = $items
+            # Each table on its own: one that fails does not drop the other.
+            try {
+                $items = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count)
+                if ($items.Count -lt $t.Count) { $items = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count) }
+                if ($items.Count -lt $t.Count) { Write-Warning "read $($items.Count) of the $($t.Count) items of 【$($t.Head)】 of 入力不備チェック" }
+                $r.($t.Name) = $items
+            } catch { Write-Warning "could not read the items of 【$($t.Head)】 of 入力不備チェック: $_" }
         }
     } catch {
         Write-Warning "could not read the items of 入力不備チェック: $_"
