@@ -749,6 +749,7 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
     $turns = @{}      # message window -> turns seen (its text can come a moment after it)
     $quiet = $null    # since when the main window takes input with nothing else shown
     $shown = $true
+    $grace = $false   # once: 3 s more at the deadline when the dialog took OK
     # Cancels the dialog while it is shown, once it takes input again (a message just
     # closed above it; up to 2 s, never under another modal window), then throws
     # (after it hid, OK was taken).
@@ -760,6 +761,8 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
                 -not [HomesKZ.Native]::IsWindowEnabled($Dialog.Hwnd) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
             if ([HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowEnabled($Dialog.Hwnd)) {
                 try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" }
+            } elseif ([HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)) {
+                $Message += " ('$($Dialog.Title)' is left open under another window)"
             }
         }
         $after = if ($shown) { '' } else { " (after '$($Dialog.Title)' took OK: the change may have been made)" }
@@ -781,8 +784,9 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
             $old = $before -contains $w.Hwnd
             # A notice is closed with OK, under any title: a pure one (a result reset or a
             # repeat, with only OK; also one from before OK), or a new one with one of $Notes.
-            $pure = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK' -and
-                (@($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0 -or
+            # An option note under 「ホームズ君構造EX」 with only OK is one too (as Enter-HkzCalcScreen).
+            $pure = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK' -and (($w.Title -ceq 'ホームズ君構造EX' -and -not $old) -or
+                @($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0 -or
                 @($script:ResetNotices | Where-Object { $text.Contains($_) }).Count -gt 0)
             if ($pure -or (-not $old -and $buttons -ccontains 'OK' -and @($notes | Where-Object { $text.Contains($_) }).Count -gt 0)) {
                 $busy = $true
@@ -798,7 +802,7 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
             # buttons of a message box; one can come under the main window's title).
             $answer = @($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ', 'いいえ(&N)') -ccontains $_ }).Count -gt 0
             $box = [HomesKZ.Native]::Cls($w.Hwnd) -ceq '#32770' -and $text -and
-                @($children | Where-Object { $_.Class -ceq 'msctls_progress32' }).Count -eq 0 -and
+                @($children | Where-Object { $_.Class -like '*msctls_progress32*' }).Count -eq 0 -and
                 @($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ', 'いいえ(&N)', 'はい', 'はい(&Y)') -cnotcontains $_ }).Count -eq 0
             if (-not $answer -or -not ($box -or $w.Title -ceq 'ホームズ君「構造EX」' -or $w.Title -ceq 'ホームズ君')) { continue }
             $message = [pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title; ProcessId = $Dialog.ProcessId; Text = $text }
@@ -819,6 +823,9 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
         if ($late) {
             # Taken and quiet at the deadline (the 1 s of quiet did not fit): done.
             if (-not $shown -and $enabled -and -not $busy) { return }
+            # Taken, and a notice was just answered or the main window was enabled late:
+            # once, 3 s more.
+            if (-not $shown -and -not $grace) { $grace = $true; $deadline = [DateTime]::UtcNow.AddSeconds(3); continue }
             $open = $seen -join '; '
             $was = if ($shown) { "'$($Dialog.Title)' did not close" } else { 'the main window of HomesKZ2 did not take input again' }
             & $fail "$was within $TimeoutSeconds s after OK$(if ($open) { " (open: $open)" })"
