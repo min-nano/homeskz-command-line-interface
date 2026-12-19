@@ -80,6 +80,11 @@ function Get-HkzChild([IntPtr]$Hwnd) {
 function Test-HkzLabel($Child) { return ($Child.Visible -and $Child.Class -like '*STATIC*' -and $Child.Text) }
 function Test-HkzButton($Child) { return ($Child.Visible -and $Child.Class -like '*BUTTON*') }
 
+# Whether the text $Text of a message contains $Key, white space ignored on
+# both (HomesKZ2 breaks lines of a message anywhere, such as 「…必要壁量の
+# 1/2を下回っています。」 of Ver.5.20).
+function Test-HkzTextHas([string]$Text, [string]$Key) { return ($Text -replace '\s', '').Contains(($Key -replace '\s', '')) }
+
 # Waits until a HomesKZ2 window appears whose title contains $Title and, if
 # given, that shows a label starting with $Label (a message box puts its whole
 # message in one label). Returns the window; throws after the timeout, naming
@@ -106,14 +111,14 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
                 $text = (@($kids | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ') -replace '\s+', ' '
                 $buttons = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
                 foreach ($t in $Answer.Keys) {
-                    if ($text.Contains($t) -and $buttons -ccontains $Answer[$t]) {
+                    if ((Test-HkzTextHas $text $t) -and $buttons -ccontains $Answer[$t]) {
                         Write-Verbose "$($text.Trim()) -> $($Answer[$t])"
                         try { $null = Invoke-HkzButton $w $Answer[$t] } catch { Write-Verbose "could not answer: $_" }
                         break
                     }
                 }
                 foreach ($t in $Decline.Keys) {
-                    if ($text.Contains($t) -and $buttons -ccontains $Decline[$t]) {
+                    if ((Test-HkzTextHas $text $t) -and $buttons -ccontains $Decline[$t]) {
                         Write-Verbose "$($text.Trim()) -> $($Decline[$t])"
                         $pressed = $true
                         try { $null = Invoke-HkzButton $w $Decline[$t] } catch { Write-Verbose "could not answer: $_"; $pressed = $false }
@@ -131,7 +136,7 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
                 if (@($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ(&N)', 'いいえ') -ccontains $_ }).Count -eq 0) { continue }
                 # One that the loop above answers (its button is there).
                 $all = $Answer.Clone(); foreach ($k in $Decline.Keys) { $all[$k] = $Decline[$k] }
-                if (@($all.Keys | Where-Object { $flat.Contains($_) -and $buttons -ccontains $all[$_] }).Count -gt 0) { continue }
+                if (@($all.Keys | Where-Object { (Test-HkzTextHas $flat $_) -and $buttons -ccontains $all[$_] }).Count -gt 0) { continue }
                 $key = [string]$m.Hwnd
                 $now[$key] = 1 + $(if ($seen.ContainsKey($key)) { $seen[$key] } else { 0 })
                 if ($now[$key] -ge 4) {   # 4 turns of 0.5 s: its text is whole
@@ -609,7 +614,7 @@ function Enter-HkzMenuScreen($Main, [int]$TimeoutSeconds) {
 # start of its text: 「判定方法」 of 壁の配置, 「検討方法」 of 柱の小径), and the
 # window of the judgement that ［判定］ opens.
 # Messages HomesKZ2 may show before 「印刷選択」, and the button that goes on printing
-# (the keys are parts of their text, white space folded).
+# (the keys are parts of their text, white space ignored: Test-HkzTextHas).
 $script:ReportNotices = @{
     '設計者情報が未設定です。' = 'いいえ(&N)'
     '認定番号は表記されません。' = 'OK'
@@ -622,12 +627,13 @@ $script:ReportNotices = @{
 $script:WallNotice = '必要壁量の1/2を下回っています'
 
 # If the message $Message (of Get-HkzMessage) contains a key of $Answer (white
-# space folded) and has its button, presses it and returns the text; else $null.
+# space ignored, Test-HkzTextHas) and has its button, presses it and returns
+# the text; else $null.
 function Resolve-HkzNotice($Message, [hashtable]$Answer) {
     $flat = $Message.Text -replace '\s+', ' '
     $buttons = @(Get-HkzChild $Message.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
     foreach ($k in $Answer.Keys) {
-        if ($flat.Contains($k) -and $buttons -ccontains $Answer[$k]) {
+        if ((Test-HkzTextHas $flat $k) -and $buttons -ccontains $Answer[$k]) {
             Write-Verbose "$($Message.Text) -> $($Answer[$k])"
             try { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $Message.Hwnd; Title = $Message.Title }) $Answer[$k] }
             catch { Write-Verbose "could not answer: $_"; return $null }
@@ -1610,11 +1616,19 @@ function Invoke-HkzCalc {
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $calc
         $null = Invoke-HkzButton $main '判定'
-        $table = Wait-HkzWindow -Title $calc.Table -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds
+        # The notice of 1/2 (#12) comes before the table, which opens only
+        # after its OK (Ver.5.20, 実機確認 PR 44), and can come again on top
+        # of the table: answered while waiting for the table and 1.5 s after.
+        $wall = @{ $script:WallNotice = 'OK' }
+        $notices = @()
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        while ([DateTime]::UtcNow -lt $deadline -and @(Get-HkzTopWindow -Title $calc.Table -ProcessId $main.ProcessId).Count -eq 0) {
+            foreach ($m in @(Get-HkzMessage $main.ProcessId)) { $t = Resolve-HkzNotice $m $wall; if ($null -ne $t) { $notices += $t } }
+            Start-Sleep -Milliseconds 250
+        }
+        $table = Wait-HkzWindow -Title $calc.Table -ProcessId $main.ProcessId -TimeoutSeconds ([Math]::Max(1, [int]($deadline - [DateTime]::UtcNow).TotalSeconds))
         $title = $table.Title
-        # The notice of 1/2 comes with the table, on top of it (#12): OK first,
-        # else ［閉じる］ of the table waits behind it.
-        $notices = @(Close-HkzNotice $main.ProcessId @{ $script:WallNotice = 'OK' } 1500)
+        $notices += @(Close-HkzNotice $main.ProcessId $wall 1500)
         # 「柱の小径判定表」 names the method it judged by (「検討方法：③ 柱の負担面積 …」).
         $method = @(Get-HkzChild $table.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.StartsWith('検討方法：', [StringComparison]::Ordinal) })
         if ($calc.Radio -and $method.Count -gt 0 -and -not $method[0].Text.Contains($calc.Radio)) {
@@ -2734,7 +2748,7 @@ function Export-HkzBeamReport {
                 if ($msg.Count -gt 0) {
                     $flat = $msg[0].Text -replace '\s+', ' '
                     $buttons = @(Get-HkzChild $msg[0].Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
-                    $known = @($script:ReportNotices.Keys | Where-Object { $flat.Contains($_) -and $buttons -ccontains $script:ReportNotices[$_] })
+                    $known = @($script:ReportNotices.Keys | Where-Object { (Test-HkzTextHas $flat $_) -and $buttons -ccontains $script:ReportNotices[$_] })
                     if ($known.Count -gt 0) {
                         $press = $script:ReportNotices[$known[0]]
                         Write-Verbose "$($msg[0].Text) -> $press"
