@@ -725,24 +725,32 @@ function Open-HkzInputDialog([int]$ProcessId, [string]$Screen, [string]$Button, 
     return @($dialog, $main)
 }
 
-# Presses OK of an input dialog and waits until it has closed. A message whose
-# text contains one of $Notes is closed with OK and the wait goes on; any
-# other message is closed and thrown (the dialog is then cancelled with the
-# button $Cancel).
+# Presses OK of an input dialog and waits until it has closed and the main
+# window takes input again. A message whose text contains one of $Notes is
+# closed with OK and the wait goes on; any other message is closed and thrown
+# (the dialog, if still shown, is then cancelled with the button $Cancel).
+# The dialog hides before HomesKZ2 has finished with it: a notice such as
+# 「構造計算結果がリセットされました。」 can come after, while the main window
+# is still disabled, and a press on the main window then makes HomesKZ2 fail
+# (「既にモーダルに表示されているフォームは…」, Ver.5.20 with 「建物概要」).
 function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [string]$Cancel = 'キャンセル') {
     $null = Invoke-HkzButton $Dialog 'OK'
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $main = $null
     while ($true) {
         if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "'$($Dialog.Title)' did not close within $TimeoutSeconds s") }
         Start-Sleep -Milliseconds 300
+        $shown = [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)
         foreach ($m in @(Get-HkzMessage $Dialog.ProcessId)) {
             $w = [pscustomobject]@{ Hwnd = $m.Hwnd; Title = $m.Title }
             if (@($Notes | Where-Object { $_ -and $m.Text.Contains($_) }).Count -gt 0) { $null = Invoke-HkzButton $w 'OK'; continue }
             Close-HkzMessage $m
-            if ([HomesKZ.Native]::IsWindow($Dialog.Hwnd)) { try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" } }
+            if ($shown) { try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" } }
             throw (New-HkzError "HomesKZ2 says: $($m.Text)")
         }
-        if (-not [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -or -not [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)) { return }
+        if ($shown) { continue }
+        if ($null -eq $main) { $main = Get-HkzMainWindow $Dialog.ProcessId }
+        if ([HomesKZ.Native]::IsWindowEnabled($main.Hwnd)) { return }
     }
 }
 
