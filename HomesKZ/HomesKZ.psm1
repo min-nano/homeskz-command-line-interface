@@ -907,13 +907,19 @@ function ConvertFrom-HkzCellText([string]$Text) {
 function Read-HkzGridCell([IntPtr]$Grid) {
     for ($try = 0; $try -lt 2; $try++) {
         $null = [HomesKZ.Native]::SetClipboardText('')
-        # Only text put there after the copy (not left from the cell before).
+        # Only what is put there after the copy (not left from the cell before);
+        # an empty cell may put nothing, or empty text.
         $seq = [HomesKZ.Native]::ClipSeq()
+        $script:CellClipSeq = $seq
         if (-not [HomesKZ.Native]::SendCopy($Grid, 2000)) { throw (New-HkzError 'could not copy a cell of the table (joining its input, or the keys, failed)') }
         $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
         while ([DateTime]::UtcNow -lt $deadline) {
-            $t = if ([HomesKZ.Native]::ClipSeq() -ne $seq) { [HomesKZ.Native]::ClipboardText() } else { $null }
-            if ($t) { $script:CellClipSeq = [HomesKZ.Native]::ClipSeq(); return (ConvertFrom-HkzCellText $t) }
+            $now = [HomesKZ.Native]::ClipSeq()
+            if ($now -ne $seq) {
+                $t = [HomesKZ.Native]::ClipboardText()
+                $script:CellClipSeq = [HomesKZ.Native]::ClipSeq()
+                return $(if ($t) { ConvertFrom-HkzCellText $t } else { '' })
+            }
             Start-Sleep -Milliseconds 100
         }
     }
@@ -1002,10 +1008,11 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     if ($Errors -le 0 -and $Cautions -le 0) { return $r }
     # The cells are read through the clipboard: only when what is there now
     # (text, or nothing) can be put back.
-    $script:CellClipSeq = $null
     $only = [HomesKZ.Native]::ClipOnlyText()
     $saved = if ($only -eq 1) { [HomesKZ.Native]::ClipboardText() } else { $null }
+    $script:CellClipSeq = [HomesKZ.Native]::ClipSeq()   # each change of this module's own is recorded
     if ($null -eq $saved) {
+        [HomesKZ.Native]::ReleaseClipOwner()
         Write-Warning "the items of 入力不備チェック were not read: the clipboard $(if ($only -eq 0) { 'holds something other than text, which could not be put back' } else { 'could not be opened' })"
         return $r
     }
@@ -1023,8 +1030,9 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     } finally {
         # Not over something copied by someone else meanwhile (the clipboard
         # changed after the last cell was read).
-        if ($null -ne $script:CellClipSeq -and [HomesKZ.Native]::ClipSeq() -ne $script:CellClipSeq) { Write-Warning 'the clipboard was changed during the read: the text before it is not put back' }
-        elseif ($null -ne $saved -and -not [HomesKZ.Native]::SetClipboardText($saved)) { Write-Warning 'could not put the text back on the clipboard' }
+        if ([HomesKZ.Native]::ClipSeq() -ne $script:CellClipSeq) { Write-Warning 'the clipboard was changed during the read: the text before it is not put back' }
+        elseif (-not [HomesKZ.Native]::SetClipboardText($saved)) { Write-Warning 'could not put the text back on the clipboard' }
+        [HomesKZ.Native]::ReleaseClipOwner()
     }
     return $r
 }

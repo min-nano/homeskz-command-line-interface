@@ -338,8 +338,9 @@ public static class Native {
             SendMessageTimeout(h, 0x0101, (IntPtr)0x43, null, 0x0002, (uint)ms, out r);                          // WM_KEYUP
             SendMessageTimeout(h, 0x0101, (IntPtr)0x11, null, 0x0002, (uint)ms, out r);
             if (!ok) return false;
-            Idle(h, ms);
         } finally {
+            // The keys handled (also after a timeout: they may still be queued) before Ctrl is let go.
+            Idle(h, ms);
             SetKeyboardState(old);
             AttachThreadInput(me, target, false);
         }
@@ -356,6 +357,10 @@ public static class Native {
     [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr mem);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(int exStyle, string cls, string name, int style, int x, int y, int w, int hgt, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
     static IntPtr clipOwner = IntPtr.Zero;
+    [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr h);
+    // Destroys the owner window of the clipboard (this thread does not answer
+    // its messages; the text put there stays).
+    public static void ReleaseClipOwner() { if (clipOwner != IntPtr.Zero) { DestroyWindow(clipOwner); clipOwner = IntPtr.Zero; } }
     // The clipboard opened with an owner: a message-only window of this
     // process (with no owner, EmptyClipboard makes SetClipboardData fail).
     static bool OpenClip() {
