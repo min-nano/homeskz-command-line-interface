@@ -130,10 +130,10 @@ if ($opened) {
     $null = Invoke-Step 'Export-HkzBeamReport' { Export-HkzBeamReport -Path (Join-Path $OutDir 'beam.pdf') -Force }
     $null = Invoke-Step 'Invoke-HkzAllowableStressCalc' { Invoke-HkzAllowableStressCalc }
     $null = Invoke-Step 'Export-HkzAllowableStressReport' { Export-HkzAllowableStressReport -Path (Join-Path $OutDir 'stress.pdf') -Force }
-    # 耐震等級 resets the result of 許容応力度計算: after its report.
+    $null = Invoke-Step 'Export-HkzIfc' { Export-HkzIfc -Path (Join-Path $OutDir 'model.ifc') -Force }
+    # 耐震等級 resets the result of 許容応力度計算: after its report and the IFC.
     $null = Invoke-Step 'Invoke-HkzCalc 耐震等級' { Invoke-HkzCalc -Calculation 耐震等級 }
     $null = Invoke-Step 'Export-HkzReport 耐震等級' { Export-HkzReport -Calculation 耐震等級 -Path (Join-Path $OutDir 'seismic.pdf') -Force -TimeoutSeconds 600 }
-    $null = Invoke-Step 'Export-HkzIfc' { Export-HkzIfc -Path (Join-Path $OutDir 'model.ifc') -Force }
     $null = Invoke-Step 'Save-HkzProject' { Save-HkzProject }
     $null = Invoke-Step 'Save-HkzProject -Path' { Save-HkzProject -Path (Join-Path (Split-Path -Parent $Project) 'hkz-e2e-save.HK5') -Force }
     $imported = Invoke-Step 'Import-HkzIfc' { Import-HkzIfc -Path (& $fixture 'box.ifc') }
