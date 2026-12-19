@@ -949,7 +949,11 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
             $pure = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK' -and
                 (@($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0 -or
                 @($script:ResetNotices | Where-Object { $text.Contains($_) }).Count -gt 0)
-            if ($pure -or (-not $old -and $buttons -ccontains 'OK' -and @($notes | Where-Object { $text.Contains($_) }).Count -gt 0)) {
+            # One of $Notes: a new message with OK, or one from before OK with only OK (the
+            # caution of 基礎梁 緊結 can come before OK, Ver.5.20).
+            $noted = @($notes | Where-Object { $text.Contains($_) }).Count -gt 0
+            $okOnly = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK'
+            if ($pure -or ($noted -and $(if ($old) { $okOnly } else { $buttons -ccontains 'OK' }))) {
                 $busy = $true
                 if ($answered.ContainsKey($w.Hwnd) -and ([DateTime]::UtcNow - $answered[$w.Hwnd]).TotalSeconds -lt 2) { continue }
                 $presses[$w.Hwnd] = 1 + $(if ($presses.ContainsKey($w.Hwnd)) { $presses[$w.Hwnd] } else { 0 })
