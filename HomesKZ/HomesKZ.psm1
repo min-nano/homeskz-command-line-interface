@@ -24,6 +24,7 @@ $script:ActionWaitMs = 2000
 $script:FindWaitMs = 5000
 $script:DefaultExe = 'C:\HomesKZ\HomesKZ2.exe'
 $script:CellClipSeq = $null   # the clipboard's number after the last cell of a table was read (Read-HkzGridCell)
+$script:CellCopyLate = $false # the last copy of a cell did not come in time
 
 # ================================================================ internal
 
@@ -917,12 +918,15 @@ function Read-HkzGridCell([IntPtr]$Grid) {
             $now = [HomesKZ.Native]::ClipSeq()
             if ($now -ne $seq) {
                 $t = [HomesKZ.Native]::ClipboardText()
+                if ($null -eq $t) { Start-Sleep -Milliseconds 100; continue }   # not opened (held by another app): again
                 $script:CellClipSeq = [HomesKZ.Native]::ClipSeq()
+                $script:CellCopyLate = $false
                 return $(if ($t) { ConvertFrom-HkzCellText $t } else { '' })
             }
             Start-Sleep -Milliseconds 100
         }
     }
+    $script:CellCopyLate = $true   # its copy may still come
     return ''
 }
 
@@ -970,14 +974,14 @@ function Read-HkzCheckTable([IntPtr]$Grid, [int]$Count) {
             # The heading: a text that is not a number (an empty read is read again).
             $first = Read-HkzGridCell $Grid
             for ($again = 0; $again -lt 2 -and -not $first; $again++) { Start-Sleep -Milliseconds 200; $first = Read-HkzGridCell $Grid }
-            if ($first -and $first -notmatch '^\d+$') { Send-HkzGridKey $Grid 0x28 }
+            if ($first -and $first -notmatch '^[0-9]+$') { Send-HkzGridKey $Grid 0x28 }
         }
         $cells = & $readRow
         for ($again = 0; $again -lt 3 -and $null -ne $last -and ($cells -join "`t") -ceq ($last -join "`t"); $again++) {
             Start-Sleep -Milliseconds 200
             $cells = & $readRow
         }
-        if ($cells[0] -notmatch '^\d+$' -or ($null -ne $last -and ($cells -join "`t") -ceq ($last -join "`t"))) { Write-Verbose "row $($r + 1): '$($cells[0])' is not a new row; stopped"; break }
+        if ($cells[0] -notmatch '^[0-9]+$' -or ($null -ne $last -and ($cells -join "`t") -ceq ($last -join "`t"))) { Write-Verbose "row $($r + 1): '$($cells[0])' is not a new row; stopped"; break }
         $last = $cells
         # 問題箇所 is two columns (the second may repeat the first or be empty).
         $place = @($cells[2], $cells[3] | ForEach-Object { Format-HkzCellLine $_ } | Where-Object { $_ } | Select-Object -Unique)
@@ -1011,6 +1015,7 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     $only = [HomesKZ.Native]::ClipOnlyText()
     $saved = if ($only -eq 1) { [HomesKZ.Native]::ClipboardText() } else { $null }
     $script:CellClipSeq = [HomesKZ.Native]::ClipSeq()   # each change of this module's own is recorded
+    $script:CellCopyLate = $false
     if ($null -eq $saved) {
         [HomesKZ.Native]::ReleaseClipOwner()
         Write-Warning "the items of 入力不備チェック were not read: the clipboard $(if ($only -eq 0) { 'holds something other than text, which could not be put back' } else { 'could not be opened' })"
@@ -1030,7 +1035,8 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     } finally {
         # Not over something copied by someone else meanwhile (the clipboard
         # changed after the last cell was read).
-        if ([HomesKZ.Native]::ClipSeq() -ne $script:CellClipSeq) { Write-Warning 'the clipboard was changed during the read: the text before it is not put back' }
+        # A copy that came late is this module's own: put back over it.
+        if (-not $script:CellCopyLate -and [HomesKZ.Native]::ClipSeq() -ne $script:CellClipSeq) { Write-Warning 'the clipboard was changed during the read: the text before it is not put back' }
         elseif (-not [HomesKZ.Native]::SetClipboardText($saved)) { Write-Warning 'could not put the text back on the clipboard' }
         [HomesKZ.Native]::ReleaseClipOwner()
     }

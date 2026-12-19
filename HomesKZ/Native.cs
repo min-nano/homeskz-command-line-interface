@@ -358,8 +358,9 @@ public static class Native {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(int exStyle, string cls, string name, int style, int x, int y, int w, int hgt, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
     static IntPtr clipOwner = IntPtr.Zero;
     [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr h);
-    // Destroys the owner window of the clipboard (this thread does not answer
-    // its messages; the text put there stays).
+    // Destroys the owner window of the clipboard, after each use (this thread
+    // does not answer its messages, which another app's EmptyClipboard would
+    // wait for; the text put there stays).
     public static void ReleaseClipOwner() { if (clipOwner != IntPtr.Zero) { DestroyWindow(clipOwner); clipOwner = IntPtr.Zero; } }
     // The clipboard opened with an owner: a message-only window of this
     // process (with no owner, EmptyClipboard makes SetClipboardData fail).
@@ -384,7 +385,7 @@ public static class Native {
             }
             if (other || (registered && !text)) return 0;
             return 1;
-        } finally { CloseClipboard(); }
+        } finally { CloseClipboard(); ReleaseClipOwner(); }
     }
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
     // The number that changes with each change of the clipboard.
@@ -399,7 +400,7 @@ public static class Native {
             IntPtr p = GlobalLock(m);
             if (p == IntPtr.Zero) return "";
             try { return Marshal.PtrToStringUni(p) ?? ""; } finally { GlobalUnlock(m); }
-        } finally { CloseClipboard(); }
+        } finally { CloseClipboard(); ReleaseClipOwner(); }
     }
     // Puts the text on the clipboard (empties it for null or ""). False if the
     // clipboard could not be opened.
@@ -417,7 +418,7 @@ public static class Native {
             GlobalUnlock(m);
             if (SetClipboardData(13, m) == IntPtr.Zero) { GlobalFree(m); return false; }
             return true;
-        } finally { CloseClipboard(); }
+        } finally { CloseClipboard(); ReleaseClipOwner(); }
     }
     // A turn of the mouse wheel on one window (WM_MOUSEWHEEL posted to it):
     // delta 120 per notch, negative to scroll down; the point is in screen coordinates.
