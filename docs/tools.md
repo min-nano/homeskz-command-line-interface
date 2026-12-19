@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `Open-HkzProject` | `-Path`: .HK5 の絶対パス、`-Exe`: HomesKZ2.exe（省略可）、`-TimeoutSeconds`（既定 120） | `ProcessId`・`Path`・`Title`（メインの窓のタイトル） |
 | `Import-HkzIfc` | `-Path`: .ifc の絶対パス、`-Storeys`: 階数 1〜3（既定 1）、`-Levels`: 高さごとの階の名前（既定は下記）、`-DiscardChanges`、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `Path`・`Title` |
-| `Invoke-HkzCalc` | `-Calculation`: `壁量計算`（既定）・`偏心率`・`四分割法`・`偏心率・四分割法`・`柱小径`、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `Calculation`（`建築基準法 壁量計算` など）・`Table`・`Title`・`Notices`（判定表と一緒に出て OK で閉じたお知らせの文） |
+| `Invoke-HkzCalc` | `-Calculation`: `壁量計算`（既定）・`偏心率`・`四分割法`・`偏心率・四分割法`・`柱小径`、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `Calculation`（`建築基準法 壁量計算` など）・`Table`・`Title`・`Notices`（判定表と一緒に出て OK で閉じたお知らせの文。空白・改行は 1 つの空白にまとめ、同じ文は 1 つ） |
 | `Export-HkzReport` | `-Path`: .pdf の絶対パス（フォルダは既存）、`-Calculation`: `壁量計算`（既定）・`偏心率`・`四分割法`・`偏心率・四分割法`・`柱小径`、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Path`・`Length` |
 | `Export-HkzPermitReport` | `-Path`: .pdf の絶対パス（フォルダは既存）、`-Include`: 出力する帳票の名前（省略すると画面の選択のまま）、`-AllowUnset`: 未設定の項目があっても出力する（下記）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Path`・`Length`・`Reports`（出力した帳票の名前） |
 | `Set-HkzLoadSetting` | `-DeadLoadPattern`: 部位 → 荷重パターン の hashtable、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `DeadLoadPattern` |
@@ -131,7 +131,7 @@ IFC に求められること:
 
 - 判定表は独自に描画されており、中身（「適合」など）を読めません。結果は `Export-HkzReport` の PDF で確認してください。計算結果の確認は操作する側の、計算内容の正しさはホームズ君の責任であり、このモジュールでは結果を読み取らず、検証もしません（[設計](design.md)）。
 - 柱の小径の画面の画像ボタンの 1 つ下（14,417、基準法の【基礎】）は、押すだけで許容応力度計算の結果をリセットします。このモジュールは押しません。
-- 壁量が NG で、いずれかの階・方向で必要壁量の 1/2 を下回るときは、「いずれかの階・方向で耐力壁の壁量が必要壁量の1/2を下回っています。…」（OK のみ）が出る（調査 27）。判定表はこれを閉じるまで開かない（Ver.5.20 の実機確認）ので、判定表を待つ間と開いた後 1.5 秒の間、OK で閉じ、その文を `Notices` に返す（#12。Ver.5.20 で確認: 2026-12-19、必要壁量の 1/2 を下回るようにした物件のコピーで、文が `Notices` に入り、続く `偏心率・四分割法` では出ないこと）。
+- 壁量が NG で、いずれかの階・方向で必要壁量の 1/2 を下回るときは、「いずれかの階・方向で耐力壁の壁量が必要壁量の1/2を下回っています。…」（OK のみ）が出る（調査 27）。判定表はこれを閉じるまで開かない（Ver.5.20 の実機確認）ので、判定表を待つ間と開いた後 1.5 秒の間、判定表を閉じた後 1 秒の間、OK で閉じ、その文を `Notices` に返す。判定表を待つ間に他のメッセージが出たら閉じて例外（#12。Ver.5.20 で確認: 2026-12-19、必要壁量の 1/2 を下回るようにした物件のコピーで、文が `Notices` に入り、続く `偏心率・四分割法` では出ないこと）。
 - 条件が足りないと、HomesKZ2 のメッセージを例外にします。たとえば IFC から読み込んだだけのデータでは「壁量計算や柱の小径判定のための条件が未設定です。建物概要の「必要壁量・柱の小径算定」で設定を行ってください。」となります。
 
 ## `Export-HkzReport`
