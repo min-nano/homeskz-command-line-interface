@@ -4171,7 +4171,10 @@ function Add-HkzBoardWall {
         $from = Get-HkzPlanPoint $view $FromX $FromY
         $to = Get-HkzPlanPoint $view $ToX $ToY
         $side = Get-HkzPlanPoint $view $midX $midY (Get-HkzFaceShift $view $Face)
-        $base = Get-HkzPlanImage $view   # to see after the input that the drawing changed
+        # To see after the input that the drawing changed; the mouse at the side
+        # point first, where it rests after the check by the right-click.
+        [HomesKZ.Native]::PostMove($view.Hwnd, $side[0], $side[1])
+        $base = Get-HkzPlanImage $view
         $null = Invoke-HkzButton $main '壁材種'
         $w = Wait-HkzExactWindow '壁材種' $procId $TimeoutSeconds
         try {
@@ -4196,11 +4199,20 @@ function Add-HkzBoardWall {
                 $null = [HomesKZ.Native]::Idle($table.Hwnd, 5000)
                 $tj = Get-HkzStableImage $table.Hwnd
                 if ($null -eq $ti -or $null -eq $tj) { throw (New-HkzError "cannot read the image of the table of 壁材種 ($([HomesKZ.Native]::LastImageError))") }
-                if ([HomesKZ.Native]::ImageDiff($ti, $tj) -eq 0) { throw (New-Object System.ArgumentException "the table of 壁材種 ends before row $Row can be scrolled to (rows near its end cannot be chosen by number)") }
+                # Moved by exactly RowsPerNotch rows: else (at its end) the row worked out would be another.
+                if (-not [HomesKZ.Native]::ShiftedUp($ti, $tj, [HomesKZ.Native]::ClientWidth($table.Hwnd), $t.Head, $t.Row * $t.RowsPerNotch)) {
+                    throw (New-Object System.ArgumentException "the table of 壁材種 did not move by $($t.RowsPerNotch) rows a notch before row $Row (its end: rows near the end cannot be chosen by number)")
+                }
             }
             if (-not [HomesKZ.Native]::Idle($table.Hwnd, 5000)) { throw (New-HkzError 'the table of 壁材種 does not answer') }
             Start-Sleep -Milliseconds 300
             $k = $Row - $notches * $t.RowsPerNotch
+            # A row with nothing drawn in it is past the last one.
+            $timg = Get-HkzStableImage $table.Hwnd
+            if ($null -eq $timg) { throw (New-HkzError "cannot read the image of the table of 壁材種 ($([HomesKZ.Native]::LastImageError))") }
+            if ([HomesKZ.Native]::BandPlain($timg, [HomesKZ.Native]::ClientWidth($table.Hwnd), $t.Head + $t.Row * ($k - 1) + 2, $t.Head + $t.Row * $k - 2)) {
+                throw (New-Object System.ArgumentException "no row $Row in the table of 壁材種 (it is empty there)")
+            }
             [HomesKZ.Native]::PostClick($table.Hwnd, 60, $t.Head + $t.Row * ($k - 1) + [int]($t.Row / 2))
             $null = [HomesKZ.Native]::Idle($table.Hwnd, 5000)
             Start-Sleep -Milliseconds 300
@@ -4244,6 +4256,7 @@ function Invoke-HkzOpeningEdit([int]$ProcessId, [int]$Storey, [string]$Button, [
     $p2 = Get-HkzPlanPoint $view $ToX $ToY
     # The drawing before anything, to compare with after the input has ended
     # (the highlight of a pick, or a mode, is then gone).
+    [HomesKZ.Native]::PostMove($view.Hwnd, $p2[0], $p2[1])   # where the mouse rests after
     $base = Get-HkzPlanImage $view
     Invoke-HkzOpeningButton $main $Button
     try {
@@ -4462,6 +4475,7 @@ function Add-HkzDimensionPoint {
             Start-Sleep -Milliseconds 300
             $st = [HomesKZ.Native]::AccState($radio.Hwnd)
             if ($st -ge 0 -and ($st -band 0x10) -eq 0) { throw (New-HkzError "'分割点追加（数値入力）' is not on after it was pressed") }
+            [HomesKZ.Native]::PostMove($view.Hwnd, $point[0], $point[1])   # the hover in the image before too
             $a = Get-HkzPlanImage $view
             Send-HkzPlanClick $view $point
             $deadline = [DateTime]::UtcNow.AddSeconds(5)
@@ -4469,7 +4483,11 @@ function Add-HkzDimensionPoint {
                 Start-Sleep -Milliseconds 200
                 $posDialog = & $find
                 $m = @(Get-HkzMessage $procId)
-                if (-not $posDialog -and $m.Count -gt 0) { Close-HkzMessage $m[0]; throw (New-HkzError "HomesKZ2 says: $($m[0].Text)") }
+                if (-not $posDialog -and $m.Count -gt 0) {
+                    # A notice of what was reset: OK, and wait on.
+                    if (@($script:EditNotices | Where-Object { $m[0].Text.Contains($_) }).Count -gt 0) { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $m[0].Hwnd; Title = $m[0].Title }) 'OK'; continue }
+                    Close-HkzMessage $m[0]; throw (New-HkzError "HomesKZ2 says: $($m[0].Text)")
+                }
                 if (-not $posDialog -and [DateTime]::UtcNow -gt $deadline) {
                     if (-not [HomesKZ.Native]::Idle($view.Hwnd, $TimeoutSeconds * 1000)) { throw (New-HkzError 'HomesKZ2 does not answer after the click') }
                     Start-Sleep -Milliseconds 500
@@ -4485,12 +4503,14 @@ function Add-HkzDimensionPoint {
             Set-HkzEditText $box[0].Hwnd ([string]$Distance) '寸法線の位置（mm）'
             Close-HkzInputDialog $posDialog $script:EditNotices $TimeoutSeconds
             Complete-HkzEdit $procId
-            $changed = Compare-HkzPlanImage $a (Get-HkzPlanImage $view)
+            $changed = 0
         } finally {
             if (-not $posDialog) { Start-Sleep -Milliseconds 300; $posDialog = & $find }
             if ($posDialog -and [HomesKZ.Native]::IsWindowVisible($posDialog.Hwnd)) { Stop-HkzInputDialog $posDialog }
             if ([HomesKZ.Native]::IsWindow($w.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($w.Hwnd)) { try { Close-HkzWindow $w } catch { Write-Verbose "could not close '寸法線': $_" } }
         }
+        # After 「寸法線」 is closed (the input ended).
+        $changed = Compare-HkzPlanImage $a (Get-HkzPlanImage $view)
         Write-Verbose "pixels changed: $changed"
         if ($changed -eq 0) { throw (New-HkzError "the dimension line at grid ($GridX, $GridY) did not change after OK") }
         [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Distance = $Distance; Direction = $Direction }
