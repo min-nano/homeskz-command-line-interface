@@ -1848,21 +1848,28 @@ function Get-HkzPaperComboSet($Window, [string]$Group) {
     $kids = @(Get-HkzChild $Window.Hwnd)
     $g = @($kids | Where-Object { $_.Visible -and $_.Text -and $_.Text.Trim() -ceq $Group })
     if ($g.Count -eq 0) { return $null }
-    $top = $g[0].Rect[1]
-    $bottom = $top + [Math]::Max($g[0].Rect[3], 80)
-    foreach ($other in @($kids | Where-Object { $_.Visible -and $_.Text -and $_.Text.Trim() -match '^\S+の用紙設定$' -and $_.Rect[1] -gt $top + 4 })) {
-        $bottom = [Math]::Min($bottom, $other.Rect[1])
+    if ($g.Count -gt 1) { throw (New-HkzError "more than one heading '$Group' in '$($Window.Title)'") }
+    $h = $g[0]
+    $top = $h.Rect[1]
+    # A group box (class BUTTON) bounds its own; a label: down to the next heading (or 80 px).
+    $isBox = $h.Class -like '*BUTTON*' -and $h.Rect[3] -gt 30
+    $bottom = if ($isBox) { $top + $h.Rect[3] } else { $top + [Math]::Max($h.Rect[3], 80) }
+    $left = $h.Rect[0] - 20
+    $right = if ($isBox) { $h.Rect[0] + $h.Rect[2] } else { [int]::MaxValue }
+    foreach ($other in @($kids | Where-Object { $_.Visible -and $_.Text -and $_.Hwnd -ne $h.Hwnd -and $_.Text.Trim() -match '^\S+の用紙設定$' })) {
+        if ($other.Rect[1] -gt $top + 4) { $bottom = [Math]::Min($bottom, $other.Rect[1]) }
+        elseif ($other.Rect[1] -ge $top - 4 -and $other.Rect[0] -gt $h.Rect[0] + 4) { $right = [Math]::Min($right, $other.Rect[0]) }   # beside it, to the right
     }
     $r = @{}
-    # Not left of the heading (a group beside it at the same height is another).
-    foreach ($c in @($kids | Where-Object { $_.Visible -and $_.Class -like '*COMBOBOX*' -and $_.Rect[1] -ge $top -and $_.Rect[1] -lt $bottom -and $_.Rect[0] -ge $g[0].Rect[0] - 20 })) {
+    $dup = @()
+    foreach ($c in @($kids | Where-Object { $_.Visible -and $_.Class -like '*COMBOBOX*' -and $_.Rect[1] -ge $top -and $_.Rect[1] -lt $bottom -and $_.Rect[0] -ge $left -and $_.Rect[0] -lt $right })) {
         $items = @([HomesKZ.Native]::ComboItems($c.Hwnd))
         $part = if ($items -ccontains 'A4') { 'Size' } elseif ($items -ccontains '自動') { 'Scale' } elseif (@($items | Where-Object { $_ -like '用紙*' }).Count -gt 0) { 'Layout' } else { $null }
         if (-not $part) { continue }
-        # Two of one part: which belongs to the group cannot be told.
-        if ($r.ContainsKey($part)) { throw (New-HkzError "more than one combo box of $part under '$Group'") }
-        $r[$part] = $c.Hwnd
+        if ($r.ContainsKey($part)) { $dup += $part } else { $r[$part] = $c.Hwnd }
     }
+    # Two of one part: which belongs to the group cannot be told (thrown by the caller for a part it sets).
+    $r.Duplicate = @($dup | Select-Object -Unique)
     return $r
 }
 
@@ -1881,6 +1888,7 @@ function Set-HkzComboItem([IntPtr]$Combo, [string]$Want, [string]$What) {
     }
     if ($i -lt 0) { throw (New-Object System.ArgumentException ("No {0} '{1}'. The items are: {2}" -f $What, $Want, ($items -join ', '))) }
     if ([HomesKZ.Native]::ComboCur($Combo) -ne $i) {
+        if (-not [HomesKZ.Native]::IsWindowEnabled($Combo)) { throw (New-Object System.ArgumentException "$What cannot be chosen now (HomesKZ2 has turned it off)") }
         if (-not [HomesKZ.Native]::ComboSelectWithin($Combo, $i, $script:ActionWaitMs * 2)) {
             # A message of HomesKZ2 holds it up: closed, and its text thrown.
             $m = @(Get-HkzMessage ([int][HomesKZ.Native]::Pid($Combo)))
@@ -1992,6 +2000,7 @@ function Export-HkzReport {
                 $combos = Get-HkzPaperComboSet $select $setting.Group
                 if ($null -eq $combos) { throw (New-Object System.ArgumentException "The reports of $($calc.Name) have no '$($setting.Group)'.") }
                 if (-not $combos.ContainsKey($setting.Part)) { throw (New-HkzError "no combo box of $($setting.What) in '$($setting.Group)'") }
+                if ($combos.Duplicate -contains $setting.Part) { throw (New-HkzError "more than one combo box of $($setting.What) in '$($setting.Group)'") }
                 Set-HkzComboItem $combos[$setting.Part] $setting.Value $setting.What
             }
         } catch {
