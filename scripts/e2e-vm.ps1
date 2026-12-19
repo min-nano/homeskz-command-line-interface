@@ -186,6 +186,8 @@ if ($opened) {
     $null = Invoke-Step 'Import-HkzIfc 2 storeys' { Import-HkzIfc -Path (& $fixture 'box2.ifc') -Storeys 2 -DiscardChanges }
     $null = Invoke-Step 'Import-HkzIfc 3 storeys' { Import-HkzIfc -Path (& $fixture 'box3.ifc') -Storeys 3 -DiscardChanges }
     $null = Invoke-Step 'Import-HkzIfc 3 storeys, many rows' { Import-HkzIfc -Path (& $fixture 'many3.ifc') -Storeys 3 -DiscardChanges -TimeoutSeconds 600 }
+    # Into the plan of the open (3-storey) data, which becomes 1 storey (#3).
+    $null = Invoke-Step 'Import-HkzIfc -IntoCurrentPlan' { Import-HkzIfc -Path (& $fixture 'box.ifc') -IntoCurrentPlan }
 }
 # Closing is checked even when a step failed, so that HomesKZ2 is not left running.
 if (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue) {
