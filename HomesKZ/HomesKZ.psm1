@@ -753,7 +753,7 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                 # (Ver.5.20, entering 耐震等級 after 許容応力度計算): only whether to show
                 # them; いいえ goes on to the screen.
                 $no = @($buttons | Where-Object { $_ -in @('いいえ(&N)', 'いいえ') })
-                if ($msg[0].Text.Contains('入力不備または注意事項があります。表示しますか') -and $no.Count -gt 0) {
+                if (($msg[0].Text -replace '\s+', '').Contains('入力不備または注意事項があります。表示しますか') -and $no.Count -gt 0) {
                     Write-Verbose "$($msg[0].Text) -> $($no[0])"
                     try { $null = Invoke-HkzButton $msg[0] $no[0] } catch { Write-Verbose "could not answer: $_" }
                     continue
@@ -3334,6 +3334,12 @@ function Close-HkzProject {
                     throw (New-HkzError "HomesKZ2 asks: $($m.Text) Save the data first (Save-HkzProject), or give -DiscardChanges.")
                 }
                 if ($m.Text.StartsWith('ホームズ君 構造EXを終了します', [StringComparison]::Ordinal)) { $null = Invoke-HkzButton $w 'はい(&Y)'; continue }
+                # 「基礎の構造計算について、入力不備または注意事項があります。表示しますか？」
+                # also comes on closing from the screen of 耐震等級 (Ver.5.20): いいえ.
+                if (($m.Text -replace '\s+', '').Contains('入力不備または注意事項があります。表示しますか')) {
+                    $no = @(Get-HkzChild $m.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -in @('いいえ(&N)', 'いいえ') })
+                    if ($no.Count -gt 0) { $null = Invoke-HkzPress $no[0].Hwnd; Write-Verbose "$($m.Text) -> いいえ"; continue }
+                }
                 Close-HkzMessage $m
                 throw (New-HkzError "HomesKZ2 says: $($m.Text)")
             }
