@@ -2657,22 +2657,23 @@ function Invoke-HkzBeamCalc {
                 if ($msg[0].Text.StartsWith('梁せい計算が終了しました。', [StringComparison]::Ordinal)) { break }
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
-            # 「手入力した梁せいが算定で求めた梁せいに満たない梁があります。…」 (only OK)
-            # comes right after (Ver.5.20, #32): a warning, closed (2 s).
-            # (One that comes later is closed by the next command, Clear-HkzStaleMessage.)
-            $until = [DateTime]::UtcNow.AddSeconds(2)
-            $warned = $false
-            while ([DateTime]::UtcNow -lt $until) {
-                Start-Sleep -Milliseconds 200
-                foreach ($m in @(Get-HkzMessage $procId | Where-Object { ($_.Text -replace '\s', '').StartsWith($script:ManualDepthNotice, [StringComparison]::Ordinal) })) {
-                    if (-not $warned) { Write-Warning ($m.Text -replace '\s+', ' '); $warned = $true }
-                    Close-HkzMessage $m
-                }
-            }
             $list = @(Get-HkzChild $calc.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq '検定結果一覧' })
             $counts = if ($list.Count -gt 0) { Read-HkzResultList $list[0].Hwnd $procId $TimeoutSeconds } else { $null }
         } finally {
             if ([HomesKZ.Native]::IsWindow($calc.Hwnd)) { try { Close-HkzWindow $calc } catch { Write-Verbose "could not close '梁せい計算': $_" } }
+        }
+        # 「手入力した梁せいが算定で求めた梁せいに満たない梁があります。…」 (only OK)
+        # comes about when the calculation ends (Ver.5.20, #32); looked for after
+        # 「梁せい計算」 is closed: a warning, closed (2 s).
+        # (One that comes later is closed by the next command, Clear-HkzStaleMessage.)
+        $until = [DateTime]::UtcNow.AddSeconds(2)
+        $warned = $false
+        while ([DateTime]::UtcNow -lt $until) {
+            Start-Sleep -Milliseconds 200
+            foreach ($m in @(Get-HkzMessage $procId | Where-Object { ($_.Text -replace '\s', '').StartsWith($script:ManualDepthNotice, [StringComparison]::Ordinal) })) {
+                if (-not $warned) { Write-Warning ($m.Text -replace '\s+', ' '); $warned = $true }
+                Close-HkzMessage $m
+            }
         }
         [pscustomobject]@{
             Total       = if ($counts) { $counts.Total } else { $null }
@@ -2813,7 +2814,7 @@ function Export-HkzBeamReport {
             # A part not yet whole (still being flushed) or not yet listed is
             # waited for, up to 60 s.
             $until = [DateTime]::UtcNow.AddSeconds(60)
-            $count = if (($result.Text -replace '\s', '') -match '(\d+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
+            $count = if (($result.Text -replace '\s', '') -match '([0-9]+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
             if ($result.Early) {
                 # The message came before <name>.pdf was whole: it may be an earlier
                 # output's shown again, while HomesKZ2 goes on to <name>_2.pdf. If a
@@ -2827,7 +2828,7 @@ function Export-HkzBeamReport {
                     $later = @(Get-HkzMessage $procId -IncludeRepeated | Where-Object { $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })
                     if ($later.Count -gt 0) {
                         Close-HkzMessage $later[0]
-                        $count = if (($later[0].Text -replace '\s', '') -match '(\d+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
+                        $count = if (($later[0].Text -replace '\s', '') -match '([0-9]+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
                         break
                     }
                 }
