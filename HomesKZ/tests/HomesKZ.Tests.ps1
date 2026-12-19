@@ -177,12 +177,25 @@ Describe 'input check of 許容応力度計算 (#21)' {
             [pscustomobject]@{ Number = 1; Text = '耐力壁・準耐力壁等が入力されていません。'; Place = '1階X方向／1階Y方向' }
             [pscustomobject]@{ Number = 5; Text = "火打構面の範囲が入力されていません。`r`n【柱・水平面】モード"; Place = '1階' }
             [pscustomobject]@{ Number = 10; Text = '屋根勾配が一致しません。'; Place = '' }
+            [pscustomobject]@{ Number = 12; Text = '梁が不足しています。'; Place = "2階床/1階`n小屋梁伏図" }
         )
         & $script:Module { param($i) Format-HkzCheckItem $i } $items | Should -Be @(
             '1 耐力壁・準耐力壁等が入力されていません。（1階X方向／1階Y方向）'
             '5 火打構面の範囲が入力されていません。 【柱・水平面】モード（1階）'
             '10 屋根勾配が一致しません。'
+            '12 梁が不足しています。（2階床/1階 小屋梁伏図）'
         )
+    }
+
+    It 'takes the two tables, not the frame around one' {
+        $kids = @(
+            [pscustomobject]@{ Hwnd = [IntPtr]10; Parent = [IntPtr]1; Visible = $true; Rect = @(10, 40, 712, 160) }
+            [pscustomobject]@{ Hwnd = [IntPtr]11; Parent = [IntPtr]1; Visible = $true; Rect = @(0, 230, 734, 170) }
+            [pscustomobject]@{ Hwnd = [IntPtr]12; Parent = [IntPtr]11; Visible = $true; Rect = @(10, 250, 712, 100) }
+            [pscustomobject]@{ Hwnd = [IntPtr]13; Parent = [IntPtr]1; Visible = $true; Rect = @(10, 420, 80, 24) }
+        )
+        $g = @(& $script:Module { param($k) Select-HkzCheckGrid $k } $kids)
+        @($g | ForEach-Object { [int64]$_.Hwnd }) | Should -Be @(10, 12)
     }
 
     It 'reads no table when there is no item' {
