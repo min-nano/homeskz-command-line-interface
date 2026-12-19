@@ -4513,7 +4513,6 @@ function Add-HkzDimensionPoint {
             if ($st -ge 0 -and ($st -band 0x10) -eq 0) { throw (New-HkzError "'分割点追加（数値入力）' is not on after it was pressed") }
             Send-HkzPlanClick $view $point
             $deadline = [DateTime]::UtcNow.AddSeconds(5)
-            $okPressed = 0
             while (-not $posDialog) {
                 Start-Sleep -Milliseconds 200
                 $posDialog = & $find
@@ -4521,10 +4520,8 @@ function Add-HkzDimensionPoint {
                     # A notice of what was reset (by its text, whatever its title): OK, and wait on.
                     $notices = @(foreach ($n in $script:EditNotices) { Find-HkzWindowWithText $procId $n })
                     if ($notices.Count -gt 0) {
-                        if ($okPressed -ge 3) { throw (New-HkzError "a notice of HomesKZ2 does not close: $($notices[0].Title)") }
-                        try { $null = Invoke-HkzButton $notices[0] 'OK' } catch { Write-Verbose "could not press OK: $_" }
-                        $okPressed++
-                        Start-Sleep -Milliseconds 500
+                        # OK on each (Complete-HkzEdit: each window at most 3 times, 2 s apart).
+                        Complete-HkzEdit $procId 500
                         $deadline = [DateTime]::UtcNow.AddSeconds(5)   # from the last notice
                         continue
                     }
