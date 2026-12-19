@@ -221,7 +221,7 @@ CAD 入力の図は HomesKZ2 が独自に描画しており、部材を名前や
 - `Set-HkzColumnBuckling`: 同じ窓で「手入力値を使用」を選んで mm を入れるか、`-Auto` で「自動設定値を使用」を選び、［OK］（メッセージ無し。Ver.5.20）。開き直して値を確かめます
 - `Add-HkzColumn`: CAD 入力の［柱］は、既に柱があるところをクリックすると確認なしで柱を消すため、先に上の方法で柱が無いことを確かめます（あれば `ArgumentException`）。CAD 入力の画面で［柱］→ 点を 1 回クリック → リセットの知らせに OK →「壁材種」の窓を開いて閉じて入力を抜け、もう一度柱の小径の画面で柱があることを確かめます。柱の断面は「柱 全体設定」の値です（CAD 入力の画面に柱の大きさの部品は無い）。`Undo-HkzEdit` で消せます
 - `Remove-HkzAtticStorage`: CAD 入力の［小屋裏収納等］の行の［削除］→ 図形の中を 1 回クリック（確認なし）→ 入力を抜けます。消えたことは文字で読めないため、図の窓の画像（`PrintWindow`。メモリの中だけで比べ、保存しない）がクリックの前後で変わったかで確かめ、変わらなければ小屋裏収納が無いとして `ArgumentException` です
-- これらのコマンドは、調査 22 の結果から実装したもので、実機での確認はまだです（柱の小径の画面で階のラジオが使えるかも未確認）
+- Ver.5.20 で確認しました（2026-12-19。`Get-HkzColumn` を 1 階・2 階で、`Set-HkzColumnBuckling` で 2500 を入れて読み直し、`-Auto` で自動設定値に戻ること、`Add-HkzColumn` と `Undo-HkzEdit`（図が元と同じ）、柱のある点への `Add-HkzColumn` と柱の無い点の `Get-HkzColumn` が `ArgumentException` になること、試験のために描いた小屋裏収納の `Remove-HkzAtticStorage` と `Undo-HkzEdit`、何も無い点では `ArgumentException`）。窓「柱 断面寸法・樹種」の W・D のコンボはラベルの矩形の中から始まります
 
 ## 梁（#26）
 
