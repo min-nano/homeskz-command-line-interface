@@ -3080,6 +3080,15 @@ function Select-HkzFolderInTree([IntPtr]$Tree, [string]$Folder) {
             Start-Sleep -Milliseconds 500
         }
         if ($i -lt 0) { throw (New-HkzError "no folder '$($names[$n - 1])' in the folder tree (under $($names[0..([Math]::Max(0, $n - 2))] -join '\')). The tree shows the names Explorer shows: a folder whose name is translated (such as C:\Users), hidden (AppData) or given in a short 8.3 name cannot be chosen") }
+        # Selected already but not open (such as the drive of the data folder
+        # C:\): selecting it again opens nothing, so another item first.
+        if (($items[$i].State -band 0x2) -ne 0 -and ($items[$i].State -band 0x400) -ne 0 -and $i -gt 0) {
+            $null = [HomesKZ.Native]::AccSelect($Tree, $items[$i - 1].Id, 5000)
+            Start-Sleep -Milliseconds 500
+            $items = @(Read-HkzFolderTree $Tree)
+            $i = Find-HkzFolderItem $items ($names[0..($n - 1)])
+            if ($i -lt 0) { throw (New-HkzError "'$($names[$n - 1])' is gone from the folder tree after another item was selected") }
+        }
         if (-not [HomesKZ.Native]::AccSelect($Tree, $items[$i].Id, 5000)) {
             # It may still go through a moment later: selected within 5 s, or thrown.
             $selected = $false
@@ -3094,9 +3103,15 @@ function Select-HkzFolderInTree([IntPtr]$Tree, [string]$Folder) {
         }
         Start-Sleep -Milliseconds 500
         # The ids may have been numbered again just before: the item selected must be this one.
-        $now = @(Read-HkzFolderTree $Tree -Quiet)
-        $sel = @($now | Where-Object { ($_.State -band 0x2) -ne 0 })
-        if ($sel.Count -gt 0 -and $sel[0].Name -ine $names[$n - 1]) { throw (New-HkzError "'$($sel[0].Name)' was selected in the folder tree instead of '$($names[$n - 1])'") }
+        $sel = @()
+        $until = [DateTime]::UtcNow.AddSeconds(5)
+        while ($sel.Count -eq 0) {
+            $sel = @(Read-HkzFolderTree $Tree -Quiet | Where-Object { ($_.State -band 0x2) -ne 0 })
+            if ($sel.Count -gt 0) { break }
+            if ([DateTime]::UtcNow -gt $until) { throw (New-HkzError "nothing is selected in the folder tree after '$($names[$n - 1])' was") }
+            Start-Sleep -Milliseconds 300
+        }
+        if ($sel[0].Name -ine $names[$n - 1]) { throw (New-HkzError "'$($sel[0].Name)' was selected in the folder tree instead of '$($names[$n - 1])'") }
     }
     $items = @(Read-HkzFolderTree $Tree)
     $i = Find-HkzFolderItem $items $names
@@ -3175,6 +3190,7 @@ function Save-HkzProject {
         $nameBox = [HomesKZ.Native]::FieldNear((Get-HkzLabel $dialog 'ファイル名'), $false)
         if ($nameBox -eq [IntPtr]::Zero) { & $cancel; throw (New-HkzError "no edit box next to 'ファイル名' in '$($dialog.Title)'") }
         $current = [HomesKZ.Native]::Text($nameBox)
+        $folderNote = ''   # told in an error after the folder was changed
 
         if ($Path) {
             $dir = [System.IO.Path]::GetDirectoryName($Path).TrimEnd('\') + '\'
@@ -3217,6 +3233,7 @@ function Save-HkzProject {
                     & $cancel
                     throw (New-HkzError "the data folder is '$shown' after choosing $dir")
                 }
+                $folderNote = " (HomesKZ2's data folder is now $dir, not $folder)"
             }
             Set-HkzFieldText $dialog 'ファイル名' $name
         } else {
@@ -3238,11 +3255,11 @@ function Save-HkzProject {
                 if ($Force) { $null = Invoke-HkzButton $w 'OK'; continue }
                 # キャンセル closes 「建物データ保存」 too, without saving.
                 $null = Invoke-HkzButton $w 'キャンセル'
-                throw (New-Object System.ArgumentException "The file exists: $Path (give -Force to replace it)")
+                throw (New-Object System.ArgumentException "The file exists: $Path (give -Force to replace it)$folderNote")
             }
             Close-HkzMessage $msg[0]
             if (@(Get-HkzTopWindow -Title '建物データ保存' -ProcessId $procId).Count -gt 0) { & $cancel }
-            throw (New-HkzError "HomesKZ2 says: $text")
+            throw (New-HkzError "HomesKZ2 says: $text$folderNote")
         }
         # The title of the main window shows the new file name 1 or 2 s after OK.
         $fileName = [System.IO.Path]::GetFileName($Path)
