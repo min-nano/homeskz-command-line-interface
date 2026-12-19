@@ -498,7 +498,7 @@ $script:PassingNotices = @('グレー本2025年版')
 function Get-HkzMessage([int]$ProcessId, [switch]$IncludeRepeated) {
     foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title -ceq 'ホームズ君「構造EX」' -or $_.Title -ceq 'ホームズ君' })) {
         $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
-        $passing = @($script:PassingNotices | Where-Object { $text.Contains($_) }).Count -gt 0
+        $passing = @($script:PassingNotices | Where-Object { ($text -replace '\s', '').Contains($_) }).Count -gt 0   # line breaks ignored
         if ($passing -or (-not $IncludeRepeated -and @($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0)) {
             $buttons = @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
             if ($buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
