@@ -327,10 +327,11 @@ public static class Native {
         uint pid; uint target = GetWindowThreadProcessId(h, out pid), me = GetCurrentThreadId();
         if (target == 0 || !AttachThreadInput(me, target, true)) return false;
         var old = new byte[256];
+        bool idle = true, set = false;
         try {
-            GetKeyboardState(old);
+            if (!GetKeyboardState(old)) return false;   // the state could not be read: nothing set
             var ctrl = (byte[])old.Clone(); ctrl[0x11] = 0x80; ctrl[0xA2] = 0x80;   // VK_CONTROL, VK_LCONTROL
-            SetKeyboardState(ctrl);
+            SetKeyboardState(ctrl); set = true;
             // Each with a timeout (SMTO_ABORTIFHUNG): a busy HomesKZ2 does not hold this thread.
             IntPtr r; bool ok = true;
             ok &= SendMessageTimeout(h, 0x0100, (IntPtr)0x11, null, 0x0002, (uint)ms, out r) != IntPtr.Zero;   // WM_KEYDOWN Ctrl
@@ -342,13 +343,16 @@ public static class Native {
             // The keys handled (also after a timeout: they may still be queued)
             // before Ctrl is let go; only Ctrl is put back (other keys as they are now).
             // A key that timed out stays queued: up to 5 waits for it to be taken.
-            for (int i = 0; i < 5 && !Idle(h, ms); i++) { }
-            var now = new byte[256];
-            if (GetKeyboardState(now)) { now[0x11] = old[0x11]; now[0xA2] = old[0xA2]; SetKeyboardState(now); }
-            else SetKeyboardState(old);
+            if (set) {
+                idle = false;
+                for (int i = 0; i < 5 && !idle; i++) idle = Idle(h, ms);
+                var now = new byte[256];
+                if (GetKeyboardState(now)) { now[0x11] = old[0x11]; now[0xA2] = old[0xA2]; SetKeyboardState(now); }
+                else SetKeyboardState(old);
+            }
             AttachThreadInput(me, target, false);
         }
-        return true;   // the keys were handled (each SendMessageTimeout answered)
+        return idle;   // the keys were handled, and HomesKZ2 answered after them
     }
     [DllImport("user32.dll", SetLastError=true)] static extern bool OpenClipboard(IntPtr owner);
     [DllImport("user32.dll")] static extern bool CloseClipboard();
