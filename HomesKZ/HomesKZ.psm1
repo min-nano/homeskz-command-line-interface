@@ -3033,6 +3033,26 @@ function Find-HkzFolderItem($Items, [string[]]$Names) {
     return $at
 }
 
+# Waits up to $Seconds for the item reached by $Names (Find-HkzFolderItem) to be
+# in the folder tree $Tree, the same item and id on two reads 300 ms apart
+# (children come a moment after a folder is opened, maybe in parts, and the ids
+# are numbered again). Returns the items and the index (-1 if not there).
+function Wait-HkzFolderItem([IntPtr]$Tree, [string[]]$Names, [int]$Seconds = 10) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    while ($true) {
+        $items = @(Read-HkzFolderTree $Tree -Quiet)
+        $i = Find-HkzFolderItem $items $Names
+        if ($i -ge 0) {
+            Start-Sleep -Milliseconds 300
+            $again = @(Read-HkzFolderTree $Tree -Quiet)
+            $j = Find-HkzFolderItem $again $Names
+            if ($j -ge 0 -and $again[$j].Id -eq $items[$i].Id -and $again.Count -eq $items.Count) { return @{ Items = $again; Index = $j } }
+        }
+        if ([DateTime]::UtcNow -gt $deadline) { return @{ Items = $items; Index = -1 } }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
 # Chooses the folder $Folder (an existing absolute path on a drive) in the
 # folder tree $Tree of 「フォルダーの参照」: selects its drive (「… (C:)」; under
 # 「PC」, which is opened first if the drive is not shown), then each folder
@@ -3041,14 +3061,21 @@ function Find-HkzFolderItem($Items, [string[]]$Names) {
 function Select-HkzFolderInTree([IntPtr]$Tree, [string]$Folder) {
     $parts = @($Folder.TrimEnd('\') -split '\\')
     $driveTail = '(' + $parts[0].ToUpperInvariant() + ')'
-    $items = @(Read-HkzFolderTree $Tree)
+    # The tree may still be filled when the dialog shows: read until it has items (10 s).
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while ($true) {
+        $items = @(Read-HkzFolderTree $Tree -Quiet)
+        if ($items.Count -gt 0 -or [DateTime]::UtcNow -gt $deadline) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    if ($items.Count -eq 0) { throw (New-HkzError 'the folder tree did not answer (MSAA)') }
     $isDrive = { param($it) $it.Depth -eq 2 -and $it.Name.ToUpperInvariant().EndsWith($driveTail) }
     $drive = @($items | Where-Object { & $isDrive $_ })
     if ($drive.Count -eq 0) {
         # 「PC」 (Windows 10/11; older or other languages name it so too).
         $pc = @($items | Where-Object { $_.Depth -eq 1 -and @('PC', 'This PC', 'コンピューター', 'マイ コンピュータ', 'Computer') -contains $_.Name })
         if ($pc.Count -eq 0) { throw (New-HkzError "no drive '$($parts[0])' nor 'PC' in the folder tree") }
-        $null = [HomesKZ.Native]::AccSelect($Tree, $pc[0].Id, 5000)
+        if (-not [HomesKZ.Native]::AccSelect($Tree, $pc[0].Id, 5000)) { throw (New-HkzError "could not select '$($pc[0].Name)' in the folder tree") }
         # The drives come a moment after PC is opened (up to 10 s).
         $deadline = [DateTime]::UtcNow.AddSeconds(10)
         while ($true) {
@@ -3061,46 +3088,20 @@ function Select-HkzFolderInTree([IntPtr]$Tree, [string]$Folder) {
     }
     $names = @($drive[0].Name) + @($parts | Select-Object -Skip 1)
     for ($n = 1; $n -le $names.Count; $n++) {
-        $i = -1
-        $deadline = [DateTime]::UtcNow.AddSeconds(10)
-        # The children of a folder come a moment after it is opened, maybe in
-        # parts (the ids are numbered again): the same item and id on two
-        # reads 300 ms apart.
-        while ($true) {
-            $items = @(Read-HkzFolderTree $Tree -Quiet)
-            $i = Find-HkzFolderItem $items ($names[0..($n - 1)])
-            if ($i -ge 0) {
-                Start-Sleep -Milliseconds 300
-                $again = @(Read-HkzFolderTree $Tree -Quiet)
-                $j = Find-HkzFolderItem $again ($names[0..($n - 1)])
-                if ($j -ge 0 -and $again[$j].Id -eq $items[$i].Id -and $again.Count -eq $items.Count) { $items = $again; $i = $j; break }
-                $i = -1
-            }
-            if ([DateTime]::UtcNow -gt $deadline) { break }
-            Start-Sleep -Milliseconds 500
-        }
+        $w = Wait-HkzFolderItem $Tree ($names[0..($n - 1)])
+        $items = $w.Items; $i = $w.Index
         if ($i -lt 0) { throw (New-HkzError "no folder '$($names[$n - 1])' in the folder tree (under $($names[0..([Math]::Max(0, $n - 2))] -join '\')). The tree shows the names Explorer shows: a folder whose name is translated (such as C:\Users), hidden (AppData) or given in a short 8.3 name cannot be chosen") }
         # Selected already but not open (such as the drive of the data folder
         # C:\): selecting it again opens nothing, so another item first.
         if (($items[$i].State -band 0x2) -ne 0 -and ($items[$i].State -band 0x400) -ne 0 -and $i -gt 0) {
-            $null = [HomesKZ.Native]::AccSelect($Tree, $items[$i - 1].Id, 5000)
-            Start-Sleep -Milliseconds 500
-            $items = @(Read-HkzFolderTree $Tree)
-            $i = Find-HkzFolderItem $items ($names[0..($n - 1)])
+            if (-not [HomesKZ.Native]::AccSelect($Tree, $items[$i - 1].Id, 5000)) { throw (New-HkzError "could not select another item before '$($names[$n - 1])' in the folder tree") }
+            $w = Wait-HkzFolderItem $Tree ($names[0..($n - 1)])
+            $items = $w.Items; $i = $w.Index
             if ($i -lt 0) { throw (New-HkzError "'$($names[$n - 1])' is gone from the folder tree after another item was selected") }
         }
-        if (-not [HomesKZ.Native]::AccSelect($Tree, $items[$i].Id, 5000)) {
-            # It may still go through a moment later: selected within 5 s, or thrown.
-            $selected = $false
-            $until = [DateTime]::UtcNow.AddSeconds(5)
-            while (-not $selected -and [DateTime]::UtcNow -lt $until) {
-                Start-Sleep -Milliseconds 500
-                $now = @(Read-HkzFolderTree $Tree -Quiet)
-                $k = Find-HkzFolderItem $now ($names[0..($n - 1)])
-                $selected = $k -ge 0 -and ($now[$k].State -band 0x2) -ne 0
-            }
-            if (-not $selected) { throw (New-HkzError "could not select '$($names[$n - 1])' in the folder tree") }
-        }
+        # A call that does not answer in 5 s is thrown (and the dialogs cancelled):
+        # it could still go through later, so no step goes on after it.
+        if (-not [HomesKZ.Native]::AccSelect($Tree, $items[$i].Id, 5000)) { throw (New-HkzError "could not select '$($names[$n - 1])' in the folder tree") }
         Start-Sleep -Milliseconds 500
         # The ids may have been numbered again just before: the item selected must be this one.
         $sel = @()
