@@ -119,6 +119,8 @@ if ($opened) {
     $null = Invoke-Step 'Export-HkzReport 偏心率・四分割法' { Invoke-HkzCalc -Calculation 偏心率・四分割法; Export-HkzReport -Calculation 偏心率・四分割法 -Path (Join-Path $OutDir 'wall-layout.pdf') -Force }
     $null = Invoke-Step 'Invoke-HkzCalc 柱小径' { Invoke-HkzCalc -Calculation 柱小径 }
     $null = Invoke-Step 'Export-HkzReport 柱小径' { Export-HkzReport -Calculation 柱小径 -Path (Join-Path $OutDir 'column.pdf') -Force }
+    $null = Invoke-Step 'Invoke-HkzCalc 接合部' { Invoke-HkzCalc -Calculation 接合部 }
+    $null = Invoke-Step 'Export-HkzReport 接合部' { Export-HkzReport -Calculation 接合部 -Path (Join-Path $OutDir 'joint.pdf') -Force }
     $null = Invoke-Step 'Export-HkzPermitReport' { Export-HkzPermitReport -Path (Join-Path $OutDir 'permit.pdf') -Force }
     $null = Invoke-Step 'Set-HkzDesignerInfo' { Set-HkzDesignerInfo -Line1 'e2e 設計事務所　一級建築士事務所' -Line2 '一級建築士 e2e' -PostalCode '000-0000' -Address 'e2e' -Phone '00-0000-0000' -Url 'example.com' }
     $null = Invoke-Step 'Export-HkzPermitReport -Include' { Export-HkzPermitReport -Path (Join-Path $OutDir '確認申請　計算書（e2e）.pdf') -Include '壁量計算表 兼 耐力壁図', '柱頭柱脚金物算定', '柱の小径' -Force }
@@ -128,6 +130,9 @@ if ($opened) {
     $null = Invoke-Step 'Export-HkzBeamReport' { Export-HkzBeamReport -Path (Join-Path $OutDir 'beam.pdf') -Force }
     $null = Invoke-Step 'Invoke-HkzAllowableStressCalc' { Invoke-HkzAllowableStressCalc }
     $null = Invoke-Step 'Export-HkzAllowableStressReport' { Export-HkzAllowableStressReport -Path (Join-Path $OutDir 'stress.pdf') -Force }
+    # 耐震等級 resets the result of 許容応力度計算: after its report.
+    $null = Invoke-Step 'Invoke-HkzCalc 耐震等級' { Invoke-HkzCalc -Calculation 耐震等級 }
+    $null = Invoke-Step 'Export-HkzReport 耐震等級' { Export-HkzReport -Calculation 耐震等級 -Path (Join-Path $OutDir 'seismic.pdf') -Force -TimeoutSeconds 600 }
     $null = Invoke-Step 'Export-HkzIfc' { Export-HkzIfc -Path (Join-Path $OutDir 'model.ifc') -Force }
     $null = Invoke-Step 'Save-HkzProject' { Save-HkzProject }
     $null = Invoke-Step 'Save-HkzProject -Path' { Save-HkzProject -Path (Join-Path (Split-Path -Parent $Project) 'hkz-e2e-save.HK5') -Force }

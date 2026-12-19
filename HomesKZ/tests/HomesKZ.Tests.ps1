@@ -74,13 +74,30 @@ Describe 'commands that need HomesKZ2' {
 }
 
 Describe 'calculations' {
-    It '<_> takes -Calculation <calc>' -ForEach @(
+    It '<cmd> takes -Calculation <calc>' -ForEach @(
         @{ cmd = 'Invoke-HkzCalc'; calc = '偏心率' }
         @{ cmd = 'Invoke-HkzCalc'; calc = '四分割法' }
         @{ cmd = 'Invoke-HkzCalc'; calc = '偏心率・四分割法' }
         @{ cmd = 'Invoke-HkzCalc'; calc = '柱小径' }
+        @{ cmd = 'Invoke-HkzCalc'; calc = '接合部' }
+        @{ cmd = 'Invoke-HkzCalc'; calc = '耐震等級' }
+        @{ cmd = 'Export-HkzReport'; calc = '接合部' }
+        @{ cmd = 'Export-HkzReport'; calc = '耐震等級' }
     ) {
-        { & $cmd -Calculation $calc -ProcessId 1 } | Should -Throw '*no main window*'
+        $params = @{ Calculation = $calc; ProcessId = 1 }
+        if ($cmd -eq 'Export-HkzReport') { $params.Path = Join-Path $TestDrive "$calc.pdf" }
+        { & $cmd @params } | Should -Throw '*no main window*'
+    }
+
+    It 'tells the screens of the calculations apart' {
+        $calcs = & $script:Module { $script:Calculations }
+        # The screen of 接合部 has ［判定］ too: it must not be taken for 壁量計算.
+        $calcs['壁量計算'].HasNot | Should -Contain $calcs['接合部'].Has[1]
+        # 接合部 has no image button: it is reached from 壁量計算, whose tab has ［柱頭柱脚］.
+        $calcs['接合部'].Image | Should -BeNullOrEmpty
+        $calcs['接合部'].Via | Should -Be '壁量計算'
+        $calcs['耐震等級'].Judge | Should -Be '耐震等級チェック'
+        $calcs['耐震等級'].Print | Should -Not -BeNullOrEmpty
     }
 
     It 'rejects an unknown calculation' {
