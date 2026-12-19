@@ -129,6 +129,14 @@ if ($opened) {
     $null = Invoke-Step 'Export-HkzIfc' { Export-HkzIfc -Path (Join-Path $OutDir 'model.ifc') -Force }
     $null = Invoke-Step 'Save-HkzProject' { Save-HkzProject }
     $null = Invoke-Step 'Save-HkzProject -Path' { Save-HkzProject -Path (Join-Path (Split-Path -Parent $Project) 'hkz-e2e-save.HK5') -Force }
+    # Another folder (#10): HomesKZ2 keeps it as its data folder afterwards.
+    $null = Invoke-Step 'Save-HkzProject -Path (another folder)' {
+        $sub = Join-Path $OutDir 'saved'
+        $null = New-Item -ItemType Directory -Force -Path $sub
+        $r = Save-HkzProject -Path (Join-Path $sub 'hkz-e2e-save.HK5') -Force
+        if (-not (Test-Path -LiteralPath $r.Path)) { throw "no file: $($r.Path)" }
+        $r
+    }
     $imported = Invoke-Step 'Import-HkzIfc' { Import-HkzIfc -Path (& $fixture 'box.ifc') }
     if ($imported) {
         # The data read from the IFC is not saved: without -DiscardChanges, HomesKZ2 must stay open.
