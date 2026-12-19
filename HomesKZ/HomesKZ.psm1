@@ -4074,9 +4074,13 @@ $script:WallTable = @{ Width = 216; Height = 273; Head = 25; Row = 15; Shown = 1
 # HomesKZ2 answers, then closes the reset notices and throws on any other
 # message (Complete-HkzEdit), so that the next click is not lost.
 function Send-HkzPlanStep($View, [int[]]$Point) {
+    # A message that came late from the click before: closed and thrown (the
+    # click would be refused, and the message left open).
+    $m = @(Get-HkzMessage $View.ProcessId)
+    if ($m.Count -gt 0) { Close-HkzMessage $m[0]; throw (New-HkzError "HomesKZ2 says: $($m[0].Text)") }
     Send-HkzPlanClick $View $Point
     if (-not [HomesKZ.Native]::Idle($View.Hwnd, 10000)) { throw (New-HkzError 'HomesKZ2 does not answer after the click') }
-    Complete-HkzEdit $View.ProcessId 800
+    Complete-HkzEdit $View.ProcessId
 }
 
 # The image of the drawing $View once HomesKZ2 answers (ClientImage).
