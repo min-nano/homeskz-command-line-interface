@@ -3717,7 +3717,11 @@ function Test-HkzColumnAt([int]$ProcessId, [int]$Storey, [double]$X, [double]$Y,
             foreach ($d in @(@(-1, 0), @(1, 0), @(0, -1), @(0, 1), @(-1, -1), @(1, -1), @(-1, 1), @(1, 1))) { $points += @{ X = $X + $d[0] * $Near; Y = $Y + $d[1] * $Near } }
         }
         foreach ($q in $points) {
-            $dialog = Open-HkzColumnAt $c.View (Get-HkzPlanPoint $c.View $q.X $q.Y) $TimeoutSeconds
+            # A point next to the given one outside the part shown (at the edge of
+            # the drawing) has nothing there to find: left out.
+            try { $p = Get-HkzPlanPoint $c.View $q.X $q.Y }
+            catch { if ($q.X -eq $X -and $q.Y -eq $Y) { throw }; Write-Verbose "($($q.X), $($q.Y)) is not shown: $_"; continue }
+            $dialog = Open-HkzColumnAt $c.View $p $TimeoutSeconds
             if ($dialog) { Stop-HkzInputDialog $dialog; return $true }
         }
         return $false
