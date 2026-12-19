@@ -3916,7 +3916,7 @@ function Add-HkzColumn {
 
 # The button of $Window on the line of the button $Row (same top within half
 # its height, to its right) whose text is $Text, such as ［削除］ of the line of
-# ［小屋裏収納］ (several lines of the CAD input panel have a ［削除］).
+# ［小屋裏収納等］ (several lines of the CAD input panel have a ［削除］).
 function Get-HkzButtonOnLine($Window, [string]$Row, [string]$Text) {
     $kids = @(Get-HkzChild $Window.Hwnd)
     $r = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -and ($_.Text -replace '\s', '') -ceq ($Row -replace '\s', '') })
@@ -3933,7 +3933,7 @@ Removes an attic storage (小屋裏収納) of the CAD input drawing.
 
 .DESCRIPTION
 Shows the storey on the CAD input screen, presses ［削除］ of the line of
-［小屋裏収納］ and clicks inside the attic storage at the place (HomesKZ2 asks
+［小屋裏収納等］ and clicks inside the attic storage at the place (HomesKZ2 asks
 nothing; docs/survey-results.md 15). Closes the notices that tell what was
 reset and ends the input. Whether something was removed is told by the image
 of the drawing (PrintWindow, kept in memory only): if it did not change,
@@ -3977,7 +3977,7 @@ function Remove-HkzAtticStorage {
         $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
         $view = Show-HkzPlanPoint $main $GridX $GridY $TimeoutSeconds
         $point = Get-HkzPlanPoint $view $GridX $GridY
-        $b = Find-HkzRetry { Get-HkzButtonOnLine $main '小屋裏収納' '削除' }
+        $b = Find-HkzRetry { Get-HkzButtonOnLine $main '小屋裏収納等' '削除' }
         $null = Invoke-HkzPress $b.Hwnd
         $diff = -1
         try {
@@ -4163,14 +4163,16 @@ function Read-HkzLabelRightOf($Window, [string]$Head, [string[]]$Headings = @())
 
 # The combo box right of the label $Head of $Window on its line, whatever its
 # parent (梁幅 of 「樹種・断面寸法（個別）」 can be in a panel 「Frame1」 of its
-# own, Ver.5.20): the nearest one within 120 px.
+# own, Ver.5.20): the nearest one that starts right of the label's left edge
+# and within 120 px of its right edge (W and D of 「柱 断面寸法・樹種」 start
+# inside their label's rectangle, Ver.5.20).
 function Get-HkzComboRightOf($Window, [string]$Head) {
     $kids = @(Get-HkzChild $Window.Hwnd)
     $l = @($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -ceq $Head })
     if ($l.Count -ne 1) { throw (New-HkzError "expected 1 label '$Head' in '$($Window.Title)', found $($l.Count)") }
     $lr = $l[0].Rect
     $c = @($kids | Where-Object {
-            $_.Visible -and $_.Class -like '*COMBOBOX*' -and $_.Rect[0] -ge $lr[0] + $lr[2] - 4 -and $_.Rect[0] -le $lr[0] + $lr[2] + 120 -and
+            $_.Visible -and $_.Class -like '*COMBOBOX*' -and $_.Rect[0] -gt $lr[0] -and $_.Rect[0] -le $lr[0] + $lr[2] + 120 -and
             [Math]::Abs(($_.Rect[1] + $_.Rect[3] / 2) - ($lr[1] + $lr[3] / 2)) -le [Math]::Max($lr[3], $_.Rect[3]) / 2
         } | Sort-Object { $_.Rect[0] })
     if ($c.Count -eq 0) { throw (New-HkzError "no combo box right of '$Head' (within 120 px) in '$($Window.Title)'") }
