@@ -1632,7 +1632,7 @@ function Get-HkzSplitPdf([string]$Path) {
     $dir = [System.IO.Path]::GetDirectoryName($Path)
     $base = [System.IO.Path]::GetFileNameWithoutExtension($Path)
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }
-    $pattern = '^' + [regex]::Escape($base) + '_([0-9]+)\.pdf$'
+    $pattern = '^' + [regex]::Escape($base) + '_([1-9][0-9]*)\.pdf$'   # as HomesKZ2 names them: no leading 0
     @(Get-ChildItem -LiteralPath $dir -File | ForEach-Object {
             $m = [regex]::Match($_.Name, $pattern, 'IgnoreCase')
             if ($m.Success -and $m.Groups[1].Value.Length -le 9 -and [int]$m.Groups[1].Value -ge 2) { [pscustomobject]@{ N = [int]$m.Groups[1].Value; Path = $_.FullName } }
@@ -1698,6 +1698,7 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     [pscustomobject]@{
         Path   = $Path
         Length = $length
+        Early  = $sawDone   # taken once whole, after a $Done that may be from an earlier output
     }
 }
 
@@ -2730,25 +2731,21 @@ function Export-HkzBeamReport {
                 Start-Sleep -Milliseconds 300
             }
             $result = Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。' $oldParts
-            # The parts: Save-HkzPdf can return on a 「一括印刷を完了しました。」 left
-            # from an earlier output as soon as <name>.pdf is whole (the loop above
-            # closes those left before the confirmation, but one can be shown
-            # again later), so wait until the parts are all whole PDFs and stay the
-            # same (names and sizes) for 10 s, within a new $TimeoutSeconds.
-            $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-            $parts = @(); $sig = $null; $since = [DateTime]::UtcNow
-            while ($true) {
-                $parts = @(Get-HkzSplitPdf $Path)
-                $now = ($parts | ForEach-Object { "$_=$((Get-Item -LiteralPath $_).Length)" }) -join '|'
-                $whole = @($parts | Where-Object { (Test-HkzPdfFile $_) -lt 0 }).Count -eq 0
-                if ($now -cne $sig -or -not $whole) { $sig = $now; $since = [DateTime]::UtcNow }
-                elseif (([DateTime]::UtcNow - $since).TotalSeconds -ge 10) { break }
-                if ([DateTime]::UtcNow -gt $deadline) {
-                    $bad = @($parts | Where-Object { (Test-HkzPdfFile $_) -lt 0 })
-                    if ($bad.Count -gt 0) { throw (New-HkzError "the file is not a complete PDF: $($bad[0])") }
-                    break
+            # The parts: 「一括印刷を完了しました。」 comes after all of them are
+            # written. If Save-HkzPdf took <name>.pdf after one that may be left
+            # from an earlier output (Early), wait for this output's (up to 120 s;
+            # none comes when that one was already this output's).
+            if ($result.Early) {
+                $until = [DateTime]::UtcNow.AddSeconds(120)
+                while ([DateTime]::UtcNow -lt $until) {
+                    $done = @(Get-HkzMessage $procId -IncludeRepeated | Where-Object { $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })
+                    if ($done.Count -gt 0) { Close-HkzMessage $done[0]; break }
+                    Start-Sleep -Milliseconds 500
                 }
-                Start-Sleep -Milliseconds 500
+            }
+            $parts = @(Get-HkzSplitPdf $Path)
+            foreach ($part in $parts) {
+                if ((Test-HkzPdfFile $part) -lt 0) { throw (New-HkzError "the file is not a complete PDF: $part") }
             }
             foreach ($part in $parts) { Write-Verbose "HomesKZ2 split the PDF: $part" }
             [pscustomobject]@{
