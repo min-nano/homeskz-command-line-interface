@@ -327,7 +327,6 @@ public static class Native {
         uint pid; uint target = GetWindowThreadProcessId(h, out pid), me = GetCurrentThreadId();
         if (target == 0 || !AttachThreadInput(me, target, true)) return false;
         var old = new byte[256];
-        bool idle = false;
         try {
             GetKeyboardState(old);
             var ctrl = (byte[])old.Clone(); ctrl[0x11] = 0x80; ctrl[0xA2] = 0x80;   // VK_CONTROL, VK_LCONTROL
@@ -342,13 +341,13 @@ public static class Native {
         } finally {
             // The keys handled (also after a timeout: they may still be queued)
             // before Ctrl is let go; only Ctrl is put back (other keys as they are now).
-            idle = Idle(h, ms);
+            Idle(h, ms);
             var now = new byte[256];
             if (GetKeyboardState(now)) { now[0x11] = old[0x11]; now[0xA2] = old[0xA2]; SetKeyboardState(now); }
             else SetKeyboardState(old);
             AttachThreadInput(me, target, false);
         }
-        return idle;   // not idle: the keys may be taken later (the caller stops)
+        return true;   // the keys were handled (each SendMessageTimeout answered)
     }
     [DllImport("user32.dll", SetLastError=true)] static extern bool OpenClipboard(IntPtr owner);
     [DllImport("user32.dll")] static extern bool CloseClipboard();
@@ -392,6 +391,9 @@ public static class Native {
         } finally { CloseClipboard(); ReleaseClipOwner(); }
     }
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] static extern IntPtr GetClipboardOwner();
+    // The process of the window that owns the clipboard (0: none).
+    public static uint ClipOwnerPid() { IntPtr o = GetClipboardOwner(); return o == IntPtr.Zero ? 0 : Pid(o); }
     // The number that changes with each change of the clipboard.
     public static uint ClipSeq() { return GetClipboardSequenceNumber(); }
     // The text on the clipboard (CF_UNICODETEXT): "" if none, null if the

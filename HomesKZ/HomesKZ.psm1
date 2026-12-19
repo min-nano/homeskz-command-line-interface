@@ -916,6 +916,9 @@ function Read-HkzGridCell([IntPtr]$Grid) {
         $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
         while ([DateTime]::UtcNow -lt $deadline) {
             if ([HomesKZ.Native]::ClipSeq() -ne $seq) {
+                # Put there by HomesKZ2 (not copied in another app meanwhile).
+                $owner = [HomesKZ.Native]::ClipOwnerPid()
+                if ($owner -ne 0 -and $owner -ne [HomesKZ.Native]::Pid($Grid)) { throw (New-HkzError 'something was copied in another app while the table was read') }
                 $t = [HomesKZ.Native]::ClipboardText()
                 if ($null -eq $t) { Start-Sleep -Milliseconds 100; continue }   # not opened (held by another app): again
                 $script:CellLastText = $t
@@ -1015,7 +1018,7 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     $only = [HomesKZ.Native]::ClipOnlyText()
     $saved = if ($only -eq 1) { [HomesKZ.Native]::ClipboardText() } else { $null }
     $script:CellCopied = $false
-    $script:CellLastText = 
+    $script:CellLastText = ''
     if ($null -eq $saved) {
         [HomesKZ.Native]::ReleaseClipOwner()
         Write-Warning "the items of 入力不備チェック were not read: the clipboard $(if ($only -eq 0) { 'holds something other than text, which could not be put back' } else { 'could not be opened' })"
@@ -1028,7 +1031,11 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
             # Each table on its own: one that fails does not drop the other.
             try {
                 $items = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count)
-                if ($items.Count -lt $t.Count) { $items = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count) }
+                if ($items.Count -lt $t.Count) {
+                    # Again; the longer of the two is kept (also when the second fails).
+                    try { $again = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count); if ($again.Count -gt $items.Count) { $items = $again } }
+                    catch { Write-Verbose "the second read of 【$($t.Head)】 failed: $_" }
+                }
                 if ($items.Count -lt $t.Count) { Write-Warning "read $($items.Count) of the $($t.Count) items of 【$($t.Head)】 of 入力不備チェック" }
                 $r.($t.Name) = $items
             } catch { Write-Warning "could not read the items of 【$($t.Head)】 of 入力不備チェック: $_" }
