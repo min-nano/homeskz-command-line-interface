@@ -490,6 +490,7 @@ $script:RepeatedNotices = @('一括印刷を完了しました。')
 # that the results can change (グレー本2025年版), again after each OK (5 times,
 # Ver.5.20, #32).
 $script:PassingNotices = @('グレー本2025年版')
+$script:PassingClosedAt = [DateTime]::MinValue   # when Get-HkzMessage last closed one
 
 # The message boxes of HomesKZ2 shown now (title 「ホームズ君「構造EX」」 or
 # 「ホームズ君」), with their whole text. A notice of $script:RepeatedNotices with
@@ -503,6 +504,7 @@ function Get-HkzMessage([int]$ProcessId, [switch]$IncludeRepeated) {
             $buttons = @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
             if ($buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
                 Write-Verbose "closing a notice left from before: $text"
+                if ($passing) { $script:PassingClosedAt = [DateTime]::UtcNow }
                 try { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title }) 'OK' } catch { Write-Verbose "could not close the notice: $_" }
                 continue
             }
@@ -688,7 +690,8 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
             $Main = Get-HkzMainWindow $Main.ProcessId
-            if (& $isScreen $Main) { break }
+            # Not while a notice of $script:PassingNotices may come again (2 s).
+            if ((& $isScreen $Main) -and ([DateTime]::UtcNow - $script:PassingClosedAt).TotalSeconds -ge 2) { break }
         }
     }
     if ($radioText) {
@@ -2790,7 +2793,7 @@ function Export-HkzBeamReport {
             # waited for, up to 60 s.
             $until = [DateTime]::UtcNow.AddSeconds(60)
             $count = if ($result.Text -match '(\d+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
-            if ($result.Early -and $count -eq 0) {
+            if ($result.Early) {
                 # The message came before <name>.pdf was whole: it may be an earlier
                 # output's shown again, while HomesKZ2 goes on to <name>_2.pdf. If a
                 # part appears within 30 s, wait while it is still being written (or
@@ -2803,7 +2806,7 @@ function Export-HkzBeamReport {
                     $later = @(Get-HkzMessage $procId -IncludeRepeated | Where-Object { $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })
                     if ($later.Count -gt 0) {
                         Close-HkzMessage $later[0]
-                        if ($later[0].Text -match '(\d+)ファイルに分けて') { $count = [int]$Matches[1] }
+                        $count = if ($later[0].Text -match '(\d+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
                         break
                     }
                 }
