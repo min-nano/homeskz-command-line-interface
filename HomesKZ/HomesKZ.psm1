@@ -496,6 +496,17 @@ function Read-HkzTableRow($Ctx) {
 # steps). Only Save-HkzPdf waits for one; Get-HkzMessage closes the others.
 $script:RepeatedNotices = @('一括印刷を完了しました。')
 
+# Notices (only OK) that Get-HkzMessage always closes and leaves out, matched
+# without white space: on data of Ver.5.10x or older, right after 「データを開きました。」
+# HomesKZ2 shows once that it now follows グレー本2025年版 and results can change
+# (title 「ホームズ君「構造EX」」, Ver.5.20, #32). Open-HkzProject closes it; this
+# is for data opened otherwise.
+# Shown after 梁せい計算 when a beam depth entered by hand is under the computed one
+# (only OK; broken into lines, so compared without white space. Ver.5.20, #32).
+$script:ManualDepthNotice = '手入力した梁せいが算定で求めた梁せいに満たない梁があります。'
+
+$script:PassingNotices = @('構造EXVer.5.11より、『グレー本2025年版』に準拠しました。')
+
 # The message boxes of HomesKZ2 shown now (title 「ホームズ君「構造EX」」 or
 # 「ホームズ君」), with their whole text. A notice of $script:RepeatedNotices with
 # the button OK only is closed and left out, so that a command does not take
@@ -503,7 +514,18 @@ $script:RepeatedNotices = @('一括印刷を完了しました。')
 function Get-HkzMessage([int]$ProcessId, [switch]$IncludeRepeated) {
     foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title -ceq 'ホームズ君「構造EX」' -or $_.Title -ceq 'ホームズ君' })) {
         $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
-        if (-not $IncludeRepeated -and @($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0) {
+        $flatText = $text -replace '\s', ''   # line breaks ignored
+        $passing = @($script:PassingNotices | Where-Object { $flatText.Contains($_) }).Count -gt 0
+        $manual = $flatText.StartsWith($script:ManualDepthNotice, [StringComparison]::Ordinal)
+        if ($manual) {
+            $buttons = @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
+            if ($buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
+                Write-Warning ($text -replace '\s+', ' ')
+                try { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title }) 'OK' } catch { Write-Verbose "could not close the notice: $_" }
+                continue
+            }
+        }
+        if ($passing -or (-not $IncludeRepeated -and @($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0)) {
             $buttons = @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
             if ($buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
                 Write-Verbose "closing a notice left from before: $text"
@@ -786,24 +808,124 @@ function Open-HkzInputDialog([int]$ProcessId, [string]$Screen, [string]$Button, 
     return @($dialog, $main)
 }
 
-# Presses OK of an input dialog and waits until it has closed. A message whose
-# text contains one of $Notes is closed with OK and the wait goes on; any
-# other message is closed and thrown (the dialog is then cancelled with the
-# button $Cancel).
+# The notices that only tell that a change reset results (parts of their
+# text): closed with OK after an input dialog (Close-HkzInputDialog).
+$script:ResetNotices = @('梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。', '許容応力度計算の結果がリセットされました。')
+
+# Presses OK of an input dialog and waits until it has closed and the main
+# window takes input again. A message whose text contains one of $Notes is
+# closed with OK and the wait goes on; any other message is closed and thrown
+# (the dialog, if still shown, is then cancelled with the button $Cancel).
+# The dialog hides before HomesKZ2 has finished with it: a notice such as
+# 「構造計算結果がリセットされました。」 can come after, while the main window
+# is still disabled, and a press on the main window then makes HomesKZ2 fail
+# (「既にモーダルに表示されているフォームは…」, Ver.5.20 with 「建物概要」).
 function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [string]$Cancel = 'キャンセル') {
+    $main = Get-HkzMainWindow $Dialog.ProcessId
+    # Windows open before OK are not its answer.
+    $before = @(Get-HkzTopWindow -ProcessId $Dialog.ProcessId | ForEach-Object { $_.Hwnd })
     $null = Invoke-HkzButton $Dialog 'OK'
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-    while ($true) {
-        if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "'$($Dialog.Title)' did not close within $TimeoutSeconds s") }
-        Start-Sleep -Milliseconds 300
-        foreach ($m in @(Get-HkzMessage $Dialog.ProcessId)) {
-            $w = [pscustomobject]@{ Hwnd = $m.Hwnd; Title = $m.Title }
-            if (@($Notes | Where-Object { $_ -and $m.Text.Contains($_) }).Count -gt 0) { $null = Invoke-HkzButton $w 'OK'; continue }
-            Close-HkzMessage $m
-            if ([HomesKZ.Native]::IsWindow($Dialog.Hwnd)) { try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" } }
-            throw (New-HkzError "HomesKZ2 says: $($m.Text)")
+    $notes = @($Notes | Where-Object { $_ })
+    $answered = @{}   # notice window -> when OK was pressed (one closing is still listed: 2 s)
+    $presses = @{}    # notice window -> OK presses (it should close after one)
+    $turns = @{}      # message window -> turns seen (its text can come a moment after it)
+    $quiet = $null    # since when the main window takes input with nothing else shown
+    $shown = $true
+    $grace = $false   # once: 3 s more at the deadline when the dialog took OK
+    # Cancels the dialog while it is shown, once it takes input again (a message just
+    # closed above it; up to 2 s, never under another modal window), then throws
+    # (after it hid, OK was taken).
+    $fail = {
+        param([string]$Message)
+        $hid = -not $shown
+        if ($shown) {
+            $until = [DateTime]::UtcNow.AddSeconds(2)
+            while ([HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd) -and
+                -not [HomesKZ.Native]::IsWindowEnabled($Dialog.Hwnd) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
+            if ([HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowEnabled($Dialog.Hwnd)) {
+                try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" }
+            } elseif ([HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)) {
+                $Message += " ('$($Dialog.Title)' is left open under another window)"
+            } else { $hid = $true }   # it hid meanwhile (a message closed with OK let it go on)
         }
-        if (-not [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -or -not [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)) { return }
+        $after = if (-not $hid) { '' } else { " (after '$($Dialog.Title)' took OK: the change may have been made)" }
+        throw (New-HkzError "$Message$after")
+    }
+    while ($true) {
+        $late = [DateTime]::UtcNow -gt $deadline
+        if (-not $late) { Start-Sleep -Milliseconds 300 }
+        if (-not [HomesKZ.Native]::IsWindow($main.Hwnd)) { throw (New-HkzError "the main window of HomesKZ2 is gone after OK of '$($Dialog.Title)' (HomesKZ2 may have failed)") }
+        $shown = [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)
+        $enabled = [HomesKZ.Native]::IsWindowEnabled($main.Hwnd)
+        $busy = $false    # a notice or a message of HomesKZ2 is shown
+        $seen = @()       # the other windows, for errors
+        foreach ($w in @(Get-HkzTopWindow -ProcessId $Dialog.ProcessId | Where-Object { $_.Hwnd -ne $main.Hwnd -and $_.Hwnd -ne $Dialog.Hwnd })) {
+            $children = @(Get-HkzChild $w.Hwnd)
+            $text = (@($children | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
+            $seen += "'$($w.Title)' $text".Trim()
+            $buttons = @($children | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
+            $old = $before -contains $w.Hwnd
+            # A notice is closed with OK, under any title: a pure one (a result reset or a
+            # repeat, with only OK; also one from before OK), or a new one with one of $Notes.
+            $pure = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK' -and
+                (@($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0 -or
+                @($script:ResetNotices | Where-Object { $text.Contains($_) }).Count -gt 0)
+            # One of $Notes: a new message with OK, or one from before OK with only OK (the
+            # caution of 基礎梁 緊結 can come before OK, Ver.5.20).
+            $noted = @($notes | Where-Object { $text.Contains($_) }).Count -gt 0
+            $okOnly = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK'
+            if ($pure -or ($noted -and $(if ($old) { $okOnly } else { $buttons -ccontains 'OK' }))) {
+                $busy = $true
+                if ($answered.ContainsKey($w.Hwnd) -and ([DateTime]::UtcNow - $answered[$w.Hwnd]).TotalSeconds -lt 2) { continue }
+                $presses[$w.Hwnd] = 1 + $(if ($presses.ContainsKey($w.Hwnd)) { $presses[$w.Hwnd] } else { 0 })
+                if ($presses[$w.Hwnd] -gt 3) { & $fail "a notice of HomesKZ2 does not close with OK: $text" }
+                $answered[$w.Hwnd] = [DateTime]::UtcNow
+                try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
+                continue
+            }
+            # A message: a window with a button Close-HkzMessage presses, under a message
+            # title, or a message box (#32770 with a text, no progress bar and only the
+            # buttons of a message box; one can come under the main window's title).
+            $answer = @($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ', 'いいえ(&N)') -ccontains $_ }).Count -gt 0
+            $box = [HomesKZ.Native]::Cls($w.Hwnd) -ceq '#32770' -and $text -and
+                @($children | Where-Object { $_.Class -like '*msctls_progress32*' }).Count -eq 0 -and
+                @($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ', 'いいえ(&N)', 'はい', 'はい(&Y)') -cnotcontains $_ }).Count -eq 0
+            if (-not $answer -or -not ($box -or @('ホームズ君「構造EX」', 'ホームズ君', 'ホームズ君構造EX') -ccontains $w.Title)) { continue }
+            $message = [pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title; ProcessId = $Dialog.ProcessId; Text = $text }
+            if ($old) {
+                # A message from before OK: if it keeps the dialog from taking OK (the dialog
+                # stays shown and disabled 2 s), or keeps HomesKZ2 waiting at the deadline
+                # after the dialog hid, it is the reason (closed as well as it can be).
+                $stuck = $shown -and -not [HomesKZ.Native]::IsWindowEnabled($Dialog.Hwnd)
+                if (-not $stuck -and ($shown -or $enabled -or -not $late)) { continue }
+                $turns[$w.Hwnd] = 1 + $(if ($turns.ContainsKey($w.Hwnd)) { $turns[$w.Hwnd] } else { 0 })
+                if ($stuck -and $turns[$w.Hwnd] -lt 7 -and -not $late) { continue }
+                Close-HkzMessage $message
+                & $fail "a message of HomesKZ2 from before OK keeps it waiting: $text"
+            }
+            # A new message that stays 2 s (or is shown at the deadline): HomesKZ2's answer.
+            $busy = $true
+            $turns[$w.Hwnd] = 1 + $(if ($turns.ContainsKey($w.Hwnd)) { $turns[$w.Hwnd] } else { 0 })
+            if ($turns[$w.Hwnd] -lt 7 -and -not $late) { continue }
+            Close-HkzMessage $message
+            & $fail "HomesKZ2 says: $text"
+        }
+        if ($late) {
+            # Taken and quiet at the deadline (the 1 s of quiet did not fit): done.
+            if (-not $shown -and $enabled -and -not $busy) { return }
+            # Taken, or a notice was just answered (the main window may be enabled late):
+            # once, 3 s more.
+            if ((-not $shown -or $busy) -and -not $grace) { $grace = $true; $deadline = [DateTime]::UtcNow.AddSeconds(3); continue }
+            $open = $seen -join '; '
+            $was = if ($shown) { "'$($Dialog.Title)' did not close" } else { 'the main window of HomesKZ2 did not take input again' }
+            & $fail "$was within $TimeoutSeconds s after OK$(if ($open) { " (open: $open)" })"
+        }
+        # Done once the main window has taken input for 1 s with no notice or message
+        # (a notice can come a moment after the main window is enabled again).
+        if ($shown -or $busy -or -not $enabled) { $quiet = $null; continue }
+        if ($null -eq $quiet) { $quiet = [DateTime]::UtcNow; continue }
+        if (([DateTime]::UtcNow - $quiet).TotalMilliseconds -ge 1000) { return }
     }
 }
 
@@ -1427,6 +1549,10 @@ function Open-HkzProject {
         $done = Wait-HkzWindow -Label 'データを開きました。' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds
         $null = Invoke-HkzButton $done 'OK'
         Write-Verbose 'closed 「データを開きました。」'
+        # Data of Ver.5.10x or older: the notice of グレー本2025年版 comes about 0.1 s
+        # later (Ver.5.20, #32). Closed (Get-HkzMessage) within 2 s.
+        $until = [DateTime]::UtcNow.AddSeconds(2)
+        while ([DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200; $null = @(Get-HkzMessage $p.Id) }
 
         [pscustomobject]@{
             ProcessId = $p.Id
@@ -1436,9 +1562,14 @@ function Open-HkzProject {
     } finally { Exit-HkzLock $lock }
 }
 
+# The radio button of 「IFC読込設定」 that reads into the chosen plan of the open
+# data (Ver.5.20; the other, 「データを新規作成してプラン1に読み込む」, is chosen when it opens).
+$script:IfcIntoCurrent = '現在のデータの選択中のプランに読み込む'
+
 <#
 .SYNOPSIS
-Reads an IFC2x3 file of 1 to 3 storeys into new data with 「IFCファイル読込」.
+Reads an IFC2x3 file of 1 to 3 storeys into new data (or the plan of the
+open data) with 「IFCファイル読込」.
 
 .DESCRIPTION
 Chooses ファイル(F) > IFCファイル読込, closes 「IFC読込について」, opens the file,
@@ -1447,8 +1578,8 @@ the storeys of the IFC for the heights (each read again after all are
 chosen, as choosing one can reset another), and 「通り芯」 for the IfcGrid rows of
 the entity table, scrolling it when it has more rows than it shows. Then presses OK,
 closes 「建物概要」 and 「IFCファイルを読み込みました。」. The IFC is read into new
-data (「データを新規作成してプラン1に読み込む」, the default). Returns the path and
-the title of the main window.
+data (「データを新規作成してプラン1に読み込む」), or with -IntoCurrentPlan into the
+plan chosen in the open data. Returns the path and the title of the main window.
 
 The IFC needs an IfcGrid and a storey for each height, each higher than the
 one below (docs/tools.md).
@@ -1465,6 +1596,13 @@ Default, as the test files HomesKZ/tests/fixtures/box*.ifc:
 1: @{ '土台天端' = 'FD'; '1階床' = '1F'; '1階小屋梁天端' = 'RF' }
 2: @{ '土台天端' = 'FD'; '1階床' = '1F'; '2階床梁天端' = '2B'; '2階床' = '2F'; '2階小屋梁天端' = 'RF' }
 3: as 2, with '3階床梁天端' = '3B'; '3階床' = '3F'; '3階小屋梁天端' = 'RF' instead of '2階小屋梁天端'.
+
+.PARAMETER IntoCurrentPlan
+Read into the open data, replacing what its chosen plan has
+(「現在のデータの選択中のプランに読み込む」). HomesKZ2 asks nothing: a 2-storey
+project read with a 1-storey IFC (-Storeys 1) becomes 1 storey, without a
+warning (Ver.5.20). The data is not saved: Save-HkzProject keeps it, closing
+without saving drops it.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -1485,6 +1623,7 @@ function Import-HkzIfc {
         [ValidateRange(1, 3)]
         [int]$Storeys = 1,
         [hashtable]$Levels,
+        [switch]$IntoCurrentPlan,
         [int]$ProcessId,
         [switch]$DiscardChanges,
         [ValidateRange(1, 3600)]
@@ -1524,6 +1663,12 @@ function Import-HkzIfc {
         Write-Verbose "opened $Path"
 
         $set = Wait-HkzWindow -Title 'IFC読込設定' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        # A failure while 「IFC読込設定」 is shown closes it (［キャンセル］), else it blocks the next command.
+        $cancelSet = { if ([HomesKZ.Native]::IsWindow($set.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($set.Hwnd)) { try { $null = Invoke-HkzButton $set 'キャンセル' } catch { Write-Verbose "could not cancel: $_" } } }
+        try {
+        # Where to read: the chosen plan of the open data (#3; docs/survey-results.md 31),
+        # else new data as it is chosen. Chosen first: it may change the storeys shown.
+        if ($IntoCurrentPlan) { Set-HkzRadio $set $script:IfcIntoCurrent }
         $null = Invoke-HkzButton $set @('平屋', '2階建て', '3階建て')[$Storeys - 1]
         Start-Sleep -Milliseconds 500
         Select-HkzTab $set '天端の基準を選択'
@@ -1557,6 +1702,7 @@ function Import-HkzIfc {
         if ($grids -lt 1) { throw (New-HkzError 'no IfcGrid row in the entity table') }
         Write-Verbose "IfcGrid rows set to 通り芯: $grids"
         $null = Invoke-HkzButton $set 'OK'
+        } catch { $err = $_; & $cancelSet; throw $err }
 
         # After OK: 「建物概要」, then the message 「IFCファイルを読み込みました。」. Any
         # other message is a failure (such as a height that is not accepted).
@@ -1574,9 +1720,11 @@ function Import-HkzIfc {
                 # The data open now has changes that are not saved.
                 if ($DiscardChanges) { $null = Invoke-HkzButton $messages[0] 'いいえ(&N)'; Write-Verbose "discarded: $text"; continue }
                 Close-HkzMessage $messages[0]
+                Start-Sleep -Milliseconds 300; & $cancelSet
                 throw (New-HkzError "HomesKZ2 asks: $text Save the data first, or give -DiscardChanges.")
             }
             Close-HkzMessage $messages[0]
+            Start-Sleep -Milliseconds 300; & $cancelSet   # such as 「高さ設定が未設定の箇所があります。」: the settings stay open
             throw (New-HkzError "HomesKZ2 says: $text")
         }
         [pscustomobject]@{
@@ -1683,17 +1831,43 @@ function Test-HkzOutputPath([string]$Path, [string]$Extension, [bool]$Force) {
     return $Path
 }
 
-# Deletes the old file at $Path once the save dialog $Dialog is shown (HomesKZ2
-# is about to write it, so an earlier failure keeps the old file). If it cannot
-# be deleted, cancels the dialog and throws.
-function Remove-HkzOldOutput([string]$Path, $Dialog) {
-    if (-not (Test-Path -LiteralPath $Path)) { return }
-    try { Remove-Item -LiteralPath $Path; Write-Verbose "removed the old $Path" }
-    catch {
-        $err = $_
-        try { $null = Invoke-HkzButton $Dialog 'キャンセル' } catch { Write-Verbose "could not cancel the save dialog: $_" }
-        throw $err
+# Deletes the old files at $Path once the save dialog $Dialog is shown (HomesKZ2
+# is about to write them, so an earlier failure keeps the old files). Each is
+# first opened alone to see that it can go; if one cannot, none is deleted, the
+# dialog is cancelled and it throws.
+function Remove-HkzOldOutput([string[]]$Path, $Dialog) {
+    foreach ($p in $Path) {
+        if (-not (Test-Path -LiteralPath $p)) { continue }
+        try { ([System.IO.File]::Open($p, 'Open', 'ReadWrite', 'None')).Dispose() }
+        catch {
+            $err = $_
+            try { $null = Invoke-HkzButton $Dialog 'キャンセル' } catch { Write-Verbose "could not cancel the save dialog: $_" }
+            $why = if ($err.Exception.InnerException) { $err.Exception.InnerException.Message } else { $err.Exception.Message }
+            throw (New-HkzError "the old file cannot be replaced: $p ($why)")
+        }
     }
+    foreach ($p in $Path) {
+        if (-not (Test-Path -LiteralPath $p)) { continue }
+        try { Remove-Item -LiteralPath $p; Write-Verbose "removed the old $p" }
+        catch {
+            $err = $_
+            try { $null = Invoke-HkzButton $Dialog 'キャンセル' } catch { Write-Verbose "could not cancel the save dialog: $_" }
+            throw $err
+        }
+    }
+}
+
+# The files <name>_N.pdf (N = 2, 3, ...) next to $Path (<name>.pdf), in the order
+# of N: the parts of a PDF that HomesKZ2 splits (梁せい計算書 of many pages).
+function Get-HkzSplitPdf([string]$Path) {
+    $dir = [System.IO.Path]::GetDirectoryName($Path)
+    $base = [System.IO.Path]::GetFileNameWithoutExtension($Path)
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }
+    $pattern = '^' + [regex]::Escape($base) + '_([1-9][0-9]*)\.pdf$'   # as HomesKZ2 names them: no leading 0
+    @(Get-ChildItem -LiteralPath $dir -File | ForEach-Object {
+            $m = [regex]::Match($_.Name, $pattern, 'IgnoreCase')
+            if ($m.Success -and $m.Groups[1].Value.Length -le 9 -and [int]$m.Groups[1].Value -ge 2) { [pscustomobject]@{ N = [int]$m.Groups[1].Value; Path = $_.FullName } }
+        } | Sort-Object N | ForEach-Object Path)
 }
 
 # Whether the message $Text of HomesKZ2 names the file $Path on a line of its own.
@@ -1716,8 +1890,11 @@ function Test-HkzMessagePath([string]$Text, [string]$Path) {
 # message starting with $Done, which does not name the file, as 「一括印刷を完了
 # しました。」 of 梁せい計算書). Checks the file is a whole PDF. Returns the path and
 # the size. HomesKZ2 then opens the PDF in the default PDF viewer, which is
-# another app and is left as it is.
-function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '') {
+# another app and is left as it is. The files $Also (old parts of a split
+# output) are deleted with the old $Path. A message (with only OK) that starts
+# with one of $Notices is closed and the wait goes on. With $Done, returns
+# also its text (Text).
+function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '', [string[]]$Also = @(), [string[]]$Notices = @()) {
     # The notice of 1/2 of 壁量 NG data comes with the save dialog of the
     # permit reports (#12): answered while waiting for it, and after it
     # before the file name is given.
@@ -1725,20 +1902,30 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds -Answer $wall
     $null = Close-HkzNotice $ProcId $wall 1500
     # ［キャンセル］ of the save dialog also closes the report window (Ver.5.16A).
-    Remove-HkzOldOutput $Path $save
+    Remove-HkzOldOutput (@($Path) + @($Also)) $save
     Set-HkzFileName $save $Path
+    # A $Done message left from an earlier output (or shown again) is closed
+    # first, so that the one that comes after 保存 is this output's.
+    if ($Done) {
+        foreach ($m in @(Get-HkzMessage $ProcId -IncludeRepeated | Where-Object { $_.Text.StartsWith($Done, [StringComparison]::Ordinal) })) { Close-HkzMessage $m }
+    }
     $null = Invoke-HkzButton $save '保存(&S)'
     Write-Verbose "writing $Path"
 
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $sawDone = $false   # $Done came before the PDF was whole
+    $doneText = ''
     $turns = @{}        # message window -> turns seen without being answered
     $answered = @{}     # notice window -> when answered (still listed while it closes)
     $count = @{}        # notice window -> times answered (one that stays after 3 is thrown)
     while ($true) {
         if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the PDF was not written within $TimeoutSeconds s") }
         Start-Sleep -Milliseconds 500
-        if ($sawDone -and (Test-HkzPdfFile $Path) -ge 0) { break }
+        if ($sawDone -and (Test-HkzPdfFile $Path) -ge 0) {
+            $doneText = Read-HkzLaterDone $ProcId $Done $doneText
+            if ($script:LaterDoneFound) { $sawDone = $false }   # a later one was taken
+            break
+        }
         # Not a notice answered in the last 2 s (it is still listed while it closes).
         $msg = @(Get-HkzMessage $ProcId -IncludeRepeated:([bool]$Done) | Where-Object { -not ($answered.ContainsKey($_.Hwnd) -and ([DateTime]::UtcNow - $answered[$_.Hwnd]).TotalSeconds -lt 2) })
         if ($msg.Count -eq 0) { continue }
@@ -1755,13 +1942,20 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
         # fail: 3 turns (1.5 s) before it is taken as it is.
         $turns[$msg[0].Hwnd] = 1 + $(if ($turns.ContainsKey($msg[0].Hwnd)) { $turns[$msg[0].Hwnd] } else { 0 })
         if ($turns[$msg[0].Hwnd] -lt 3) { continue }
+        $buttons = @(Get-HkzChild $msg[0].Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
+        # Compared without white space (HomesKZ2 breaks the lines of some).
+        $flat = $text -replace '\s', ''
+        $notice = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK' -and @($Notices | Where-Object { $_ -and $flat.StartsWith(($_ -replace '\s', ''), [StringComparison]::Ordinal) }).Count -gt 0
         Close-HkzMessage $msg[0]
+        if ($notice) { Write-Verbose "notice while writing: $text"; continue }
         if ($Done) {
             if (-not $text.StartsWith($Done, [StringComparison]::Ordinal)) { throw (New-HkzError "HomesKZ2 says: $text") }
             # $Done does not name the file: one shown again from an earlier
             # output (Get-HkzMessage) comes before the file is whole. Wait on.
             # Also when HomesKZ2 still writes it: it is taken once it is whole.
-            if ((Test-HkzPdfFile $Path) -lt 0) { Write-Verbose "'$text' before the PDF is whole: waiting on"; $sawDone = $true; continue }
+            if ((Test-HkzPdfFile $Path) -lt 0) { Write-Verbose "'$text' before the PDF is whole: waiting on"; $sawDone = $true; $doneText = $text; continue }
+            $doneText = Read-HkzLaterDone $ProcId $Done $text
+            $sawDone = $false   # taken after the file was whole
             break
         }
         if (-not $text.StartsWith('PDFファイルを出力しました。')) { throw (New-HkzError "HomesKZ2 says: $text") }
@@ -1772,10 +1966,32 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-HkzError "HomesKZ2 reported the PDF, but there is no file: $Path") }
     $length = Test-HkzPdfFile $Path
     if ($length -lt 0) { throw (New-HkzError "the file is not a complete PDF: $Path") }
-    [pscustomobject]@{
+    $r = [pscustomobject]@{
         Path   = $Path
         Length = $length
     }
+    # With $Done, its text too (for the caller, not the user).
+    if ($Done) {
+        $r | Add-Member -NotePropertyName Text -NotePropertyValue $doneText
+        $r | Add-Member -NotePropertyName Early -NotePropertyValue $sawDone   # only a $Done from before the file was whole
+    }
+    $r
+}
+
+# The text of $Done to take: one that comes within 3 s after $Text (the first
+# one seen may be of an earlier output, shown again), else $Text. Closes them.
+function Read-HkzLaterDone([int]$ProcId, [string]$Done, [string]$Text) {
+    $script:LaterDoneFound = $false   # whether one came
+    $until = [DateTime]::UtcNow.AddSeconds(3)
+    while ([DateTime]::UtcNow -lt $until) {
+        Start-Sleep -Milliseconds 300
+        foreach ($m in @(Get-HkzMessage $ProcId -IncludeRepeated | Where-Object { $_.Text.StartsWith($Done, [StringComparison]::Ordinal) })) {
+            Close-HkzMessage $m
+            $Text = $m.Text
+            $script:LaterDoneFound = $true
+        }
+    }
+    return $Text
 }
 
 # The size of the file $Path if it is a whole PDF (it starts with "%PDF-" and
@@ -2053,7 +2269,7 @@ function Set-HkzDesignerInfo {
             }
             if ($radio) { Set-HkzRadio $dialog $radio }
         } catch { Stop-HkzInputDialog $dialog; throw }
-        Close-HkzInputDialog $dialog @() $TimeoutSeconds
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
 
         $dialog = & $open
         try {
@@ -2167,7 +2383,7 @@ function Set-HkzClearHeight {
                 Set-HkzEditText (& $field $dialog $k) $want[$k] $k
             }
         } catch { & $cancel $dialog; throw }
-        Close-HkzInputDialog $dialog @('梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。') $TimeoutSeconds 'ｷｬﾝｾﾙ'
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds 'ｷｬﾝｾﾙ'
 
         $dialog = & $open
         try {
@@ -2249,7 +2465,7 @@ function Set-HkzLoadSetting {
             $wrong = @($combos.Keys | Where-Object { (& $shown $combos[$_]) -ne $combos[$_].Index })
             if ($wrong.Count -gt 0) { throw (New-HkzError "the load patterns of these parts did not stay: $($wrong -join ', ')") }
         } catch { Stop-HkzInputDialog $dialog; throw }
-        Close-HkzInputDialog $dialog @() $TimeoutSeconds
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
         [pscustomobject]@{ DeadLoadPattern = $DeadLoadPattern }
     } finally { Exit-HkzLock $lock }
 }
@@ -2291,7 +2507,7 @@ function Set-HkzExternalForce {
     try {
         $dialog = (Open-HkzInputDialog $ProcessId '荷重外力' '外力設定' '外力設定' $TimeoutSeconds)[0]
         try { Set-HkzFieldText $dialog $label $text } catch { Stop-HkzInputDialog $dialog; throw }
-        Close-HkzInputDialog $dialog @() $TimeoutSeconds
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
         # Read back what HomesKZ2 kept (it shows 「3.50」 for 3.5).
         $dialog = (Open-HkzInputDialog $ProcessId '荷重外力' '外力設定' '外力設定' $TimeoutSeconds)[0]
         $kept = [HomesKZ.Native]::Text([HomesKZ.Native]::FieldNear((Get-HkzLabel $dialog $label), $false))
@@ -2354,7 +2570,7 @@ function Set-HkzRoofSetting {
                 Write-Verbose "$k $($fields[$k])"
             }
         } catch { Stop-HkzInputDialog $dialog; throw }
-        Close-HkzInputDialog $dialog @() $TimeoutSeconds
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
         [pscustomobject]@{ RoofingSpec = $RoofingSpec; UpliftCapacity = $UpliftCapacity }
     } finally { Exit-HkzLock $lock }
 }
@@ -2443,7 +2659,7 @@ function Set-HkzFoundationSpec {
         # 変更されています。…よろしいですか？」, OK/キャンセル); the results reset (Ver.5.20).
         # The caution of フックなし (「▼留意事項 ：…プログラム認定の対象外になります。…」) is the
         # designer's to read: it is thrown.
-        Close-HkzInputDialog $dialog @('［基礎梁のせん断補強筋と主筋の緊結］が', '[基礎梁のせん断補強筋と主筋の緊結]', '梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。') $TimeoutSeconds
+        Close-HkzInputDialog $dialog (@('［基礎梁のせん断補強筋と主筋の緊結］が', '[基礎梁のせん断補強筋と主筋の緊結]') + $script:ResetNotices) $TimeoutSeconds
 
         # Read back what HomesKZ2 kept.
         $dialog = & $open
@@ -2685,6 +2901,11 @@ function Invoke-HkzBeamCalc {
         } finally {
             if ([HomesKZ.Native]::IsWindow($calc.Hwnd)) { try { Close-HkzWindow $calc } catch { Write-Verbose "could not close '梁せい計算': $_" } }
         }
+        # 「手入力した梁せいが算定で求めた梁せいに満たない梁があります。…」 (only OK)
+        # comes about when the calculation ends (Ver.5.20, #32): Get-HkzMessage
+        # writes it as a warning and closes it, here (2 s) or in a later command.
+        $until = [DateTime]::UtcNow.AddSeconds(2)
+        while ([DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200; $null = @(Get-HkzMessage $procId) }
         [pscustomobject]@{
             Total       = if ($counts) { $counts.Total } else { $null }
             NG          = if ($counts) { $counts.NG } else { $null }
@@ -2713,10 +2934,14 @@ a PDF button: presses its ［Print］, chooses the printer 「Microsoft Print to
 (Windows), OK, gives $Path to 「印刷結果を名前を付けて保存」 and waits until the
 PDF is written (HomesKZ2 says nothing), then closes the preview.
 
-Returns the path and the size of the file.
+Returns the path and the size of the file. With many pages, HomesKZ2 splits
+計算書 into <name>.pdf, <name>_2.pdf, ... (462 pages: 408 and 59): Paths lists
+all the files it wrote, in order (Path is the first).
 
 .PARAMETER Path
-The absolute path of the .pdf file to write. Its folder must exist.
+The absolute path of the .pdf file to write. Its folder must exist. For
+計算書, the files <name>_N.pdf of an earlier split output are also there, and
+-Force replaces them too.
 
 .PARAMETER Report
 計算書 (the default) or 計算結果一覧表.
@@ -2725,7 +2950,10 @@ The absolute path of the .pdf file to write. Its folder must exist.
 For 計算書: 「すべて印刷」 instead of 「荷重負担図と計算表のみ印刷」 (about 1.5 times the pages).
 
 .PARAMETER Force
-Replace the file if it exists (it is deleted first). Without it, an existing file is an error.
+Replace the file if it exists (it is deleted first; for 計算書 also every file
+<name>_N.pdf next to it, N from 2 without a leading 0, as HomesKZ2 names the
+parts of a split output, whoever wrote them). Without it, an existing file is
+an error.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -2750,9 +2978,21 @@ function Export-HkzBeamReport {
     $ErrorActionPreference = 'Stop'
     $Path = Test-HkzOutputPath $Path '.pdf' $Force.IsPresent
     if ($All -and $Report -ne '計算書') { throw (New-Object System.ArgumentException '-All is for -Report 計算書 only.') }
+    # The parts of an earlier split 計算書 (<name>_2.pdf, ...) would be taken for
+    # this output's: replaced with -Force like $Path, else an error.
+    $oldParts = @()
+    if ($Report -eq '計算書') {
+        $oldParts = @(Get-HkzSplitPdf $Path)
+        foreach ($part in $oldParts) { $null = Test-HkzOutputPath $part '.pdf' $Force.IsPresent }
+    }
 
     $lock = Enter-HkzLock
     try {
+        # Listed again once the lock is held (another run may have written some).
+        if ($Report -eq '計算書') {
+            $oldParts = @(Get-HkzSplitPdf $Path)
+            foreach ($part in $oldParts) { $null = Test-HkzOutputPath $part '.pdf' $Force.IsPresent }
+        }
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:BeamScreen
         $procId = $main.ProcessId
         $null = Invoke-HkzPress (Get-HkzButtonLoose $main '伏図・計算書 印刷').Hwnd
@@ -2795,7 +3035,63 @@ function Export-HkzBeamReport {
                 } else { $unread = 0 }
                 Start-Sleep -Milliseconds 300
             }
-            Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。'
+            # The notice of a beam depth by hand under the computed one, if left from
+            # Invoke-HkzBeamCalc, is closed while writing (the PDF is still written).
+            $result = Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。' $oldParts @($script:ManualDepthNotice)
+            # The parts: 「一括印刷を完了しました。」 (of this output: Save-HkzPdf
+            # closed those left before) comes after all of them are written, and
+            # says how many there are (「…2ファイルに分けて出力しました。」, Ver.5.20;
+            # broken into lines, so read without white space).
+            # A part not yet whole (still being flushed) or not yet listed is
+            # waited for, up to 60 s.
+            $until = [DateTime]::UtcNow.AddSeconds(60)
+            $count = if (($result.Text -replace '\s', '') -match '([0-9]+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
+            if ($result.Early) {
+                # The only message came before <name>.pdf was whole: it may be an earlier
+                # output's shown again, while HomesKZ2 goes on to <name>_2.pdf. A later
+                # message is waited for 120 s, and on while a part is still being
+                # written (up to -TimeoutSeconds); without one, a warning (the message
+                # may have been this output's, taken while the file was being flushed).
+                $watch = [DateTime]::UtcNow.AddSeconds(120)
+                $outputEnd = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+                $gotLater = $false
+                while ([DateTime]::UtcNow -lt $outputEnd -and ([DateTime]::UtcNow -lt $watch -or
+                        @(Get-HkzSplitPdf $Path | Where-Object { (Test-HkzPdfFile $_) -lt 0 }).Count -gt 0)) {
+                    Start-Sleep -Milliseconds 500
+                    $all = @(Get-HkzMessage $procId -IncludeRepeated)
+                    $other = @($all | Where-Object { -not $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })
+                    if ($other.Count -gt 0) { Close-HkzMessage $other[0]; throw (New-HkzError "HomesKZ2 says: $($other[0].Text)") }
+                    $later = @($all | Where-Object { $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })
+                    if ($later.Count -gt 0) {
+                        Close-HkzMessage $later[0]
+                        $count = if (($later[0].Text -replace '\s', '') -match '([0-9]+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
+                        $gotLater = $true
+                        break
+                    }
+                }
+                if (-not $gotLater) { Write-Warning "no later 「一括印刷を完了しました。」 after the PDF was whole: the parts found are returned" }
+                $until = [DateTime]::UtcNow.AddSeconds(60)
+            }
+            $parts = @(Get-HkzSplitPdf $Path)
+            # The count is checked with a warning only (the message may be an earlier
+            # output's shown again).
+            while ($count -gt 0 -and $parts.Count + 1 -lt $count -and [DateTime]::UtcNow -lt $until) {
+                Start-Sleep -Milliseconds 500
+                $parts = @(Get-HkzSplitPdf $Path)
+            }
+            if ($count -gt 0 -and $parts.Count + 1 -ne $count) { Write-Warning "HomesKZ2 says it wrote $count files, found $($parts.Count + 1): $($result.Text)" }
+            foreach ($part in $parts) {
+                while ((Test-HkzPdfFile $part) -lt 0) {
+                    if ([DateTime]::UtcNow -gt $until) { throw (New-HkzError "the file is not a complete PDF: $part") }
+                    Start-Sleep -Milliseconds 500
+                }
+                Write-Verbose "HomesKZ2 split the PDF: $part"
+            }
+            [pscustomobject]@{
+                Path   = $result.Path
+                Length = $result.Length
+                Paths  = @(@($result.Path) + $parts)
+            }
         } else {
             $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $menu '梁せい計算条件・計算結果一覧表' }).Hwnd
             # 「性能表示の壁の配置の判定画面が未確認のため、計算書にはプログラム認定番号は
@@ -2839,7 +3135,7 @@ function Export-HkzBeamReport {
             } finally {
                 if ([HomesKZ.Native]::IsWindow($preview.Hwnd)) { try { Close-HkzWindow $preview } catch { Write-Verbose "could not close the preview: $_" } }
             }
-            [pscustomobject]@{ Path = $Path; Length = $length }
+            [pscustomobject]@{ Path = $Path; Length = $length; Paths = @($Path) }
         }
     } finally { Exit-HkzLock $lock }
 }
@@ -3093,6 +3389,137 @@ function Close-HkzProject {
     } finally { Exit-HkzLock $lock }
 }
 
+# The items of the folder tree $Tree (SysTreeView32 of 「フォルダーの参照」) read
+# with MSAA (Native.AccItems): Id, State, Depth, Name.
+function Read-HkzFolderTree([IntPtr]$Tree, [switch]$Quiet) {
+    $lines = [HomesKZ.Native]::AccItems($Tree, 5000)
+    if ($null -eq $lines) {
+        if ($Quiet) { return }   # nothing: read again later
+        throw (New-HkzError 'the folder tree did not answer (MSAA)')
+    }
+    foreach ($l in $lines) {
+        $f = $l -split "`t", 5
+        $depth = 0
+        if (-not [int]::TryParse($f[3], [ref]$depth)) { $depth = -1 }
+        [pscustomobject]@{ Id = [int]$f[0]; State = [int]$f[2]; Depth = $depth; Name = $f[4] }
+    }
+}
+
+# The index in $Items of the item reached by the names $Names from the top:
+# the first a drive (or other item) anywhere, each next one a child (depth + 1)
+# of the one before, below it and before the next item of its depth or less.
+# -1 if one is not there (a folder not opened yet).
+function Find-HkzFolderItem($Items, [string[]]$Names) {
+    $at = -1
+    for ($n = 0; $n -lt $Names.Count; $n++) {
+        if ($n -eq 0) {
+            # The drive: an item at the depth of drives (2: under PC).
+            for ($i = 0; $i -lt $Items.Count; $i++) { if ($Items[$i].Depth -eq 2 -and $Items[$i].Name -ieq $Names[0]) { $at = $i; break } }
+            if ($at -lt 0) { return -1 }
+            continue
+        }
+        $depth = $Items[$at].Depth
+        $found = -1
+        for ($i = $at + 1; $i -lt $Items.Count -and ($Items[$i].Depth -gt $depth -or $Items[$i].Depth -eq -1); $i++) {
+            # An item whose depth could not be read (-1): not known where it
+            # belongs, so not found yet (read again).
+            if ($Items[$i].Depth -eq -1) { return -1 }
+            if ($Items[$i].Depth -eq $depth + 1 -and $Items[$i].Name -ieq $Names[$n]) { $found = $i; break }
+        }
+        if ($found -lt 0) { return -1 }
+        $at = $found
+    }
+    return $at
+}
+
+# Waits up to $Seconds for the item reached by $Names (Find-HkzFolderItem) to be
+# in the folder tree $Tree, the same item and id on two reads 300 ms apart
+# (children come a moment after a folder is opened, maybe in parts, and the ids
+# can be numbered again in between). Returns the items and the index (-1 if not there).
+function Wait-HkzFolderItem([IntPtr]$Tree, [string[]]$Names, [int]$Seconds = 10) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    while ($true) {
+        $items = @(Read-HkzFolderTree $Tree -Quiet)
+        $i = Find-HkzFolderItem $items $Names
+        if ($i -ge 0) {
+            Start-Sleep -Milliseconds 300
+            $again = @(Read-HkzFolderTree $Tree -Quiet)
+            $j = Find-HkzFolderItem $again $Names
+            if ($j -ge 0 -and $again[$j].Id -eq $items[$i].Id) { return @{ Items = $again; Index = $j } }
+        }
+        if ([DateTime]::UtcNow -gt $deadline) { return @{ Items = $items; Index = -1 } }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+# Chooses the folder $Folder (an existing absolute path on a drive) in the
+# folder tree $Tree of 「フォルダーの参照」: selects its drive (「… (C:)」; under
+# 「PC」, which is opened first if the drive is not shown), then each folder
+# below (accSelect selects and opens an item; docs/survey-results.md 30).
+# Checks the last one is selected. Throws if a folder is not in the tree.
+function Select-HkzFolderInTree([IntPtr]$Tree, [string]$Folder) {
+    $parts = @($Folder.TrimEnd('\') -split '\\')
+    $driveTail = '(' + $parts[0].ToUpperInvariant() + ')'
+    # The tree may still be filled when the dialog shows: read until it has items (10 s).
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while ($true) {
+        $items = @(Read-HkzFolderTree $Tree -Quiet)
+        if ($items.Count -gt 0 -or [DateTime]::UtcNow -gt $deadline) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    if ($items.Count -eq 0) { throw (New-HkzError 'the folder tree did not answer (MSAA)') }
+    $isDrive = { param($it) $it.Depth -eq 2 -and $it.Name.ToUpperInvariant().EndsWith($driveTail) }
+    $drive = @($items | Where-Object { & $isDrive $_ })
+    if ($drive.Count -eq 0) {
+        # 「PC」 (Windows 10/11; older or other languages name it so too).
+        $pc = @($items | Where-Object { $_.Depth -eq 1 -and @('PC', 'This PC', 'コンピューター', 'マイ コンピュータ', 'Computer') -contains $_.Name })
+        if ($pc.Count -eq 0) { throw (New-HkzError "no drive '$($parts[0])' nor 'PC' in the folder tree") }
+        if (-not [HomesKZ.Native]::AccSelect($Tree, $pc[0].Id, 5000)) { throw (New-HkzError "could not select '$($pc[0].Name)' in the folder tree") }
+        # The drives come a moment after PC is opened (up to 10 s).
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while ($true) {
+            Start-Sleep -Milliseconds 500
+            $items = @(Read-HkzFolderTree $Tree -Quiet)
+            $drive = @($items | Where-Object { & $isDrive $_ })
+            if ($drive.Count -gt 0 -or [DateTime]::UtcNow -gt $deadline) { break }
+        }
+        if ($drive.Count -eq 0) { throw (New-HkzError "no drive '$($parts[0])' in the folder tree") }
+    }
+    $names = @($drive[0].Name) + @($parts | Select-Object -Skip 1)
+    for ($n = 1; $n -le $names.Count; $n++) {
+        $w = Wait-HkzFolderItem $Tree ($names[0..($n - 1)])
+        $items = $w.Items; $i = $w.Index
+        if ($i -lt 0) { throw (New-HkzError "no folder '$($names[$n - 1])' in the folder tree (under $($names[0..([Math]::Max(0, $n - 2))] -join '\')). The tree shows the names Explorer shows: a folder whose name is translated (such as C:\Users), hidden (AppData) or given in a short 8.3 name cannot be chosen") }
+        # Selected already but not open (such as the drive of the data folder
+        # C:\): selecting it again opens nothing, so its parent first (open
+        # already; not another drive, which may ask for a disk).
+        $parent = -1
+        for ($k = $i - 1; $k -ge 0; $k--) { if ($items[$k].Depth -ge 0 -and $items[$k].Depth -lt $items[$i].Depth) { $parent = $k; break } }
+        if (($items[$i].State -band 0x2) -ne 0 -and ($items[$i].State -band 0x400) -ne 0 -and $parent -ge 0) {
+            if (-not [HomesKZ.Native]::AccSelect($Tree, $items[$parent].Id, 5000)) { throw (New-HkzError "could not select the item above '$($names[$n - 1])' in the folder tree") }
+            $w = Wait-HkzFolderItem $Tree ($names[0..($n - 1)])
+            $items = $w.Items; $i = $w.Index
+            if ($i -lt 0) { throw (New-HkzError "'$($names[$n - 1])' is gone from the folder tree after another item was selected") }
+        }
+        # A call that does not answer in 5 s is thrown (and the dialogs cancelled):
+        # it could still go through later, so no step goes on after it.
+        if (-not [HomesKZ.Native]::AccSelect($Tree, $items[$i].Id, 5000)) { throw (New-HkzError "could not select '$($names[$n - 1])' in the folder tree") }
+        # The ids may have been numbered again just before: this item (by its
+        # place in the tree) must be the one selected, within 5 s.
+        $until = [DateTime]::UtcNow.AddSeconds(5)
+        while ($true) {
+            Start-Sleep -Milliseconds 300
+            $now = @(Read-HkzFolderTree $Tree -Quiet)
+            $k = Find-HkzFolderItem $now ($names[0..($n - 1)])
+            if ($k -ge 0 -and ($now[$k].State -band 0x2) -ne 0) { break }
+            if ([DateTime]::UtcNow -gt $until) {
+                $sel = @($now | Where-Object { ($_.State -band 0x2) -ne 0 } | ForEach-Object Name)
+                throw (New-HkzError "'$($names[$n - 1])' is not selected in the folder tree (selected: $($sel -join ', '))")
+            }
+        }
+    }
+}
+
 <#
 .SYNOPSIS
 Saves the open data to a project file (.HK5) with 「建物データ保存」.
@@ -3108,12 +3535,15 @@ an error. Waits for 「データを保存しました。」. Returns the path an
 the main window (which shows the new file name).
 
 HomesKZ2 saves into the folder shown as 「データフォルダ」 (the folder of the
-open file; C:\HomesKZ\Data\ for new data). Choosing another folder takes a
-folder tree, which is not supported: -Path must be in that folder.
+open file; C:\HomesKZ\Data\ for new data). When the folder of -Path is
+another, presses ［フォルダ選択］ and chooses it in the tree of 「フォルダーの参照」
+(MSAA: UI Automation does not see the tree), then checks 「データフォルダ」
+shows it. HomesKZ2 keeps that folder for the next save, also as its own
+setting (C:\HomesKZ\Def2\TargetFolder.def changed; Ver.5.20).
 
 .PARAMETER Path
-The absolute path of the .HK5 file to save as. Its folder must be the one
-HomesKZ2 shows. Needed for data that has no file yet (read from IFC, or new).
+The absolute path of the .HK5 file to save as. Its folder must exist.
+Needed for data that has no file yet (read from IFC, or new).
 
 .PARAMETER Force
 Replace another file at -Path.
@@ -3162,18 +3592,56 @@ function Save-HkzProject {
         $nameBox = [HomesKZ.Native]::FieldNear((Get-HkzLabel $dialog 'ファイル名'), $false)
         if ($nameBox -eq [IntPtr]::Zero) { & $cancel; throw (New-HkzError "no edit box next to 'ファイル名' in '$($dialog.Title)'") }
         $current = [HomesKZ.Native]::Text($nameBox)
+        $folderNote = ''   # told in an error after the folder was changed
 
         if ($Path) {
             $dir = [System.IO.Path]::GetDirectoryName($Path).TrimEnd('\') + '\'
-            if (-not [string]::Equals($dir, $folder, [StringComparison]::OrdinalIgnoreCase)) {
-                & $cancel
-                throw (New-Object System.ArgumentException "HomesKZ2 saves into $folder; saving into another folder is not supported: $Path")
-            }
             $name = [System.IO.Path]::GetFileNameWithoutExtension($Path)
-            # The file the data was opened from is saved over without a question; another needs -Force.
-            if ($name -ine $current -and (Test-Path -LiteralPath $Path) -and -not $Force) {
+            $sameFolder = [string]::Equals($dir, $folder, [StringComparison]::OrdinalIgnoreCase)
+            # The file the data was opened from is saved over without a question;
+            # another needs -Force (checked before the folder is changed).
+            if (-not ($sameFolder -and $name -ieq $current) -and (Test-Path -LiteralPath $Path) -and -not $Force) {
                 & $cancel
                 throw (New-Object System.ArgumentException "The file exists: $Path (give -Force to replace it)")
+            }
+            if (-not $sameFolder) {
+                if ($dir -notmatch '^[A-Za-z]:\\') { & $cancel; throw (New-Object System.ArgumentException "Path must be on a drive (C:\...): $Path") }
+                Write-Verbose "choosing the folder $dir (was $folder)"
+                $browse = $null
+                try {
+                    $null = Invoke-HkzButton $dialog 'フォルダ選択'
+                    $browse = Wait-HkzWindow -Title 'フォルダーの参照' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -FailOnMessage
+                    $trees = @(Get-HkzChild $browse.Hwnd | Where-Object { $_.Visible -and $_.Class -ceq 'SysTreeView32' })
+                    if ($trees.Count -ne 1) { throw (New-HkzError "expected 1 folder tree in '$($browse.Title)', found $($trees.Count)") }
+                    Select-HkzFolderInTree $trees[0].Hwnd $dir
+                    $null = Invoke-HkzButton $browse 'OK'
+                    # It closes (else its キャンセル below, before that of the save dialog).
+                    $until = [DateTime]::UtcNow.AddSeconds(5)
+                    while ([HomesKZ.Native]::IsWindow($browse.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($browse.Hwnd)) {
+                        if ([DateTime]::UtcNow -gt $until) { throw (New-HkzError "'$($browse.Title)' did not close after OK") }
+                        Start-Sleep -Milliseconds 200
+                    }
+                } catch {
+                    $err = $_
+                    if ($browse -and [HomesKZ.Native]::IsWindow($browse.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($browse.Hwnd)) {
+                        try { $null = Invoke-HkzButton $browse 'キャンセル' } catch { Write-Verbose "could not cancel: $_" }
+                    }
+                    & $cancel
+                    throw $err
+                }
+                # 「データフォルダ」 shows the folder chosen.
+                $shown = $null
+                $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                while ([DateTime]::UtcNow -lt $deadline) {
+                    Start-Sleep -Milliseconds 300
+                    $labels = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.EndsWith('\') -and $_.Text -match '^[A-Za-z]:\\|^\\\\' })
+                    if ($labels.Count -eq 1) { $shown = [System.IO.Path]::GetFullPath($labels[0].Text); if ([string]::Equals($shown, $dir, [StringComparison]::OrdinalIgnoreCase)) { break } }
+                }
+                if (-not [string]::Equals($shown, $dir, [StringComparison]::OrdinalIgnoreCase)) {
+                    & $cancel
+                    throw (New-HkzError "the data folder is '$shown' after choosing $dir")
+                }
+                $folderNote = " (HomesKZ2's data folder is now $dir, not $folder)"
             }
             Set-HkzFieldText $dialog 'ファイル名' $name
         } else {
@@ -3195,11 +3663,11 @@ function Save-HkzProject {
                 if ($Force) { $null = Invoke-HkzButton $w 'OK'; continue }
                 # キャンセル closes 「建物データ保存」 too, without saving.
                 $null = Invoke-HkzButton $w 'キャンセル'
-                throw (New-Object System.ArgumentException "The file exists: $Path (give -Force to replace it)")
+                throw (New-Object System.ArgumentException "The file exists: $Path (give -Force to replace it)$folderNote")
             }
             Close-HkzMessage $msg[0]
             if (@(Get-HkzTopWindow -Title '建物データ保存' -ProcessId $procId).Count -gt 0) { & $cancel }
-            throw (New-HkzError "HomesKZ2 says: $text")
+            throw (New-HkzError "HomesKZ2 says: $text$folderNote")
         }
         # The title of the main window shows the new file name 1 or 2 s after OK.
         $fileName = [System.IO.Path]::GetFileName($Path)
@@ -3226,8 +3694,19 @@ Shows the menu screen and presses its image button 「BIM図面審査（IFCフ�
 Gives $Path to it and waits for 「IFCファイルの出力が完了しました。」. Returns the
 path and the size of the file.
 
+When some results are not calculated (such as after an edit reset 梁せい計算),
+HomesKZ2 first asks 「…未設定・未計算の部位は、寸法が正しく出力されない場合が
+あります。IFC出力を続行してもよろしいですか？」. Without -AllowUncalculated the
+command answers ［キャンセル］ and throws (nothing is written): calculate first
+(Invoke-HkzBeamCalc, ...). Beams without a calculated depth can be left out of
+the IFC or have another depth (docs/survey-results.md 25).
+
 .PARAMETER Path
 The absolute path of the .ifc file to write. Its folder must exist.
+
+.PARAMETER AllowUncalculated
+Answer OK to 「IFC出力を続行してもよろしいですか？」 and write the IFC with the parts
+that are not calculated.
 
 .PARAMETER Force
 Replace the file if it exists (it is deleted first). Without it, an existing file is an error.
@@ -3244,6 +3723,7 @@ function Export-HkzIfc {
     param(
         [Parameter(Mandatory = $true, Position = 0)]
         [string]$Path,
+        [switch]$AllowUncalculated,
         [switch]$Force,
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
@@ -3259,7 +3739,23 @@ function Export-HkzIfc {
         # 「BIM図面審査（IFCファイル出力）」: 150 x 47 at 995,617 of the menu screen's
         # panel; the other buttons of 「CAD・他ソフト連携」 have the same size (Ver.5.16A, 100 %).
         $null = Invoke-HkzButtonAt $main -Width 150 -Height 47 -Offset 995, 617
-        $save = Wait-HkzWindow -Title 'IFCファイルの保存' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        # 「・梁せいが未設定・未計算の横架材があります。…IFC出力を続行してもよろしいですか？」
+        # ([OK] [キャンセル], Ver.5.20) comes first when results are not calculated.
+        $question = @{ 'IFC出力を続行してもよろしいですか' = $(if ($AllowUncalculated) { 'OK' } else { 'キャンセル' }) }
+        $answer = if ($AllowUncalculated) { $question } else { @{} }
+        $decline = if ($AllowUncalculated) { @{} } else { $question }
+        try {
+            $save = Wait-HkzWindow -Title 'IFCファイルの保存' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $answer -Decline $decline -FailOnMessage
+        } catch {
+            $err = $_
+            # A message closed with OK (-FailOnMessage) may let HomesKZ2 go on to
+            # the save dialog after all: cancel it if it comes within 3 s.
+            $late = @(Get-HkzTopWindow -Title 'IFCファイルの保存' -ProcessId $procId)
+            for ($i = 0; $i -lt 6 -and $late.Count -eq 0; $i++) { Start-Sleep -Milliseconds 500; $late = @(Get-HkzTopWindow -Title 'IFCファイルの保存' -ProcessId $procId) }
+            foreach ($w in $late) { try { $null = Invoke-HkzButton $w 'キャンセル' } catch { Write-Verbose "could not cancel '$($w.Title)': $_" } }
+            if ($err.Exception.Message.Contains('IFC出力を続行してもよろしいですか')) { throw (New-HkzError "$($err.Exception.Message). Calculate first, or give -AllowUncalculated") }
+            throw $err
+        }
         # Delete the old file now, so that Windows does not ask to replace it.
         Remove-HkzOldOutput $Path $save
         Set-HkzFileName $save $Path
@@ -4139,5 +4635,265 @@ function Set-HkzBeamLevel {
     } finally { Exit-HkzLock $lock }
 }
 
-Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Set-HkzBeamLevel
+# ---------------------------------------------------------------- beams of an IFC file (#26)
+
+# Splits the arguments of a STEP entity, such as "'a',#12,(1.,2.),$,.T.", into
+# a list: strings (without quotes), references ('#12' as [string]), numbers
+# ([double]), $null ($ and *), enumerations ('.T.'), and nested lists.
+function ConvertFrom-HkzStepArgument([string]$Text) {
+    $pos = 0
+    $parse = $null
+    $parse = {
+        $list = New-Object System.Collections.ArrayList
+        while ($script:stepPos -lt $Text.Length) {
+            $c = $Text[$script:stepPos]
+            if ($c -eq ')') { $script:stepPos++; break }
+            if ($c -eq ',' -or [char]::IsWhiteSpace($c)) { $script:stepPos++; continue }
+            if ($c -eq '(') {
+                $script:stepPos++
+                $null = $list.Add((& $parse))
+                continue
+            }
+            if ($c -eq "'") {
+                $sb = New-Object System.Text.StringBuilder
+                $script:stepPos++
+                while ($script:stepPos -lt $Text.Length) {
+                    $d = $Text[$script:stepPos]
+                    if ($d -eq "'") {
+                        if ($script:stepPos + 1 -lt $Text.Length -and $Text[$script:stepPos + 1] -eq "'") { $null = $sb.Append("'"); $script:stepPos += 2; continue }
+                        $script:stepPos++; break
+                    }
+                    $null = $sb.Append($d); $script:stepPos++
+                }
+                $null = $list.Add((ConvertFrom-HkzStepString $sb.ToString()))
+                continue
+            }
+            $end = $script:stepPos
+            while ($end -lt $Text.Length -and ',)('.IndexOf($Text[$end]) -lt 0) { $end++ }
+            $tok = $Text.Substring($script:stepPos, $end - $script:stepPos).Trim()
+            $script:stepPos = $end
+            # A typed value such as IFCLABEL('x'): the value inside.
+            if ($end -lt $Text.Length -and $Text[$end] -eq '(') {
+                $script:stepPos++
+                $inner = (& $parse)
+                $null = $list.Add($(if ($inner.Count -gt 0) { $inner[0] } else { $null }))
+                continue
+            }
+            if ($tok -eq '$' -or $tok -eq '*') { $null = $list.Add($null); continue }
+            $n = 0.0
+            if ([double]::TryParse($tok, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$n)) { $null = $list.Add($n); continue }
+            $null = $list.Add($tok)
+        }
+        return , $list.ToArray()
+    }
+    $script:stepPos = $pos
+    return , (& $parse)
+}
+
+# Decodes the escapes of a STEP string: \X2\hhhh…\X0\ (UTF-16), \X\hh (8 bits)
+# and \S\c (the upper half of ISO 8859-1). HomesKZ2 writes Japanese names with \X2\.
+function ConvertFrom-HkzStepString([string]$Text) {
+    $t = [regex]::Replace($Text, '\\X2\\((?:[0-9A-Fa-f]{4})+)\\X0\\', {
+            param($m)
+            $hex = $m.Groups[1].Value
+            -join (0..($hex.Length / 4 - 1) | ForEach-Object { [char][Convert]::ToInt32($hex.Substring($_ * 4, 4), 16) })
+        })
+    $t = [regex]::Replace($t, '\\X\\([0-9A-Fa-f]{2})', { param($m) [string][char][Convert]::ToInt32($m.Groups[1].Value, 16) })
+    $t = [regex]::Replace($t, '\\S\\(.)', { param($m) [string][char]([int][char]$m.Groups[1].Value[0] + 128) })
+    return $t.Replace('\\', '\')
+}
+
+# The entities of a STEP file: a hashtable of '#id' -> @{ Type; Args (the raw text) }.
+function Read-HkzStepFile([string]$Path) {
+    $text = [System.IO.File]::ReadAllText($Path)
+    # DATA; on a line of its own, after the header section (a header string could hold the word).
+    $data = [regex]::Match($text, '(?m)ENDSEC;\s*^\s*DATA;')
+    if (-not $text.TrimStart().StartsWith('ISO-10303-21;') -or -not $data.Success) { throw (New-Object System.ArgumentException "not a STEP (IFC) file: $Path") }
+    $start = $data.Index + $data.Length
+    $map = @{}
+    # One entity: #12=IFCTYPE(...); (strings can hold ';' and newlines).
+    $rx = [regex]"#(\d+)\s*=\s*([A-Z0-9_]+)\s*\(((?:'(?:[^']|'')*'|[^;'])*)\)\s*;"
+    foreach ($m in $rx.Matches($text, $start)) {
+        $map['#' + $m.Groups[1].Value] = @{ Type = $m.Groups[2].Value; Args = $m.Groups[3].Value }
+    }
+    return $map
+}
+
+# A 3D rigid transform as @{ O = origin; X; Y; Z = axes } (arrays of 3 doubles).
+function New-HkzFrame([double[]]$O = @(0, 0, 0), [double[]]$X = @(1, 0, 0), [double[]]$Y = @(0, 1, 0), [double[]]$Z = @(0, 0, 1)) { @{ O = $O; X = $X; Y = $Y; Z = $Z } }
+
+# Applies the frame $F to the point (or, with -Vector, the direction) $P.
+function Convert-HkzFramePoint($F, [double[]]$P, [switch]$Vector) {
+    $r = @(0.0, 0.0, 0.0)
+    for ($i = 0; $i -lt 3; $i++) {
+        $r[$i] = $F.X[$i] * $P[0] + $F.Y[$i] * $P[1] + $F.Z[$i] * $P[2]
+        if (-not $Vector) { $r[$i] += $F.O[$i] }
+    }
+    return , $r
+}
+
+# $Parent applied after $Child (the child's frame expressed in the parent's).
+function Join-HkzFrame($Parent, $Child) {
+    New-HkzFrame -O (Convert-HkzFramePoint $Parent $Child.O) -X (Convert-HkzFramePoint $Parent $Child.X -Vector) -Y (Convert-HkzFramePoint $Parent $Child.Y -Vector) -Z (Convert-HkzFramePoint $Parent $Child.Z -Vector)
+}
+
+function Get-HkzUnitVector([double[]]$V) {
+    $len = [Math]::Sqrt($V[0] * $V[0] + $V[1] * $V[1] + $V[2] * $V[2])
+    if ($len -eq 0) { throw (New-HkzError 'a direction of length 0 in the IFC') }
+    return , @(($V[0] / $len), ($V[1] / $len), ($V[2] / $len))
+}
+
+# The entity '#id' of $Map with its arguments parsed, or $null.
+function Get-HkzStepEntity($Map, $Ref) {
+    if (-not ($Ref -is [string]) -or -not $Map.ContainsKey($Ref)) { return $null }
+    $e = $Map[$Ref]
+    if (-not $e.ContainsKey('Values')) { $e['Values'] = ConvertFrom-HkzStepArgument $e.Args }
+    return $e
+}
+
+# The coordinates of an IFCCARTESIANPOINT / IFCDIRECTION, as 3 doubles.
+function Get-HkzStepXyz($Map, $Ref, [double[]]$Default) {
+    $e = Get-HkzStepEntity $Map $Ref
+    if (-not $e) { return , $Default }
+    $c = @($e.Values[0])
+    $r = @(0.0, 0.0, 0.0)
+    for ($i = 0; $i -lt [Math]::Min(3, $c.Count); $i++) { $r[$i] = [double]$c[$i] }
+    return , $r
+}
+
+# The frame of an IFCAXIS2PLACEMENT3D (or 2D) '#id'.
+function Get-HkzStepAxisFrame($Map, $Ref) {
+    $e = Get-HkzStepEntity $Map $Ref
+    if (-not $e) { return (New-HkzFrame) }
+    $o = Get-HkzStepXyz $Map $e.Values[0] @(0, 0, 0)
+    if ($e.Type -eq 'IFCAXIS2PLACEMENT2D') {
+        $x = Get-HkzUnitVector (Get-HkzStepXyz $Map $e.Values[1] @(1, 0, 0))
+        return (New-HkzFrame -O $o -X $x -Y @((-$x[1]), $x[0], 0) -Z @(0, 0, 1))
+    }
+    $z = Get-HkzUnitVector (Get-HkzStepXyz $Map $e.Values[1] @(0, 0, 1))
+    $ref = Get-HkzStepXyz $Map $e.Values[2] @(1, 0, 0)
+    # X: RefDirection made perpendicular to Z (IFC); Y = Z x X.
+    $d = $ref[0] * $z[0] + $ref[1] * $z[1] + $ref[2] * $z[2]
+    $x = @(($ref[0] - $d * $z[0]), ($ref[1] - $d * $z[1]), ($ref[2] - $d * $z[2]))
+    if ([Math]::Abs($x[0]) + [Math]::Abs($x[1]) + [Math]::Abs($x[2]) -lt 1e-9) { $x = if ([Math]::Abs($z[0]) -lt 0.9) { @(1.0, 0.0, 0.0) } else { @(0.0, 1.0, 0.0) } }
+    $x = Get-HkzUnitVector $x
+    $y = @(($z[1] * $x[2] - $z[2] * $x[1]), ($z[2] * $x[0] - $z[0] * $x[2]), ($z[0] * $x[1] - $z[1] * $x[0]))
+    return (New-HkzFrame -O $o -X $x -Y $y -Z $z)
+}
+
+# The absolute frame of an IFCLOCALPLACEMENT '#id' (following PlacementRelTo).
+function Get-HkzStepPlacement($Map, $Ref, [int]$Depth = 0) {
+    $e = Get-HkzStepEntity $Map $Ref
+    if (-not $e -or $Depth -gt 64) { return (New-HkzFrame) }
+    $local = Get-HkzStepAxisFrame $Map $e.Values[1]
+    if ($e.Values[0]) { return (Join-HkzFrame (Get-HkzStepPlacement $Map $e.Values[0] ($Depth + 1)) $local) }
+    return $local
+}
+
+<#
+.SYNOPSIS
+Lists the beams (横架材) of an IFC file written by Export-HkzIfc, with their
+places and top levels.
+
+.DESCRIPTION
+Reads the IFC file (does not use HomesKZ2): for each IFCBEAM, works out the
+absolute place of its section (IfcLocalPlacement, followed to the top) and
+its rectangle (IfcExtrudedAreaSolid of IfcRectangleProfileDef). The top level
+is the center of the section plus half the depth (the IFC of HomesKZ2 places
+the center of the section: docs/survey-results.md 25). Places are given as
+grid numbers of 910 mm (as the drawing commands take them: X across, Y down;
+the IFC's Y is up).
+
+HomesKZ2 leaves out of the IFC, or writes with another depth, the beams whose
+depth (梁せい) is not calculated: run Invoke-HkzBeamCalc before Export-HkzIfc
+(Export-HkzIfc asks for -AllowUncalculated otherwise).
+
+.PARAMETER Path
+The IFC file (from Export-HkzIfc).
+
+.OUTPUTS
+One object per beam: Name (such as 木梁:軒桁:1_1_0), Part (部位: the second
+part of Name, such as 軒桁), Id (the IFC entity), StartX, StartY, EndX, EndY
+(grid numbers of the ends of the center line), Length, Width, Depth, Top,
+Bottom (mm; Top and Bottom are levels in the IFC, from its origin).
+#>
+function Get-HkzIfcBeam {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true, Position = 0)]
+        [string]$Path
+    )
+    $ErrorActionPreference = 'Stop'
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-Object System.ArgumentException "No such file: $Path") }
+    $map = Read-HkzStepFile (Resolve-Path -LiteralPath $Path).ProviderPath
+    # The length unit, of IFCUNITASSIGNMENT: mm in the IFC of HomesKZ2; metres
+    # (no prefix), cm and dm are scaled; another is an error.
+    $scale = 1.0
+    $units = @($map.Keys | Where-Object { $map[$_].Type -eq 'IFCUNITASSIGNMENT' })
+    $lengths = @(foreach ($a in $units) { foreach ($u in @((Get-HkzStepEntity $map $a).Values[0])) { $e = Get-HkzStepEntity $map $u; if ($e -and $map[$u].Args -match '\.LENGTHUNIT\.') { $e } } })
+    if ($lengths.Count -gt 0 -and $lengths[0].Type -ne 'IFCSIUNIT') { throw (New-HkzError "unsupported length unit $($lengths[0].Type) in $Path") }
+    if ($lengths.Count -gt 0) {
+        $scale = switch ($lengths[0].Values[2]) { '.MILLI.' { 1.0 } '.CENTI.' { 10.0 } '.DECI.' { 100.0 } $null { 1000.0 } default { throw (New-HkzError "unsupported length unit prefix $($lengths[0].Values[2]) in $Path") } }
+    }
+    $grid = 910.0 / $scale   # one grid in the units of the file
+    $round = { param([double]$v) [Math]::Round($v, 3) }
+    $beams = @($map.Keys | Where-Object { $map[$_].Type -eq 'IFCBEAM' -or $map[$_].Type -eq 'IFCBEAMSTANDARDCASE' } | Sort-Object { [int]$_.Substring(1) })
+    foreach ($id in $beams) {
+        $b = Get-HkzStepEntity $map $id
+        $name = [string]$b.Values[2]
+        $frame = Get-HkzStepPlacement $map $b.Values[5]
+        $solid = $null; $rectangle = $null
+        $shape = Get-HkzStepEntity $map $b.Values[6]
+        if ($shape) {
+            foreach ($r in @($shape.Values[2])) {
+                $rep = Get-HkzStepEntity $map $r
+                if (-not $rep) { continue }
+                foreach ($it in @($rep.Values[3])) {
+                    $s = Get-HkzStepEntity $map $it
+                    # A beam with cut ends: the solid is the first operand of a boolean result.
+                    for ($n = 0; $n -lt 8 -and $s -and ($s.Type -eq 'IFCBOOLEANCLIPPINGRESULT' -or $s.Type -eq 'IFCBOOLEANRESULT'); $n++) { $s = Get-HkzStepEntity $map $s.Values[1] }
+                    if ($s -and $s.Type -eq 'IFCEXTRUDEDAREASOLID') {
+                        $p = Get-HkzStepEntity $map $s.Values[0]
+                        if ($p -and $p.Type -eq 'IFCRECTANGLEPROFILEDEF') { $solid = $s; $rectangle = $p; break }
+                    }
+                }
+                if ($solid) { break }
+            }
+        }
+        if (-not $solid) { Write-Warning "the beam $id ('$name') has no rectangular extruded solid: left out"; continue }
+        # Solid frame (in the beam's) and profile frame (2D, in the solid's).
+        $sf = Join-HkzFrame $frame (Get-HkzStepAxisFrame $map $solid.Values[1])
+        $pf = Join-HkzFrame $sf (Get-HkzStepAxisFrame $map $rectangle.Values[2])
+        $xDim = [double]$rectangle.Values[3]; $yDim = [double]$rectangle.Values[4]
+        $dir = Convert-HkzFramePoint $sf (Get-HkzUnitVector (Get-HkzStepXyz $map $solid.Values[2] @(0, 0, 1))) -Vector
+        $len = [double]$solid.Values[3]
+        # Width, depth and top are read for a level beam only (a sloped one, such as
+        # 登り梁, would need them across its axis and at both ends).
+        if ([Math]::Abs($dir[2]) -gt 1e-6) { Write-Warning "the beam $id ('$name') is not level: left out"; continue }
+        $start = $pf.O
+        $end = @(($start[0] + $dir[0] * $len), ($start[1] + $dir[1] * $len), ($start[2] + $dir[2] * $len))
+        # Height of the section: how much of each side of the rectangle is vertical.
+        $half = ([Math]::Abs($pf.X[2]) * $xDim + [Math]::Abs($pf.Y[2]) * $yDim) / 2
+        $depth = [Math]::Abs($pf.X[2]) * $xDim + [Math]::Abs($pf.Y[2]) * $yDim
+        $width = [Math]::Sqrt($pf.X[0] * $pf.X[0] + $pf.X[1] * $pf.X[1]) * $xDim + [Math]::Sqrt($pf.Y[0] * $pf.Y[0] + $pf.Y[1] * $pf.Y[1]) * $yDim
+        $parts = $name -split ':'
+        [pscustomobject]@{
+            Name   = $name
+            Part   = $(if ($parts.Count -ge 3) { $parts[1] } else { $null })
+            Id     = $id
+            StartX = & $round ($start[0] / $grid)
+            StartY = & $round (-$start[1] / $grid)
+            EndX   = & $round ($end[0] / $grid)
+            EndY   = & $round (-$end[1] / $grid)
+            Length = & $round ($len * $scale)
+            Width  = & $round ($width * $scale)
+            Depth  = & $round ($depth * $scale)
+            Top    = & $round (($start[2] + $half) * $scale)
+            Bottom = & $round (($start[2] - $half) * $scale)
+        }
+    }
+}
+
+Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Set-HkzBeamLevel, Get-HkzIfcBeam
 

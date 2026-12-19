@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzGridLine', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Remove-HkzBearingWall', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
+            Should -Be @('Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Remove-HkzBearingWall', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
     }
 
     It 'has a valid manifest' {
@@ -118,6 +118,46 @@ Describe 'Save-HkzProject' {
     }
 }
 
+Describe 'folder tree of Save-HkzProject' {
+    BeforeAll {
+        $script:Tree = @(
+            @{ Name = 'デスクトップ'; Depth = 0 }
+            @{ Name = 'PC'; Depth = 1 }
+            @{ Name = 'ローカル ディスク (C:)'; Depth = 2 }
+            @{ Name = 'HomesKZ'; Depth = 3 }
+            @{ Name = 'sub'; Depth = 4 }
+            @{ Name = 'hkz-work'; Depth = 3 }
+            @{ Name = 'sub'; Depth = 4 }
+            @{ Name = 'DVD (D:)'; Depth = 2 }
+            @{ Name = 'sub'; Depth = 3 }
+        ) | ForEach-Object { [pscustomobject]$_ }
+    }
+
+    It 'finds <names> at <index>' -ForEach @(
+        @{ names = @('ローカル ディスク (C:)'); index = 2 }
+        @{ names = @('ローカル ディスク (C:)', 'hkz-work', 'SUB'); index = 6 }
+        @{ names = @('ローカル ディスク (C:)', 'HomesKZ', 'sub'); index = 4 }
+        @{ names = @('ローカル ディスク (C:)', 'sub'); index = -1 }
+        @{ names = @('ローカル ディスク (C:)', 'hkz-work', 'none'); index = -1 }
+        @{ names = @('DVD (D:)', 'sub'); index = 8 }
+    ) {
+        & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $script:Tree $names | Should -Be $index
+    }
+
+    It 'is not found while the depth of an item is unknown, and takes a drive only at depth 2' {
+        $t = @(
+            @{ Name = 'x (C:)'; Depth = 1 }
+            @{ Name = 'PC'; Depth = 1 }
+            @{ Name = 'x (C:)'; Depth = 2 }
+            @{ Name = ''; Depth = -1 }
+            @{ Name = 'work'; Depth = 3 }
+        ) | ForEach-Object { [pscustomobject]$_ }
+        & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $t @('x (C:)', 'work') | Should -Be -1
+        $t[3].Depth = 3
+        & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $t @('x (C:)', 'work') | Should -Be 4
+    }
+}
+
 Describe 'Export-HkzPermitReport' {
     It 'rejects the path <path>' -ForEach @(
         @{ path = 'permit.pdf' }
@@ -197,6 +237,40 @@ Describe '梁せい計算 and 許容応力度計算' {
         { Export-HkzBeamReport -Path (Join-Path $TestDrive 'beam.pdf') -Report 計算結果一覧表 -All -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
     }
 
+    It 'does not replace a part of an earlier split 計算書 without -Force' {
+        $dir = Join-Path $TestDrive 'split1'
+        $null = New-Item -ItemType Directory -Path $dir
+        Set-Content -LiteralPath (Join-Path $dir 'beam_2.pdf') -Value 'x'
+        { Export-HkzBeamReport -Path (Join-Path $dir 'beam.pdf') -ProcessId 1 } | Should -Throw '*beam_2.pdf*-Force*'
+    }
+
+    It 'keeps the parts with -Force when HomesKZ2 cannot write a new one' {
+        $dir = Join-Path $TestDrive 'split2'
+        $null = New-Item -ItemType Directory -Path $dir
+        Set-Content -LiteralPath (Join-Path $dir 'beam_2.pdf') -Value 'x'
+        { Export-HkzBeamReport -Path (Join-Path $dir 'beam.pdf') -Force -ProcessId 1 } | Should -Throw '*no main window*'
+        Get-Content -LiteralPath (Join-Path $dir 'beam_2.pdf') | Should -Be 'x'
+    }
+
+    It 'ignores the parts for 計算結果一覧表' {
+        $dir = Join-Path $TestDrive 'split3'
+        $null = New-Item -ItemType Directory -Path $dir
+        Set-Content -LiteralPath (Join-Path $dir 'list_2.pdf') -Value 'x'
+        { Export-HkzBeamReport -Path (Join-Path $dir 'list.pdf') -Report 計算結果一覧表 -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'finds the parts of a split PDF in order' {
+        $dir = Join-Path $TestDrive 'split4'
+        $null = New-Item -ItemType Directory -Path $dir
+        foreach ($n in @('beam.pdf', 'beam_1.pdf', 'beam_2.pdf', 'beam_10.pdf', 'beam_3.PDF', 'beam_x.pdf', 'beam_2.txt', 'other_2.pdf', 'beam_2_2.pdf', 'beam_02.pdf')) { Set-Content -LiteralPath (Join-Path $dir $n) -Value 'x' }
+        $found = @(& $script:Module { param($p) Get-HkzSplitPdf $p } (Join-Path $dir 'beam.pdf'))
+        @($found | ForEach-Object { Split-Path $_ -Leaf }) | Should -Be @('beam_2.pdf', 'beam_3.PDF', 'beam_10.pdf')
+    }
+
+    It 'finds no parts of a single PDF' {
+        @(& $script:Module { param($p) Get-HkzSplitPdf $p } (Join-Path $TestDrive 'none.pdf')).Count | Should -Be 0
+    }
+
     It 'does not show the beam screen with a text button' {
         & $script:Module { $script:BeamScreen.Button } | Should -BeNullOrEmpty
     }
@@ -216,6 +290,10 @@ Describe 'Export-HkzIfc' {
         Set-Content -LiteralPath $ifc -Value 'x'
         { Export-HkzIfc -Path $ifc -ProcessId 1 } | Should -Throw '*-Force*'
         Get-Content -LiteralPath $ifc | Should -Be 'x'
+    }
+
+    It 'takes -AllowUncalculated and fails without a HomesKZ2 main window' {
+        { Export-HkzIfc -Path (Join-Path $TestDrive 'u.ifc') -AllowUncalculated -ProcessId 1 } | Should -Throw '*no main window*'
     }
 
     It 'keeps the file with -Force when HomesKZ2 cannot write a new one' {
@@ -336,6 +414,13 @@ Describe 'Import-HkzIfc' {
         $ifc = Join-Path $TestDrive 'a.ifc'
         Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
         { Import-HkzIfc -Path $ifc -Storeys $_ -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'takes -IntoCurrentPlan (#3)' {
+        $ifc = Join-Path $TestDrive 'a.ifc'
+        Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
+        { Import-HkzIfc -Path $ifc -IntoCurrentPlan -ProcessId 1 } | Should -Throw '*no main window*'
+        & $script:Module { $script:IfcIntoCurrent } | Should -Be '現在のデータの選択中のプランに読み込む'
     }
 }
 
@@ -519,5 +604,65 @@ Describe 'drawings (#24)' {
         $view = [pscustomobject]@{ Left = 39; Top = 26; PixelsPerGrid = 910 / 100 * 96 / 25.4; Width = 860; Height = 526 }
         { & $script:Module { param($v) Get-HkzPlanPoint $v 38 28 } $view } | Should -Throw '*not in the part*'
         { & $script:Module { param($v) Get-HkzPlanPoint $v 41 42 } $view } | Should -Throw '*not in the part*'
+    }
+}
+
+Describe 'Get-HkzIfcBeam' {
+    BeforeAll { $script:Beams = @(Get-HkzIfcBeam (Join-Path $PSScriptRoot 'fixtures\beams.ifc')) }
+
+    It 'reads every beam' {
+        $script:Beams.Count | Should -Be 2
+    }
+
+    It 'decodes the name and its part' {
+        $script:Beams[0].Name | Should -Be '木梁:軒桁:1_1_0'
+        $script:Beams[0].Part | Should -Be '軒桁'
+        $script:Beams[1].Name | Should -Be 'B'
+        $script:Beams[1].Part | Should -BeNullOrEmpty
+    }
+
+    It 'gives the ends as grid numbers (Y down)' {
+        $script:Beams[0].StartX | Should -Be 41.558
+        $script:Beams[0].StartY | Should -Be 28
+        $script:Beams[0].EndX | Should -Be 44.121
+        $script:Beams[1].EndY | Should -Be 25.437
+    }
+
+    It 'takes the vertical side of the section as the depth' {
+        $script:Beams[0].Width | Should -Be 150
+        $script:Beams[0].Depth | Should -Be 105
+        $script:Beams[1].Width | Should -Be 105
+        $script:Beams[1].Depth | Should -Be 150
+    }
+
+    It 'gives the top level from the center of the section' {
+        $script:Beams[0].Top | Should -Be 3531.5
+        $script:Beams[1].Top | Should -Be 3554
+        $script:Beams[1].Bottom | Should -Be 3404
+    }
+
+    It 'scales a file in metres, also with white space before its header' {
+        $f = Join-Path $TestDrive 'm.ifc'
+        $text = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures\beams.ifc')).Replace('.MILLI.', '$')
+        [System.IO.File]::WriteAllText($f, "`r`n" + $text)
+        $m = @(Get-HkzIfcBeam $f)
+        $m.Count | Should -Be 2
+        $m[0].Length | Should -Be ($script:Beams[0].Length * 1000)
+    }
+
+    It 'rejects a file that is not IFC' {
+        $f = Join-Path $TestDrive 'x.ifc'
+        Set-Content -LiteralPath $f -Value 'x'
+        { Get-HkzIfcBeam $f } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'parses strings with quotes and typed values' {
+        $v = & $script:Module { ConvertFrom-HkzStepArgument "'it''s; a',#1,(1.,2.),`$,.T.,IFCLABEL('x')" }
+        $v[0] | Should -Be "it's; a"
+        $v[1] | Should -Be '#1'
+        $v[2] | Should -Be @(1, 2)
+        $v[3] | Should -BeNullOrEmpty
+        $v[4] | Should -Be '.T.'
+        $v[5] | Should -Be 'x'
     }
 }
