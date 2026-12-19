@@ -986,7 +986,7 @@ function Show-HkzPlanPoint($Main, [double]$X, [double]$Y, [int]$TimeoutSeconds =
     if ($pos[0] -ne $view.Left -or $pos[1] -ne $view.Top) { $view = Get-HkzPlanView $Main }
     $margin = [int][Math]::Ceiling($view.PixelsPerGrid / 2)
     $endsShown = $true
-    for ($i = 0; $i + 1 -lt $Ends.Count; $i += 2) { if (-not (Test-HkzPlanVisible $view $Ends[$i] $Ends[$i + 1] 0)) { $endsShown = $false } }
+    for ($i = 0; $i + 1 -lt $Ends.Count; $i += 2) { if (-not (Test-HkzPlanVisible $view $Ends[$i] $Ends[$i + 1] 1)) { $endsShown = $false } }
     if ($endsShown -and (Test-HkzPlanVisible $view $X $Y $margin)) { return $view }
     if ($X -lt $view.HMin -or $Y -lt $view.VMin -or $X -gt $view.HMax + 1 -or $Y -gt $view.VMax + 1) {
         throw (New-Object System.ArgumentException "grid ($X, $Y) is outside the drawing ($($view.HMin)–$($view.HMax + 1), $($view.VMin)–$($view.VMax + 1))")
@@ -4243,7 +4243,12 @@ function Add-HkzBoardWall {
         Start-Sleep -Milliseconds 1000
         # The image before the right-click below (its menu or a selection left by it is not the board).
         $after = Get-HkzPlanImage $view
-        $names = try { @(Read-HkzContextMenuAfterEdit $view $side) } catch { throw (New-HkzError "$($_.Exception.Message) (after the board was put: the drawing may have been changed; Undo-HkzEdit undoes it)") }
+        # 耐力壁削除 may not be in the menu at once: read it again a few times.
+        for ($try = 0; $try -lt 3; $try++) {
+            if ($try -gt 0) { Start-Sleep -Milliseconds 1000 }
+            $names = try { @(Read-HkzContextMenuAfterEdit $view $side) } catch { throw (New-HkzError "$($_.Exception.Message) (after the board was put: the drawing may have been changed; Undo-HkzEdit undoes it)") }
+            if ($names -ccontains '耐力壁削除') { break }
+        }
         if ($names -cnotcontains '耐力壁削除') { throw (New-HkzError "no bearing wall on the side $Face of the wall ($FromX, $FromY)-($ToX, $ToY) after the input. The drawing may have been changed: Undo-HkzEdit undoes it") }
         # A bearing wall already there (such as a brace) also shows 耐力壁削除: the drawing must have changed.
         if ((Compare-HkzPlanImage $base $after) -eq 0) { throw (New-HkzError "the drawing did not change: no board was put on the wall ($FromX, $FromY)-($ToX, $ToY)") }
@@ -4288,7 +4293,13 @@ function Invoke-HkzOpeningEdit([int]$ProcessId, [int]$Storey, [string]$Button, [
         if ($picked -eq 0) { throw (New-Object System.ArgumentException "no opening at grid ($X, $Y) of storey $Storey (the click picked nothing)") }
         Send-HkzPlanStep $view $p2
         Complete-HkzEdit $main.ProcessId
-    } finally { Exit-HkzCadInput (Get-HkzMainWindow $main.ProcessId) $TimeoutSeconds }
+    } catch {
+        # The input ended as well as it can, the first error kept.
+        $err = $_
+        try { Exit-HkzCadInput (Get-HkzMainWindow $main.ProcessId) $TimeoutSeconds } catch { Write-Verbose "could not end the input: $_" }
+        throw $err
+    }
+    Exit-HkzCadInput (Get-HkzMainWindow $main.ProcessId) $TimeoutSeconds
     $changed = Compare-HkzPlanImage $base (Get-HkzPlanImage $view)
     Write-Verbose "pixels changed: $changed"
     if ($changed -eq 0) { throw (New-HkzError "the opening at grid ($X, $Y) did not change") }
