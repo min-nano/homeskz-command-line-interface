@@ -325,6 +325,14 @@ Describe 'Import-HkzIfc' {
         Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
         { Import-HkzIfc -Path $ifc -Storeys $_ -ProcessId 1 } | Should -Throw '*no main window*'
     }
+
+    It 'takes -IntoCurrentPlan (#3)' {
+        $ifc = Join-Path $TestDrive 'a.ifc'
+        Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
+        { Import-HkzIfc -Path $ifc -IntoCurrentPlan -ProcessId 1 } | Should -Throw '*no main window*'
+        & $script:Module { $script:IfcIntoCurrent } | Should -Be '現在のデータの選択中のプランに読み込む'
+        & $script:Module { $script:IfcIntoNew } | Should -Be 'データを新規作成してプラン1に読み込む'
+    }
 }
 
 Describe 'window lookup' {
