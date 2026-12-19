@@ -576,11 +576,14 @@ $script:CompletionNotices = @('一括印刷を完了しました。', 'PDFファ
 # of its own. Other messages are left: the command throws with their text.
 function Clear-HkzStaleMessage([int]$ProcessId) {
     foreach ($m in @(Get-HkzMessage $ProcessId -IncludeRepeated)) {
+        # The warning of a beam depth by hand (Invoke-HkzBeamCalc) left on screen:
+        # written as a warning and closed.
+        $manual = ($m.Text -replace '\s', '').StartsWith($script:ManualDepthNotice, [StringComparison]::Ordinal)
         $notice = @($script:CompletionNotices | Where-Object { $m.Text.StartsWith($_, [StringComparison]::Ordinal) })
-        if ($notice.Count -eq 0) { continue }
+        if ($notice.Count -eq 0 -and -not $manual) { continue }
         $buttons = @(Get-HkzChild $m.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
         if ($buttons.Count -ne 1 -or $buttons[0] -cne 'OK') { continue }
-        Write-Verbose "closing a notice left from before: $($m.Text)"
+        if ($manual) { Write-Warning ($m.Text -replace '\s+', ' ') } else { Write-Verbose "closing a notice left from before: $($m.Text)" }
         Close-HkzMessage $m
     }
 }
@@ -2656,12 +2659,14 @@ function Invoke-HkzBeamCalc {
             }
             # 「手入力した梁せいが算定で求めた梁せいに満たない梁があります。…」 (only OK)
             # comes right after (Ver.5.20, #32): a warning, closed (2 s).
+            # (One that comes later is closed by the next command, Clear-HkzStaleMessage.)
             $until = [DateTime]::UtcNow.AddSeconds(2)
+            $warned = $false
             while ([DateTime]::UtcNow -lt $until) {
                 Start-Sleep -Milliseconds 200
                 foreach ($m in @(Get-HkzMessage $procId | Where-Object { ($_.Text -replace '\s', '').StartsWith($script:ManualDepthNotice, [StringComparison]::Ordinal) })) {
-                    Write-Warning ($m.Text -replace '\s+', ' ')
-                    try { $null = Invoke-HkzButton $m 'OK' } catch { Write-Verbose "could not close: $_" }
+                    if (-not $warned) { Write-Warning ($m.Text -replace '\s+', ' '); $warned = $true }
+                    Close-HkzMessage $m
                 }
             }
             $list = @(Get-HkzChild $calc.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq '検定結果一覧' })
