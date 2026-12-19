@@ -358,11 +358,22 @@ public static class Native {
         for (int i = 0; i < 20; i++) { if (OpenClipboard(IntPtr.Zero)) return true; System.Threading.Thread.Sleep(50); }
         return false;
     }
-    // The text on the clipboard (CF_UNICODETEXT): "" if none, null if the
-    // clipboard could not be opened.
+    [DllImport("user32.dll")] static extern uint EnumClipboardFormats(uint format);
+    // Whether the clipboard holds text only, or nothing (1), something else
+    // too, such as an image or files (0), or could not be opened (-1).
+    public static int ClipOnlyText() {
+        if (!OpenClip()) return -1;
+        try {
+            for (uint f = EnumClipboardFormats(0); f != 0; f = EnumClipboardFormats(f))
+                if (f != 1 && f != 7 && f != 13 && f != 16) return 0;   // CF_TEXT, CF_OEMTEXT, CF_UNICODETEXT, CF_LOCALE
+            return 1;
+        } finally { CloseClipboard(); }
+    }
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
     // The number that changes with each change of the clipboard.
     public static uint ClipSeq() { return GetClipboardSequenceNumber(); }
+    // The text on the clipboard (CF_UNICODETEXT): "" if none, null if the
+    // clipboard could not be opened.
     public static string ClipboardText() {
         if (!OpenClip()) return null;
         try {

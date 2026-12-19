@@ -946,7 +946,7 @@ function Read-HkzCheckTable([IntPtr]$Grid, [int]$Count) {
     # the same height: 36 px down is in the first row.
     [HomesKZ.Native]::PostClick($Grid, 8, 36)
     $null = [HomesKZ.Native]::Idle($Grid, 2000)
-    $last = $null   # the cells of the row before (番号 alone can repeat: one item, two places)
+    $last = $null   # the cells of the row before (a new row is told by all its cells, not by 番号 alone)
     $readRow = {
         $cells = @(Read-HkzGridCell $Grid)
         for ($c = 1; $c -le 3; $c++) { Send-HkzGridKey $Grid 0x27; $cells += Read-HkzGridCell $Grid }   # VK_RIGHT
@@ -995,7 +995,14 @@ function Select-HkzCheckGrid($Kids) {
 function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     $r = [pscustomobject]@{ Errors = @(); Cautions = @() }
     if ($Errors -le 0 -and $Cautions -le 0) { return $r }
-    $saved = [HomesKZ.Native]::ClipboardText()
+    # The cells are read through the clipboard: only when what is there now
+    # (text, or nothing) can be put back.
+    $only = [HomesKZ.Native]::ClipOnlyText()
+    $saved = if ($only -eq 1) { [HomesKZ.Native]::ClipboardText() } else { $null }
+    if ($null -eq $saved) {
+        Write-Warning "the items of 入力不備チェック were not read: the clipboard $(if ($only -eq 0) { 'holds something other than text, which could not be put back' } else { 'could not be opened' })"
+        return $r
+    }
     try {
         $grids = @(Select-HkzCheckGrid @(Get-HkzChild $Check.Hwnd))
         if ($grids.Count -lt 2) { throw (New-HkzError "expected 2 tables in '$($Check.Title)', found $($grids.Count)") }
