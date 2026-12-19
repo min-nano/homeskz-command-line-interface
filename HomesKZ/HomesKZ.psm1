@@ -1623,6 +1623,7 @@ function Invoke-HkzCalc {
         $notices = @()
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
         while ([DateTime]::UtcNow -lt $deadline -and @(Get-HkzTopWindow -Title $calc.Table -ProcessId $main.ProcessId).Count -eq 0) {
+            if (-not (Get-Process -Id $main.ProcessId -ErrorAction SilentlyContinue)) { throw (New-HkzError "HomesKZ2 (process $($main.ProcessId)) exited") }
             foreach ($m in @(Get-HkzMessage $main.ProcessId)) { $t = Resolve-HkzNotice $m $wall; if ($null -ne $t) { $notices += $t } }
             Start-Sleep -Milliseconds 250
         }
