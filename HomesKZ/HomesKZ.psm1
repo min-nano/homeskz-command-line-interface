@@ -976,14 +976,18 @@ function Test-HkzPlanVisible($View, [double]$X, [double]$Y, [int]$Margin) {
 
 # Scrolls the drawing of $Main, if needed, so that grid ($X, $Y) is shown (a
 # page around it), and returns the drawing (Get-HkzPlanView). Throws an
-# ArgumentException for a grid outside the drawing.
-function Show-HkzPlanPoint($Main, [double]$X, [double]$Y, [int]$TimeoutSeconds = 60) {
+# ArgumentException for a grid outside the drawing. $Ends: more points
+# (x1, y1, x2, y2, ...) that must be shown too (the ends of a span whose
+# middle is X, Y): if one is not, the drawing is centred on X, Y.
+function Show-HkzPlanPoint($Main, [double]$X, [double]$Y, [int]$TimeoutSeconds = 60, [double[]]$Ends = @()) {
     # Choosing a storey can move the pos a moment later: wait until it stays.
     $view = Get-HkzPlanView $Main
     $pos = Wait-HkzScrollSettled $view @($view.Left, $view.Top) 1000
     if ($pos[0] -ne $view.Left -or $pos[1] -ne $view.Top) { $view = Get-HkzPlanView $Main }
     $margin = [int][Math]::Ceiling($view.PixelsPerGrid / 2)
-    if (Test-HkzPlanVisible $view $X $Y $margin) { return $view }
+    $endsShown = $true
+    for ($i = 0; $i + 1 -lt $Ends.Count; $i += 2) { if (-not (Test-HkzPlanVisible $view $Ends[$i] $Ends[$i + 1] 0)) { $endsShown = $false } }
+    if ($endsShown -and (Test-HkzPlanVisible $view $X $Y $margin)) { return $view }
     if ($X -lt $view.HMin -or $Y -lt $view.VMin -or $X -gt $view.HMax + 1 -or $Y -gt $view.VMax + 1) {
         throw (New-Object System.ArgumentException "grid ($X, $Y) is outside the drawing ($($view.HMin)–$($view.HMax + 1), $($view.VMin)–$($view.VMax + 1))")
     }
@@ -4179,7 +4183,7 @@ function Add-HkzBoardWall {
         $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
         $procId = $main.ProcessId
         $midX = ($FromX + $ToX) / 2; $midY = ($FromY + $ToY) / 2
-        $view = Show-HkzPlanPoint $main $midX $midY $TimeoutSeconds
+        $view = Show-HkzPlanPoint $main $midX $midY $TimeoutSeconds -Ends @($FromX, $FromY, $ToX, $ToY)
         $from = Get-HkzPlanSpanPoint $view $FromX $FromY
         $to = Get-HkzPlanSpanPoint $view $ToX $ToY
         $side = Get-HkzPlanPoint $view $midX $midY (Get-HkzFaceShift $view $Face)
@@ -4265,7 +4269,7 @@ function Invoke-HkzOpeningButton($Main, [string]$Name) {
 # new place. Throws an ArgumentException if the first click picks nothing.
 function Invoke-HkzOpeningEdit([int]$ProcessId, [int]$Storey, [string]$Button, [double]$X, [double]$Y, [double]$ToX, [double]$ToY, [int]$TimeoutSeconds) {
     $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
-    $view = Show-HkzPlanPoint $main (($X + $ToX) / 2) (($Y + $ToY) / 2) $TimeoutSeconds
+    $view = Show-HkzPlanPoint $main (($X + $ToX) / 2) (($Y + $ToY) / 2) $TimeoutSeconds -Ends @($X, $Y, $ToX, $ToY)
     $p1 = Get-HkzPlanSpanPoint $view $X $Y
     $p2 = Get-HkzPlanSpanPoint $view $ToX $ToY
     # The drawing before anything, to compare with after the input has ended
@@ -4499,17 +4503,20 @@ function Add-HkzDimensionPoint {
             while (-not $posDialog) {
                 Start-Sleep -Milliseconds 200
                 $posDialog = & $find
-                $m = @(Get-HkzMessage $procId)
-                if (-not $posDialog -and $m.Count -gt 0) {
-                    # A notice of what was reset: OK, and wait on.
-                    if ($okPressed -lt 3 -and @($script:EditNotices | Where-Object { $m[0].Text.Contains($_) }).Count -gt 0) {
-                        $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $m[0].Hwnd; Title = $m[0].Title }) 'OK'
+                if (-not $posDialog) {
+                    # A notice of what was reset (by its text, whatever its title): OK, and wait on.
+                    $notices = @(foreach ($n in $script:EditNotices) { Find-HkzWindowWithText $procId $n })
+                    if ($notices.Count -gt 0) {
+                        if ($okPressed -ge 3) { throw (New-HkzError "a notice of HomesKZ2 does not close: $($notices[0].Title)") }
+                        try { $null = Invoke-HkzButton $notices[0] 'OK' } catch { Write-Verbose "could not press OK: $_" }
                         $okPressed++
+                        Start-Sleep -Milliseconds 500
                         $deadline = [DateTime]::UtcNow.AddSeconds(5)   # from the last notice
                         continue
                     }
-                    Close-HkzMessage $m[0]; throw (New-HkzError "HomesKZ2 says: $($m[0].Text)")
                 }
+                $m = @(Get-HkzMessage $procId)
+                if (-not $posDialog -and $m.Count -gt 0) { Close-HkzMessage $m[0]; throw (New-HkzError "HomesKZ2 says: $($m[0].Text)") }
                 if (-not $posDialog -and [DateTime]::UtcNow -gt $deadline) {
                     if (-not [HomesKZ.Native]::Idle($view.Hwnd, $TimeoutSeconds * 1000)) { throw (New-HkzError 'HomesKZ2 does not answer after the click') }
                     Start-Sleep -Milliseconds 500
