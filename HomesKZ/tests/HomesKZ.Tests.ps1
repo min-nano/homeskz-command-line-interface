@@ -159,6 +159,8 @@ Describe 'folder tree of Save-HkzProject' {
         @{ names = @('DVD (D:)', 'sub'); index = 8 }
     ) {
         & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $script:Tree $names | Should -Be $index
+    }
+}
 
 Describe 'input check of 許容応力度計算 (#21)' {
     It 'reads the cell text <text>' -ForEach @(
@@ -312,6 +314,7 @@ Describe '梁せい計算 and 許容応力度計算' {
 
     It 'finds no parts of a single PDF' {
         @(& $script:Module { param($p) Get-HkzSplitPdf $p } (Join-Path $TestDrive 'none.pdf')).Count | Should -Be 0
+    }
 
     It 'does not choose the 検討方法 of 柱の小径 for the columns' {
         & $script:Module { (Get-HkzColumnScreen).Radio } | Should -BeNullOrEmpty
