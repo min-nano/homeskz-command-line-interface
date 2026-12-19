@@ -25,6 +25,7 @@ $script:FindWaitMs = 5000
 $script:DefaultExe = 'C:\HomesKZ\HomesKZ2.exe'
 $script:CellCopied = $false   # a cell was copied through the clipboard (Read-HkzGridCell)
 $script:CellLastText = ''     # the text of the last cell copied
+$script:CellOwnerUnknown = $false   # a cell's copy had no owner on the clipboard
 
 # ================================================================ internal
 
@@ -919,6 +920,7 @@ function Read-HkzGridCell([IntPtr]$Grid) {
                 # Put there by HomesKZ2 (not copied in another app meanwhile).
                 $owner = [HomesKZ.Native]::ClipOwnerPid()
                 if ($owner -ne 0 -and $owner -ne [HomesKZ.Native]::Pid($Grid)) { throw (New-HkzError 'something was copied in another app while the table was read') }
+                if ($owner -eq 0) { $script:CellOwnerUnknown = $true }   # whose copy it is cannot be told
                 $t = [HomesKZ.Native]::ClipboardText()
                 if ($null -eq $t) { Start-Sleep -Milliseconds 100; continue }   # not opened (held by another app): again
                 $script:CellLastText = $t
@@ -1019,6 +1021,7 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     $saved = if ($only -eq 1) { [HomesKZ.Native]::ClipboardText() } else { $null }
     $script:CellCopied = $false
     $script:CellLastText = ''
+    $script:CellOwnerUnknown = $false
     if ($null -eq $saved) {
         [HomesKZ.Native]::ReleaseClipOwner()
         Write-Warning "the items of 入力不備チェック were not read: the clipboard $(if ($only -eq 0) { 'holds something other than text, which could not be put back' } else { 'could not be opened' })"
@@ -1047,7 +1050,8 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
         # else meanwhile: the clipboard holds the last cell's text, or nothing.
         if ($script:CellCopied) {
             $now = [HomesKZ.Native]::ClipboardText()
-            if ($null -ne $now -and $now -cne '' -and $now -cne $script:CellLastText) { Write-Warning 'the clipboard was changed during the read: the text before it is not put back' }
+            if ($script:CellOwnerUnknown) { Write-Warning 'a copy of a cell had no owner on the clipboard (whose it was cannot be told): the text before the read is not put back' }
+            elseif ($null -ne $now -and $now -cne '' -and $now -cne $script:CellLastText) { Write-Warning 'the clipboard was changed during the read: the text before it is not put back' }
             elseif (-not [HomesKZ.Native]::SetClipboardText($saved)) { Write-Warning 'could not put the text back on the clipboard' }
         }
         [HomesKZ.Native]::ReleaseClipOwner()
