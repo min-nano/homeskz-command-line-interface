@@ -160,6 +160,19 @@ Describe 'folder tree of Save-HkzProject' {
     ) {
         & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $script:Tree $names | Should -Be $index
     }
+
+    It 'is not found while the depth of an item is unknown, and takes a drive only at depth 2' {
+        $t = @(
+            @{ Name = 'x (C:)'; Depth = 1 }
+            @{ Name = 'PC'; Depth = 1 }
+            @{ Name = 'x (C:)'; Depth = 2 }
+            @{ Name = ''; Depth = -1 }
+            @{ Name = 'work'; Depth = 3 }
+        ) | ForEach-Object { [pscustomobject]$_ }
+        & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $t @('x (C:)', 'work') | Should -Be -1
+        $t[3].Depth = 3
+        & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $t @('x (C:)', 'work') | Should -Be 4
+    }
 }
 
 Describe 'input check of 許容応力度計算 (#21)' {

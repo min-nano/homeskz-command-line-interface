@@ -3463,9 +3463,12 @@ function Close-HkzProject {
 
 # The items of the folder tree $Tree (SysTreeView32 of 「フォルダーの参照」) read
 # with MSAA (Native.AccItems): Id, State, Depth, Name.
-function Read-HkzFolderTree([IntPtr]$Tree) {
+function Read-HkzFolderTree([IntPtr]$Tree, [switch]$Quiet) {
     $lines = [HomesKZ.Native]::AccItems($Tree, 5000)
-    if ($null -eq $lines) { throw (New-HkzError 'the folder tree did not answer (MSAA)') }
+    if ($null -eq $lines) {
+        if ($Quiet) { return }   # nothing: read again later
+        throw (New-HkzError 'the folder tree did not answer (MSAA)')
+    }
     foreach ($l in $lines) {
         $f = $l -split "`t", 5
         $depth = 0
@@ -3482,19 +3485,43 @@ function Find-HkzFolderItem($Items, [string[]]$Names) {
     $at = -1
     for ($n = 0; $n -lt $Names.Count; $n++) {
         if ($n -eq 0) {
-            for ($i = 0; $i -lt $Items.Count; $i++) { if ($Items[$i].Name -ieq $Names[0]) { $at = $i; break } }
+            # The drive: an item at the depth of drives (2: under PC).
+            for ($i = 0; $i -lt $Items.Count; $i++) { if ($Items[$i].Depth -eq 2 -and $Items[$i].Name -ieq $Names[0]) { $at = $i; break } }
             if ($at -lt 0) { return -1 }
             continue
         }
         $depth = $Items[$at].Depth
         $found = -1
-        for ($i = $at + 1; $i -lt $Items.Count -and $Items[$i].Depth -gt $depth; $i++) {
+        for ($i = $at + 1; $i -lt $Items.Count -and ($Items[$i].Depth -gt $depth -or $Items[$i].Depth -eq -1); $i++) {
+            # An item whose depth could not be read (-1): not known where it
+            # belongs, so not found yet (read again).
+            if ($Items[$i].Depth -eq -1) { return -1 }
             if ($Items[$i].Depth -eq $depth + 1 -and $Items[$i].Name -ieq $Names[$n]) { $found = $i; break }
         }
         if ($found -lt 0) { return -1 }
         $at = $found
     }
     return $at
+}
+
+# Waits up to $Seconds for the item reached by $Names (Find-HkzFolderItem) to be
+# in the folder tree $Tree, the same item and id on two reads 300 ms apart
+# (children come a moment after a folder is opened, maybe in parts, and the ids
+# can be numbered again in between). Returns the items and the index (-1 if not there).
+function Wait-HkzFolderItem([IntPtr]$Tree, [string[]]$Names, [int]$Seconds = 10) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    while ($true) {
+        $items = @(Read-HkzFolderTree $Tree -Quiet)
+        $i = Find-HkzFolderItem $items $Names
+        if ($i -ge 0) {
+            Start-Sleep -Milliseconds 300
+            $again = @(Read-HkzFolderTree $Tree -Quiet)
+            $j = Find-HkzFolderItem $again $Names
+            if ($j -ge 0 -and $again[$j].Id -eq $items[$i].Id) { return @{ Items = $again; Index = $j } }
+        }
+        if ([DateTime]::UtcNow -gt $deadline) { return @{ Items = $items; Index = -1 } }
+        Start-Sleep -Milliseconds 500
+    }
 }
 
 # Chooses the folder $Folder (an existing absolute path on a drive) in the
@@ -3505,35 +3532,64 @@ function Find-HkzFolderItem($Items, [string[]]$Names) {
 function Select-HkzFolderInTree([IntPtr]$Tree, [string]$Folder) {
     $parts = @($Folder.TrimEnd('\') -split '\\')
     $driveTail = '(' + $parts[0].ToUpperInvariant() + ')'
-    $items = @(Read-HkzFolderTree $Tree)
-    $drive = @($items | Where-Object { $_.Name.ToUpperInvariant().EndsWith($driveTail) })
+    # The tree may still be filled when the dialog shows: read until it has items (10 s).
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while ($true) {
+        $items = @(Read-HkzFolderTree $Tree -Quiet)
+        if ($items.Count -gt 0 -or [DateTime]::UtcNow -gt $deadline) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    if ($items.Count -eq 0) { throw (New-HkzError 'the folder tree did not answer (MSAA)') }
+    $isDrive = { param($it) $it.Depth -eq 2 -and $it.Name.ToUpperInvariant().EndsWith($driveTail) }
+    $drive = @($items | Where-Object { & $isDrive $_ })
     if ($drive.Count -eq 0) {
-        $pc = @($items | Where-Object { $_.Name -ceq 'PC' })
+        # 「PC」 (Windows 10/11; older or other languages name it so too).
+        $pc = @($items | Where-Object { $_.Depth -eq 1 -and @('PC', 'This PC', 'コンピューター', 'マイ コンピュータ', 'Computer') -contains $_.Name })
         if ($pc.Count -eq 0) { throw (New-HkzError "no drive '$($parts[0])' nor 'PC' in the folder tree") }
-        $null = [HomesKZ.Native]::AccSelect($Tree, $pc[0].Id, 5000)
-        Start-Sleep -Milliseconds 800
-        $items = @(Read-HkzFolderTree $Tree)
-        $drive = @($items | Where-Object { $_.Name.ToUpperInvariant().EndsWith($driveTail) })
+        if (-not [HomesKZ.Native]::AccSelect($Tree, $pc[0].Id, 5000)) { throw (New-HkzError "could not select '$($pc[0].Name)' in the folder tree") }
+        # The drives come a moment after PC is opened (up to 10 s).
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while ($true) {
+            Start-Sleep -Milliseconds 500
+            $items = @(Read-HkzFolderTree $Tree -Quiet)
+            $drive = @($items | Where-Object { & $isDrive $_ })
+            if ($drive.Count -gt 0 -or [DateTime]::UtcNow -gt $deadline) { break }
+        }
         if ($drive.Count -eq 0) { throw (New-HkzError "no drive '$($parts[0])' in the folder tree") }
     }
     $names = @($drive[0].Name) + @($parts | Select-Object -Skip 1)
     for ($n = 1; $n -le $names.Count; $n++) {
-        $i = -1
-        $deadline = [DateTime]::UtcNow.AddSeconds(10)
-        # The children of a folder come a moment after it is opened.
-        while ($true) {
-            $items = @(Read-HkzFolderTree $Tree)
-            $i = Find-HkzFolderItem $items ($names[0..($n - 1)])
-            if ($i -ge 0 -or [DateTime]::UtcNow -gt $deadline) { break }
-            Start-Sleep -Milliseconds 500
+        $w = Wait-HkzFolderItem $Tree ($names[0..($n - 1)])
+        $items = $w.Items; $i = $w.Index
+        if ($i -lt 0) { throw (New-HkzError "no folder '$($names[$n - 1])' in the folder tree (under $($names[0..([Math]::Max(0, $n - 2))] -join '\')). The tree shows the names Explorer shows: a folder whose name is translated (such as C:\Users), hidden (AppData) or given in a short 8.3 name cannot be chosen") }
+        # Selected already but not open (such as the drive of the data folder
+        # C:\): selecting it again opens nothing, so its parent first (open
+        # already; not another drive, which may ask for a disk).
+        $parent = -1
+        for ($k = $i - 1; $k -ge 0; $k--) { if ($items[$k].Depth -ge 0 -and $items[$k].Depth -lt $items[$i].Depth) { $parent = $k; break } }
+        if (($items[$i].State -band 0x2) -ne 0 -and ($items[$i].State -band 0x400) -ne 0 -and $parent -ge 0) {
+            if (-not [HomesKZ.Native]::AccSelect($Tree, $items[$parent].Id, 5000)) { throw (New-HkzError "could not select the item above '$($names[$n - 1])' in the folder tree") }
+            $w = Wait-HkzFolderItem $Tree ($names[0..($n - 1)])
+            $items = $w.Items; $i = $w.Index
+            if ($i -lt 0) { throw (New-HkzError "'$($names[$n - 1])' is gone from the folder tree after another item was selected") }
         }
-        if ($i -lt 0) { throw (New-HkzError "no folder '$($names[$n - 1])' in the folder tree (under $($names[0..([Math]::Max(0, $n - 2))] -join '\'))") }
+        # A call that does not answer in 5 s is thrown (and the dialogs cancelled):
+        # it could still go through later, so no step goes on after it.
         if (-not [HomesKZ.Native]::AccSelect($Tree, $items[$i].Id, 5000)) { throw (New-HkzError "could not select '$($names[$n - 1])' in the folder tree") }
-        Start-Sleep -Milliseconds 500
+        # The ids may have been numbered again just before: this item (by its
+        # place in the tree) must be the one selected, within 5 s.
+        $until = [DateTime]::UtcNow.AddSeconds(5)
+        while ($true) {
+            Start-Sleep -Milliseconds 300
+            $now = @(Read-HkzFolderTree $Tree -Quiet)
+            $k = Find-HkzFolderItem $now ($names[0..($n - 1)])
+            if ($k -ge 0 -and ($now[$k].State -band 0x2) -ne 0) { break }
+            if ([DateTime]::UtcNow -gt $until) {
+                $sel = @($now | Where-Object { ($_.State -band 0x2) -ne 0 } | ForEach-Object Name)
+                throw (New-HkzError "'$($names[$n - 1])' is not selected in the folder tree (selected: $($sel -join ', '))")
+            }
+        }
     }
-    $items = @(Read-HkzFolderTree $Tree)
-    $i = Find-HkzFolderItem $items $names
-    if ($i -lt 0 -or ($items[$i].State -band 0x2) -eq 0) { throw (New-HkzError "'$Folder' is not selected in the folder tree") }
 }
 
 <#
@@ -3608,43 +3664,56 @@ function Save-HkzProject {
         $nameBox = [HomesKZ.Native]::FieldNear((Get-HkzLabel $dialog 'ファイル名'), $false)
         if ($nameBox -eq [IntPtr]::Zero) { & $cancel; throw (New-HkzError "no edit box next to 'ファイル名' in '$($dialog.Title)'") }
         $current = [HomesKZ.Native]::Text($nameBox)
+        $folderNote = ''   # told in an error after the folder was changed
 
         if ($Path) {
             $dir = [System.IO.Path]::GetDirectoryName($Path).TrimEnd('\') + '\'
-            if (-not [string]::Equals($dir, $folder, [StringComparison]::OrdinalIgnoreCase)) {
+            $name = [System.IO.Path]::GetFileNameWithoutExtension($Path)
+            $sameFolder = [string]::Equals($dir, $folder, [StringComparison]::OrdinalIgnoreCase)
+            # The file the data was opened from is saved over without a question;
+            # another needs -Force (checked before the folder is changed).
+            if (-not ($sameFolder -and $name -ieq $current) -and (Test-Path -LiteralPath $Path) -and -not $Force) {
+                & $cancel
+                throw (New-Object System.ArgumentException "The file exists: $Path (give -Force to replace it)")
+            }
+            if (-not $sameFolder) {
                 if ($dir -notmatch '^[A-Za-z]:\\') { & $cancel; throw (New-Object System.ArgumentException "Path must be on a drive (C:\...): $Path") }
                 Write-Verbose "choosing the folder $dir (was $folder)"
-                $null = Invoke-HkzButton $dialog 'フォルダ選択'
-                $browse = Wait-HkzWindow -Title 'フォルダーの参照' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -FailOnMessage
+                $browse = $null
                 try {
+                    $null = Invoke-HkzButton $dialog 'フォルダ選択'
+                    $browse = Wait-HkzWindow -Title 'フォルダーの参照' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -FailOnMessage
                     $trees = @(Get-HkzChild $browse.Hwnd | Where-Object { $_.Visible -and $_.Class -ceq 'SysTreeView32' })
                     if ($trees.Count -ne 1) { throw (New-HkzError "expected 1 folder tree in '$($browse.Title)', found $($trees.Count)") }
                     Select-HkzFolderInTree $trees[0].Hwnd $dir
+                    $null = Invoke-HkzButton $browse 'OK'
+                    # It closes (else its キャンセル below, before that of the save dialog).
+                    $until = [DateTime]::UtcNow.AddSeconds(5)
+                    while ([HomesKZ.Native]::IsWindow($browse.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($browse.Hwnd)) {
+                        if ([DateTime]::UtcNow -gt $until) { throw (New-HkzError "'$($browse.Title)' did not close after OK") }
+                        Start-Sleep -Milliseconds 200
+                    }
                 } catch {
                     $err = $_
-                    try { $null = Invoke-HkzButton $browse 'キャンセル' } catch { Write-Verbose "could not cancel: $_" }
+                    if ($browse -and [HomesKZ.Native]::IsWindow($browse.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($browse.Hwnd)) {
+                        try { $null = Invoke-HkzButton $browse 'キャンセル' } catch { Write-Verbose "could not cancel: $_" }
+                    }
                     & $cancel
                     throw $err
                 }
-                $null = Invoke-HkzButton $browse 'OK'
                 # 「データフォルダ」 shows the folder chosen.
                 $shown = $null
                 $deadline = [DateTime]::UtcNow.AddSeconds(10)
                 while ([DateTime]::UtcNow -lt $deadline) {
                     Start-Sleep -Milliseconds 300
                     $labels = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.EndsWith('\') -and $_.Text -match '^[A-Za-z]:\\|^\\\\' })
-                    if ($labels.Count -eq 1) { $shown = $labels[0].Text; if ([string]::Equals($shown, $dir, [StringComparison]::OrdinalIgnoreCase)) { break } }
+                    if ($labels.Count -eq 1) { $shown = [System.IO.Path]::GetFullPath($labels[0].Text); if ([string]::Equals($shown, $dir, [StringComparison]::OrdinalIgnoreCase)) { break } }
                 }
                 if (-not [string]::Equals($shown, $dir, [StringComparison]::OrdinalIgnoreCase)) {
                     & $cancel
                     throw (New-HkzError "the data folder is '$shown' after choosing $dir")
                 }
-            }
-            $name = [System.IO.Path]::GetFileNameWithoutExtension($Path)
-            # The file the data was opened from is saved over without a question; another needs -Force.
-            if ($name -ine $current -and (Test-Path -LiteralPath $Path) -and -not $Force) {
-                & $cancel
-                throw (New-Object System.ArgumentException "The file exists: $Path (give -Force to replace it)")
+                $folderNote = " (HomesKZ2's data folder is now $dir, not $folder)"
             }
             Set-HkzFieldText $dialog 'ファイル名' $name
         } else {
@@ -3666,11 +3735,11 @@ function Save-HkzProject {
                 if ($Force) { $null = Invoke-HkzButton $w 'OK'; continue }
                 # キャンセル closes 「建物データ保存」 too, without saving.
                 $null = Invoke-HkzButton $w 'キャンセル'
-                throw (New-Object System.ArgumentException "The file exists: $Path (give -Force to replace it)")
+                throw (New-Object System.ArgumentException "The file exists: $Path (give -Force to replace it)$folderNote")
             }
             Close-HkzMessage $msg[0]
             if (@(Get-HkzTopWindow -Title '建物データ保存' -ProcessId $procId).Count -gt 0) { & $cancel }
-            throw (New-HkzError "HomesKZ2 says: $text")
+            throw (New-HkzError "HomesKZ2 says: $text$folderNote")
         }
         # The title of the main window shows the new file name 1 or 2 s after OK.
         $fileName = [System.IO.Path]::GetFileName($Path)

@@ -214,9 +214,10 @@ public static class Native {
         string[] result = null;
         if (!Within(() => {
             var r = new List<string>();
-            var a = Acc(h);
+            IAccessible a = null; int n = 0;
+            // A tree being rebuilt can refuse the call: null (read again later).
+            try { a = Acc(h); if (a != null) n = a.accChildCount; } catch (Exception) { return; }
             if (a != null) {
-                int n = a.accChildCount;
                 var kids = new object[Math.Max(n, 0)]; int got = 0;
                 if (n > 0 && AccessibleChildren(a, 0, n, kids, out got) < 0) got = 0;
                 for (int i = 0; i < got; i++) {
@@ -227,7 +228,10 @@ public static class Native {
                         string value = ""; try { value = a.get_accValue(id) ?? ""; } catch (Exception) { }
                         int role = Convert.ToInt32(a.get_accRole(id)), state = Convert.ToInt32(a.get_accState(id));
                         r.Add(Convert.ToInt32(id) + "\t" + role + "\t" + state + "\t" + value.Replace("\t", " ") + "\t" + name.Replace("\t", " "));
-                    } catch (Exception) { }
+                    } catch (Exception) {
+                        // Kept in its place with nothing known (no depth): not passed over.
+                        try { r.Add(Convert.ToInt32(id) + "\t0\t0\t\t"); } catch (Exception) { }
+                    }
                 }
             }
             result = r.ToArray();
