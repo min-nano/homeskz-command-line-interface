@@ -782,7 +782,8 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
             # A notice is closed with OK, under any title: a pure one (a result reset or a
             # repeat, with only OK; also one from before OK), or a new one with one of $Notes.
             $pure = $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK' -and
-                @(@($script:RepeatedNotices) + @($script:ResetNotices) | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0
+                (@($script:RepeatedNotices | Where-Object { $text.StartsWith($_, [StringComparison]::Ordinal) }).Count -gt 0 -or
+                @($script:ResetNotices | Where-Object { $text.Contains($_) }).Count -gt 0)
             if ($pure -or (-not $old -and $buttons -ccontains 'OK' -and @($notes | Where-Object { $text.Contains($_) }).Count -gt 0)) {
                 $busy = $true
                 if ($answered.ContainsKey($w.Hwnd) -and ([DateTime]::UtcNow - $answered[$w.Hwnd]).TotalSeconds -lt 2) { continue }
@@ -793,9 +794,13 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
                 continue
             }
             # A message: a window with a button Close-HkzMessage presses, under a message
-            # title or a message box (#32770; one can come under the main window's title).
+            # title, or a message box (#32770 with a text, no progress bar and only the
+            # buttons of a message box; one can come under the main window's title).
             $answer = @($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ', 'いいえ(&N)') -ccontains $_ }).Count -gt 0
-            if (-not $answer -or -not ([HomesKZ.Native]::Cls($w.Hwnd) -ceq '#32770' -or $w.Title -ceq 'ホームズ君「構造EX」' -or $w.Title -ceq 'ホームズ君')) { continue }
+            $box = [HomesKZ.Native]::Cls($w.Hwnd) -ceq '#32770' -and $text -and
+                @($children | Where-Object { $_.Class -ceq 'msctls_progress32' }).Count -eq 0 -and
+                @($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ', 'いいえ(&N)', 'はい', 'はい(&Y)') -cnotcontains $_ }).Count -eq 0
+            if (-not $answer -or -not ($box -or $w.Title -ceq 'ホームズ君「構造EX」' -or $w.Title -ceq 'ホームズ君')) { continue }
             $message = [pscustomobject]@{ Hwnd = $w.Hwnd; Title = $w.Title; ProcessId = $Dialog.ProcessId; Text = $text }
             if ($old) {
                 # A message from before OK: if it still keeps HomesKZ2 waiting at the
@@ -812,6 +817,8 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
             & $fail "HomesKZ2 says: $text"
         }
         if ($late) {
+            # Taken and quiet at the deadline (the 1 s of quiet did not fit): done.
+            if (-not $shown -and $enabled -and -not $busy) { return }
             $open = $seen -join '; '
             $was = if ($shown) { "'$($Dialog.Title)' did not close" } else { 'the main window of HomesKZ2 did not take input again' }
             & $fail "$was within $TimeoutSeconds s after OK$(if ($open) { " (open: $open)" })"
