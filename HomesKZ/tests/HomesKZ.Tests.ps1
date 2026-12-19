@@ -419,7 +419,7 @@ Describe 'messages' {
     It 'answers the notice of 1/2 of 壁量 and leaves other messages' {
         Mock -ModuleName HomesKZ Get-HkzMessage {
             if ($script:Shown++ -eq 0) {
-                New-Message 9 'いずれかの階・方向で耐力壁の壁量が必要壁量の1/2を下回っています。 確認してください。'
+                New-Message 9 "いずれかの階・方向で耐力壁の壁量が必要壁量の`r`n1/2を下回っています。 確認してください。"
                 New-Message 10 '許容応力度計算が未計算です。'
             }
         }
