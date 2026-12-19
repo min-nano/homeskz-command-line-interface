@@ -3176,8 +3176,14 @@ function Export-HkzIfc {
         try {
             $save = Wait-HkzWindow -Title 'IFCファイルの保存' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $answer -Decline $decline -FailOnMessage
         } catch {
-            if ($_.Exception.Message.Contains('IFC出力を続行してもよろしいですか')) { throw (New-HkzError "$($_.Exception.Message). Calculate first, or give -AllowUncalculated") }
-            throw
+            $err = $_
+            # A message closed with OK (-FailOnMessage) may let HomesKZ2 go on to
+            # the save dialog after all: cancel it if it comes within 3 s.
+            $late = @(Get-HkzTopWindow -Title 'IFCファイルの保存' -ProcessId $procId)
+            for ($i = 0; $i -lt 6 -and $late.Count -eq 0; $i++) { Start-Sleep -Milliseconds 500; $late = @(Get-HkzTopWindow -Title 'IFCファイルの保存' -ProcessId $procId) }
+            foreach ($w in $late) { try { $null = Invoke-HkzButton $w 'キャンセル' } catch { Write-Verbose "could not cancel '$($w.Title)': $_" } }
+            if ($err.Exception.Message.Contains('IFC出力を続行してもよろしいですか')) { throw (New-HkzError "$($err.Exception.Message). Calculate first, or give -AllowUncalculated") }
+            throw $err
         }
         # Delete the old file now, so that Windows does not ask to replace it.
         Remove-HkzOldOutput $Path $save
