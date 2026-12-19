@@ -1047,6 +1047,18 @@ function Get-HkzPlanPoint($View, [double]$X, [double]$Y, [int[]]$Shift = @(0, 0)
     return @($px, $py)
 }
 
+# Get-HkzPlanPoint for one end of a span whose middle was shown with
+# Show-HkzPlanPoint: an end off the screen is an ArgumentException (the span is
+# longer than the drawing shows at once).
+function Get-HkzPlanSpanPoint($View, [double]$X, [double]$Y) {
+    $px = [int][Math]::Round(($X - $View.Left) * $View.PixelsPerGrid)
+    $py = [int][Math]::Round(($Y - $View.Top) * $View.PixelsPerGrid)
+    if ($px -lt 0 -or $py -lt 0 -or $px -ge $View.Width -or $py -ge $View.Height) {
+        throw (New-Object System.ArgumentException "grid ($X, $Y) is off the screen when the middle of the span is shown: the two points must fit in the drawing shown at once")
+    }
+    return @($px, $py)
+}
+
 # The drop-down windows of process $ProcId: visible top-level windows of the
 # class WindowsForms10.Window.20808.* (WinForms ToolStripDropDown: the context
 # menu of the drawings, also the drop-downs of the menu bar; UI Automation
@@ -4168,8 +4180,8 @@ function Add-HkzBoardWall {
         $procId = $main.ProcessId
         $midX = ($FromX + $ToX) / 2; $midY = ($FromY + $ToY) / 2
         $view = Show-HkzPlanPoint $main $midX $midY $TimeoutSeconds
-        $from = Get-HkzPlanPoint $view $FromX $FromY
-        $to = Get-HkzPlanPoint $view $ToX $ToY
+        $from = Get-HkzPlanSpanPoint $view $FromX $FromY
+        $to = Get-HkzPlanSpanPoint $view $ToX $ToY
         $side = Get-HkzPlanPoint $view $midX $midY (Get-HkzFaceShift $view $Face)
         # To see after the input that the drawing changed; the mouse at the side
         # point first, where it rests after the check by the right-click.
@@ -4225,10 +4237,12 @@ function Add-HkzBoardWall {
             if ([HomesKZ.Native]::IsWindow($w.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($w.Hwnd)) { try { Close-HkzWindow $w } catch { Write-Verbose "could not close '壁材種': $_" } }
         }
         Start-Sleep -Milliseconds 1000
+        # The image before the right-click below (its menu or a selection left by it is not the board).
+        $after = Get-HkzPlanImage $view
         $names = try { @(Read-HkzContextMenuAfterEdit $view $side) } catch { throw (New-HkzError "$($_.Exception.Message) (after the board was put: the drawing may have been changed; Undo-HkzEdit undoes it)") }
         if ($names -cnotcontains '耐力壁削除') { throw (New-HkzError "no bearing wall on the side $Face of the wall ($FromX, $FromY)-($ToX, $ToY) after the input. The drawing may have been changed: Undo-HkzEdit undoes it") }
         # A bearing wall already there (such as a brace) also shows 耐力壁削除: the drawing must have changed.
-        if ((Compare-HkzPlanImage $base (Get-HkzPlanImage $view)) -eq 0) { throw (New-HkzError "the drawing did not change: no board was put on the wall ($FromX, $FromY)-($ToX, $ToY)") }
+        if ((Compare-HkzPlanImage $base $after) -eq 0) { throw (New-HkzError "the drawing did not change: no board was put on the wall ($FromX, $FromY)-($ToX, $ToY)") }
         [pscustomobject]@{ Storey = $Storey; FromX = $FromX; FromY = $FromY; ToX = $ToX; ToY = $ToY; Face = $Face; Row = $Row }
     } finally { Exit-HkzLock $lock }
 }
@@ -4252,8 +4266,8 @@ function Invoke-HkzOpeningButton($Main, [string]$Name) {
 function Invoke-HkzOpeningEdit([int]$ProcessId, [int]$Storey, [string]$Button, [double]$X, [double]$Y, [double]$ToX, [double]$ToY, [int]$TimeoutSeconds) {
     $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
     $view = Show-HkzPlanPoint $main (($X + $ToX) / 2) (($Y + $ToY) / 2) $TimeoutSeconds
-    $p1 = Get-HkzPlanPoint $view $X $Y
-    $p2 = Get-HkzPlanPoint $view $ToX $ToY
+    $p1 = Get-HkzPlanSpanPoint $view $X $Y
+    $p2 = Get-HkzPlanSpanPoint $view $ToX $ToY
     # The drawing before anything, to compare with after the input has ended
     # (the highlight of a pick, or a mode, is then gone).
     [HomesKZ.Native]::PostMove($view.Hwnd, $p2[0], $p2[1])   # where the mouse rests after
@@ -4462,6 +4476,10 @@ function Add-HkzDimensionPoint {
         $procId = $main.ProcessId
         $view = Show-HkzPlanPoint $main $GridX $GridY $TimeoutSeconds
         $point = Get-HkzPlanPoint $view $GridX $GridY
+        # The drawing before anything, to compare with after the input has ended
+        # (a mode or a hover is then gone); the mouse where it rests after.
+        [HomesKZ.Native]::PostMove($view.Hwnd, $point[0], $point[1])
+        $base = Get-HkzPlanImage $view
         $b = Find-HkzRetry { Get-HkzButtonLoose $main '寸法線' }
         $null = Invoke-HkzPress $b.Hwnd
         $w = Wait-HkzExactWindow '寸法線' $procId $TimeoutSeconds
@@ -4475,17 +4493,21 @@ function Add-HkzDimensionPoint {
             Start-Sleep -Milliseconds 300
             $st = [HomesKZ.Native]::AccState($radio.Hwnd)
             if ($st -ge 0 -and ($st -band 0x10) -eq 0) { throw (New-HkzError "'分割点追加（数値入力）' is not on after it was pressed") }
-            [HomesKZ.Native]::PostMove($view.Hwnd, $point[0], $point[1])   # the hover in the image before too
-            $a = Get-HkzPlanImage $view
             Send-HkzPlanClick $view $point
             $deadline = [DateTime]::UtcNow.AddSeconds(5)
+            $okPressed = 0
             while (-not $posDialog) {
                 Start-Sleep -Milliseconds 200
                 $posDialog = & $find
                 $m = @(Get-HkzMessage $procId)
                 if (-not $posDialog -and $m.Count -gt 0) {
                     # A notice of what was reset: OK, and wait on.
-                    if (@($script:EditNotices | Where-Object { $m[0].Text.Contains($_) }).Count -gt 0) { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $m[0].Hwnd; Title = $m[0].Title }) 'OK'; continue }
+                    if ($okPressed -lt 3 -and @($script:EditNotices | Where-Object { $m[0].Text.Contains($_) }).Count -gt 0) {
+                        $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $m[0].Hwnd; Title = $m[0].Title }) 'OK'
+                        $okPressed++
+                        $deadline = [DateTime]::UtcNow.AddSeconds(5)   # from the last notice
+                        continue
+                    }
                     Close-HkzMessage $m[0]; throw (New-HkzError "HomesKZ2 says: $($m[0].Text)")
                 }
                 if (-not $posDialog -and [DateTime]::UtcNow -gt $deadline) {
@@ -4510,7 +4532,7 @@ function Add-HkzDimensionPoint {
             if ([HomesKZ.Native]::IsWindow($w.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($w.Hwnd)) { try { Close-HkzWindow $w } catch { Write-Verbose "could not close '寸法線': $_" } }
         }
         # After 「寸法線」 is closed (the input ended).
-        $changed = Compare-HkzPlanImage $a (Get-HkzPlanImage $view)
+        $changed = Compare-HkzPlanImage $base (Get-HkzPlanImage $view)
         Write-Verbose "pixels changed: $changed"
         if ($changed -eq 0) { throw (New-HkzError "the dimension line at grid ($GridX, $GridY) did not change after OK") }
         [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Distance = $Distance; Direction = $Direction }

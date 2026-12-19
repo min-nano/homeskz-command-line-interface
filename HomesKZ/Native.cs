@@ -405,12 +405,12 @@ public static class Native {
     // Whether image b is image a moved up by dy rows below the row top (as a
     // table scrolled by dy px under its heading), comparing what both show.
     // The right 24 px (a scroll bar drawn in the table, whose thumb moves) and
-    // the left 2 px (border) are left out.
+    // the left 2 px and the bottom 3 px (borders) are left out.
     public static bool ShiftedUp(byte[] a, byte[] b, int width, int top, int dy) {
         if (a == null || b == null || a.Length != b.Length || width <= 26) return false;
         int h = a.Length / 4 / width;
         if (top + dy >= h) return false;
-        for (int y = top; y < h - dy; y++) {
+        for (int y = top; y < h - dy - 3; y++) {   // not the bottom 3 px (a border)
             int ib = y * width * 4, ia = (y + dy) * width * 4;
             for (int x = 2 * 4; x < (width - 24) * 4; x += 4)
                 if (a[ia + x] != b[ib + x] || a[ia + x + 1] != b[ib + x + 1] || a[ia + x + 2] != b[ib + x + 2]) return false;
