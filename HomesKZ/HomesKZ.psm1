@@ -956,7 +956,7 @@ function Read-HkzCheckTable([IntPtr]$Grid, [int]$Count) {
 # Read-HkzCheckTable. The text of the clipboard is put back after. A failure
 # to read is a warning, not an error (the counts are read apart): Errors and
 # Cautions are then empty.
-function Read-HkzCheckItems($Check, [int]$Errors, [int]$Cautions) {
+function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     $r = [pscustomobject]@{ Errors = @(); Cautions = @() }
     if ($Errors -le 0 -and $Cautions -le 0) { return $r }
     $saved = [HomesKZ.Native]::ClipboardText()
@@ -2877,7 +2877,7 @@ function Invoke-HkzAllowableStressCalc {
         $counts = Find-HkzRetry { @((Read-HkzCountRightOf $check '【不備】'), (Read-HkzCountRightOf $check '【注意】')) }
         $errors = $counts[0]; $cautions = $counts[1]
         Write-Verbose "不備 $errors, 注意 $cautions"
-        $items = Read-HkzCheckItems $check $errors $cautions
+        $items = Read-HkzCheckItemList $check $errors $cautions
         $lines = { param($head, $list) if (@($list).Count -gt 0) { "`n$head`n  " + ((Format-HkzCheckItem $list) -join "`n  ") } else { '' } }
         if ($errors -gt 0) {
             Close-HkzWindow $check

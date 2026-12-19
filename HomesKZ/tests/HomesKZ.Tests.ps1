@@ -130,7 +130,7 @@ Describe 'input check of 許容応力度計算 (#21)' {
     }
 
     It 'reads no table when there is no item' {
-        $r = & $script:Module { Read-HkzCheckItems ([pscustomobject]@{ Hwnd = [IntPtr]::Zero; Title = 'x' }) 0 0 }
+        $r = & $script:Module { Read-HkzCheckItemList ([pscustomobject]@{ Hwnd = [IntPtr]::Zero; Title = 'x' }) 0 0 }
         @($r.Errors).Count | Should -Be 0
         @($r.Cautions).Count | Should -Be 0
     }
