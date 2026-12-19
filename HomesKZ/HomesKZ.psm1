@@ -676,7 +676,7 @@ function Close-HkzNotice([int]$ProcId, [hashtable]$Answer, [int]$Ms) {
 $script:UnsetNotice = 'このまま帳票を出力してよろしいですか'
 
 $script:Calculations = @{
-    '壁量計算' = @{ Name = '建築基準法 壁量計算'; Button = '壁量'; Image = @(110, 55, 14, 198); Has = @('判定'); HasNot = @('四分割法', '① 座屈の検定式', '柱出隅設定'); Radio = $null; Table = '判定表' }
+    '壁量計算' = @{ Name = '建築基準法 壁量計算'; Button = '壁量'; Image = @(110, 55, 14, 198); Has = @('判定'); HasNot = @('四分割法', '① 座屈の検定式', '柱出隅設定', '耐震等級チェック'); Radio = $null; Table = '判定表' }
     '偏心率'   = @{ Name = '建築基準法 偏心率'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '偏心率'; Table = '壁の配置判定表' }
     # 「判定方法」 ［四分割法］ / ［両方］ of the same screen (Ver.5.20, docs/survey-results.md 27).
     '四分割法' = @{ Name = '建築基準法 四分割法'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '四分割法'; Table = '壁の配置判定表' }
@@ -708,6 +708,7 @@ function Get-HkzButtonStarting($W, [string]$Start) {
 # Throws with the text of a message HomesKZ2 shows instead (such as conditions
 # that are not set yet). Returns the main window.
 function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
+    $started = [DateTime]::UtcNow   # the timeout counts also the screen Via
     Clear-HkzStaleMessage $Main.ProcessId
     # Set-StrictMode: the keys HasLabel and Radio are optional.
     $labels = @(if ($Calc.ContainsKey('HasLabel')) { $Calc.HasLabel | Where-Object { $_ } })
@@ -723,16 +724,21 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
         $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { $Calc.Button -and (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button })
         # No image button (Image $null): show the screen Via first, which has the text button.
         if ($buttons.Count -eq 0 -and $null -eq $Calc.Image -and $Calc.ContainsKey('Via')) {
-            $Main = Enter-HkzCalcScreen $Main $TimeoutSeconds $script:Calculations[$Calc.Via]
+            try { $Main = Enter-HkzCalcScreen $Main $TimeoutSeconds $script:Calculations[$Calc.Via] }
+            catch { throw (New-HkzError "cannot show the screen of $($script:Calculations[$Calc.Via].Name), the way to $($Calc.Name): $($_.Exception.Message)") }
             $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button })
             if ($buttons.Count -eq 0) { throw (New-HkzError "no button '$($Calc.Button)' on the screen of $($script:Calculations[$Calc.Via].Name)") }
+        }
+        # Entering 耐震等級 resets 許容応力度計算 (docs/survey-results.md 29): told.
+        if ($Calc.Name -ceq '住宅性能表示 耐震等級' -and (@([HomesKZ.Native]::StatusTexts($Main.Hwnd, 3000)) -join ' ').Contains('許容-済')) {
+            Write-Warning 'entering 耐震等級 resets the result of 許容応力度計算 (許容-済 becomes 許容-未)'
         }
         if ($buttons.Count -gt 0) { $null = Invoke-HkzPress $buttons[0].Hwnd }
         else {
             $Main = Enter-HkzMenuScreen $Main $TimeoutSeconds
             $null = Invoke-HkzButtonAt $Main -Width $Calc.Image[0] -Height $Calc.Image[1] -Offset $Calc.Image[2], $Calc.Image[3]   # height 0: any
         }
-        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        $deadline = $started.AddSeconds($TimeoutSeconds)
         while ($true) {
             if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the screen of $($Calc.Name) did not open within $TimeoutSeconds s") }
             Start-Sleep -Milliseconds 500
@@ -756,7 +762,8 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                 # (Ver.5.20, entering 耐震等級 after 許容応力度計算): only whether to show
                 # them; いいえ goes on to the screen.
                 $no = @($buttons | Where-Object { $_ -in @('いいえ(&N)', 'いいえ') })
-                if (($msg[0].Text -replace '\s+', '').Contains('入力不備または注意事項があります。表示しますか') -and $no.Count -gt 0) {
+                $flat = $msg[0].Text -replace '\s+', ''
+                if ($Calc.Name -ceq '住宅性能表示 耐震等級' -and $flat.Contains('基礎の構造計算について、入力不備または注意事項があります。表示しますか') -and $no.Count -gt 0) {
                     Write-Verbose "$($msg[0].Text) -> $($no[0])"
                     try { $null = Invoke-HkzButton $msg[0] $no[0] } catch { Write-Verbose "could not answer: $_" }
                     continue
@@ -1869,7 +1876,7 @@ function Export-HkzReport {
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $calc
         $procId = $main.ProcessId
-        if ($calc.ContainsKey('Print')) { $null = Invoke-HkzPress (Get-HkzButtonLoose $main $calc.Print).Hwnd }
+        if ($calc.ContainsKey('Print')) { $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $main $calc.Print }).Hwnd }
         else { $null = Invoke-HkzButton $main '印刷' }
         # HomesKZ2 may first ask 「設計者情報が未設定です。設定を行いますか？」 (いいえ)
         # and tell that the program's certification number is not printed (OK).
