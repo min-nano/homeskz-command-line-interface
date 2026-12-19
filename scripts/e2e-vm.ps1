@@ -171,7 +171,12 @@ if ($opened) {
         # Input errors are left (耐力壁 and others, docs/survey-results.md 13): the command must say so.
         $null = Invoke-Step 'Invoke-HkzAllowableStressCalc reports input errors' {
             try { $null = Invoke-HkzAllowableStressCalc; throw 'calculated although input errors were expected' }
-            catch { if ($_.Exception.Message -notlike '*input errors*') { throw }; $_.Exception.Message }
+            catch {
+                if ($_.Exception.Message -notlike '*input errors*') { throw }
+                # The items are read from the table (#21): the first error of box.ifc is 番号 1.
+                if ($_.Exception.Message -notmatch '(?m)^\s+1 ') { throw "no items in: $($_.Exception.Message)" }
+                $_.Exception.Message
+            }
         }
     }
     $null = Invoke-Step 'Import-HkzIfc 2 storeys' { Import-HkzIfc -Path (& $fixture 'box2.ifc') -Storeys 2 -DiscardChanges }

@@ -106,6 +106,72 @@ Describe 'Save-HkzProject' {
     }
 }
 
+Describe 'input check of 許容応力度計算 (#21)' {
+    It 'reads the cell text <text>' -ForEach @(
+        @{ text = "68`r`n"; want = '68' }
+        @{ text = "耐力壁・準耐力壁等が入力されていません。`r`n"; want = '耐力壁・準耐力壁等が入力されていません。' }
+        @{ text = "`"火打構面の範囲が入力されていません。`r`n【柱・水平面】モードの「火打構面」ボタンから`"`r`n"; want = "火打構面の範囲が入力されていません。`r`n【柱・水平面】モードの「火打構面」ボタンから" }
+        @{ text = "`"a `"`"b`"`"`r`nc`"`r`n"; want = "a `"b`"`r`nc" }
+        @{ text = "`"A`" と `"B`" が一致しません`r`n"; want = '"A" と "B" が一致しません' }
+    ) {
+        & $script:Module { param($t) ConvertFrom-HkzCellText $t } $text | Should -BeExactly $want
+    }
+
+    It 'writes one line for each item' {
+        $items = @(
+            [pscustomobject]@{ Number = 1; Text = '耐力壁・準耐力壁等が入力されていません。'; Place = '1階X方向／1階Y方向' }
+            [pscustomobject]@{ Number = 5; Text = "火打構面の範囲が入力されていません。`r`n【柱・水平面】モード"; Place = '1階' }
+            [pscustomobject]@{ Number = 10; Text = '屋根勾配が一致しません。'; Place = '' }
+            [pscustomobject]@{ Number = 12; Text = '梁が不足しています。'; Place = "2階床/1階`n小屋梁伏図" }
+        )
+        & $script:Module { param($i) Format-HkzCheckItem $i } $items | Should -Be @(
+            '1 耐力壁・準耐力壁等が入力されていません。（1階X方向／1階Y方向）'
+            '5 火打構面の範囲が入力されていません。 【柱・水平面】モード（1階）'
+            '10 屋根勾配が一致しません。'
+            '12 梁が不足しています。（2階床/1階 小屋梁伏図）'
+        )
+    }
+
+    It 'takes the two tables, not the frame around one' {
+        $kids = @(
+            [pscustomobject]@{ Hwnd = [IntPtr]10; Parent = [IntPtr]1; Visible = $true; Rect = @(10, 40, 712, 160) }
+            [pscustomobject]@{ Hwnd = [IntPtr]11; Parent = [IntPtr]1; Visible = $true; Rect = @(0, 230, 734, 170) }
+            [pscustomobject]@{ Hwnd = [IntPtr]12; Parent = [IntPtr]11; Visible = $true; Rect = @(10, 250, 712, 100) }
+            [pscustomobject]@{ Hwnd = [IntPtr]13; Parent = [IntPtr]1; Visible = $true; Rect = @(10, 420, 80, 24) }
+        )
+        $g = @(& $script:Module { param($k) Select-HkzCheckGrid $k } $kids)
+        @($g | ForEach-Object { [int64]$_.Hwnd }) | Should -Be @(10, 12)
+    }
+
+    It 'takes the table of 【不備】 also when it shows only that there is none' {
+        $kids = @(
+            [pscustomobject]@{ Hwnd = [IntPtr]20; Parent = [IntPtr]1; Visible = $true; Rect = @(10, 40, 712, 52) }
+            [pscustomobject]@{ Hwnd = [IntPtr]21; Parent = [IntPtr]1; Visible = $true; Rect = @(0, 120, 734, 197) }
+            [pscustomobject]@{ Hwnd = [IntPtr]22; Parent = [IntPtr]21; Visible = $true; Rect = @(10, 140, 712, 127) }
+            [pscustomobject]@{ Hwnd = [IntPtr]23; Parent = [IntPtr]1; Visible = $true; Rect = @(10, 330, 476, 70) }
+        )
+        $g = @(& $script:Module { param($k) Select-HkzCheckGrid $k } $kids)
+        @($g | ForEach-Object { [int64]$_.Hwnd }) | Should -Be @(20, 22)
+    }
+
+    It 'reads no table when there is no item' {
+        $r = & $script:Module { Read-HkzCheckItemList ([pscustomobject]@{ Hwnd = [IntPtr]::Zero; Title = 'x' }) 0 0 }
+        @($r.Errors).Count | Should -Be 0
+        @($r.Cautions).Count | Should -Be 0
+    }
+
+    It 'puts text on the clipboard and reads it back' {
+        $saved = [HomesKZ.Native]::ClipboardText()
+        if ($null -eq $saved) { Set-ItResult -Inconclusive -Because 'the clipboard cannot be opened here'; return }
+        try {
+            [HomesKZ.Native]::SetClipboardText('柱頭柱脚 "x"') | Should -BeTrue
+            [HomesKZ.Native]::ClipboardText() | Should -BeExactly '柱頭柱脚 "x"'
+            [HomesKZ.Native]::SetClipboardText('') | Should -BeTrue
+            [HomesKZ.Native]::ClipboardText() | Should -BeExactly ''
+        } finally { $null = [HomesKZ.Native]::SetClipboardText($saved) }
+    }
+}
+
 Describe 'folder tree of Save-HkzProject' {
     BeforeAll {
         $script:Tree = @(

@@ -23,6 +23,10 @@ $script:ActionWaitMs = 2000
 # How long to look again for a button or panel of a window that was just shown.
 $script:FindWaitMs = 5000
 $script:DefaultExe = 'C:\HomesKZ\HomesKZ2.exe'
+$script:CellCopied = $false   # a cell was copied through the clipboard (Read-HkzGridCell)
+$script:CellForeign = $false  # another app copied while the cells were read
+$script:CellSeq = 0           # the clipboard's number when this module last touched it
+$script:CellPid = 0           # the process of HomesKZ2 whose cells are copied
 
 # ================================================================ internal
 
@@ -1012,6 +1016,205 @@ function Read-HkzCountRightOf($Window, [string]$Head) {
     return [int]([regex]::Match($c[0].Text, '\d+').Value)
 }
 
+
+# The text of one cell copied with Ctrl+C from a table of HomesKZ2: a cell with
+# a line feed comes in "…" (quotes doubled inside), and a line feed ends it
+# (the form for a spreadsheet; docs/survey-results.md 26).
+function ConvertFrom-HkzCellText([string]$Text) {
+    $t = $Text -replace '(\r?\n)+$', ''
+    # Quoted only when it has a line feed (a text that only starts and ends with " is as it is).
+    if ($t.Length -ge 2 -and $t.StartsWith('"') -and $t.EndsWith('"') -and $t.Contains("`n")) { $t = $t.Substring(1, $t.Length - 2).Replace('""', '"') }
+    return $t
+}
+
+# The text of the selected cell of the table window $Grid: empties the
+# clipboard, sends Ctrl+C (Native.SendCopy) and reads the clipboard ("" if
+# nothing came within 1.5 s, after 2 tries).
+function Read-HkzGridCell([IntPtr]$Grid) {
+    # Changed since this module last touched it by another app's window (not
+    # HomesKZ2's, nor one with no owner: a copy of the cell before that came
+    # late): copied in another app between cells.
+    $script:CellPid = [HomesKZ.Native]::Pid($Grid)
+    $owner = [HomesKZ.Native]::ClipOwnerPid()
+    if ([HomesKZ.Native]::ClipSeq() -ne $script:CellSeq -and $owner -ne 0 -and $owner -ne $script:CellPid) { $script:CellForeign = $true; throw (New-HkzError 'something was copied in another app while the table was read') }
+    try { Read-HkzGridCellCopy $Grid } finally { $script:CellSeq = [HomesKZ.Native]::ClipSeq() }
+}
+function Read-HkzGridCellCopy([IntPtr]$Grid) {
+    $script:CellCopied = $true   # the clipboard is this module's from here
+    $hkz = [HomesKZ.Native]::Pid($Grid)
+    $unowned = $null   # a text with no owner on the clipboard: taken when a second copy gives it again
+    for ($try = 0; $try -lt 2; $try++) {
+        $null = [HomesKZ.Native]::SetClipboardText('')
+        # Only what is put there after the copy (not left from the cell before);
+        # an empty cell may put nothing, or empty text.
+        $seq = [HomesKZ.Native]::ClipSeq()
+        if (-not [HomesKZ.Native]::SendCopy($Grid, 2000)) { throw (New-HkzError 'could not copy a cell of the table (joining its input, the keys, or waiting for them failed)') }
+        $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
+        $got = $null
+        while ([DateTime]::UtcNow -lt $deadline) {
+            if ([HomesKZ.Native]::ClipSeq() -ne $seq) {
+                # Put there by HomesKZ2 (not copied in another app meanwhile).
+                $owner = [HomesKZ.Native]::ClipOwnerPid()
+                if ($owner -ne 0 -and $owner -ne $hkz) { $script:CellForeign = $true; throw (New-HkzError 'something was copied in another app while the table was read') }
+                $t = [HomesKZ.Native]::ClipboardText()
+                if ($null -eq $t) { Start-Sleep -Milliseconds 100; continue }   # not opened (held by another app): again
+                $got = @{ Text = $t; Owned = ($owner -eq $hkz) }
+                break
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($got) {
+            # No owner (whose copy cannot be told): the same text from a second copy.
+            if (-not $got.Owned -and $null -eq $unowned) { $unowned = $got.Text; continue }
+            if (-not $got.Owned -and $got.Text -cne $unowned) { $script:CellForeign = $true; throw (New-HkzError 'the clipboard gave two texts for one cell (something copied in another app?)') }
+            return $(if ($got.Text) { ConvertFrom-HkzCellText $got.Text } else { '' })
+        }
+        # A copy that may still come: taken in (HomesKZ2 idle) before the next.
+        $null = [HomesKZ.Native]::Idle($Grid, 5000)
+        Start-Sleep -Milliseconds 300
+    }
+    # Only one copy with no owner came (the others did not come in time): taken.
+    if ($null -ne $unowned) {
+        return $(if ($unowned) { ConvertFrom-HkzCellText $unowned } else { '' })
+    }
+    return ''
+}
+
+# A key posted to the table window $Grid (keys sent with SendMessage do not
+# move its selection), then waits until it is handled: idle, and 50 ms more
+# (without them, a copy right after an arrow key could still read the cell
+# before; docs/survey-results.md 実機確認 PR 47).
+function Send-HkzGridKey([IntPtr]$Grid, [int]$Key, [int]$Times = 1) {
+    for ($i = 0; $i -lt $Times; $i++) {
+        # Idle twice: the first answer can come before the posted key is taken
+        # (a sent message is handled first); the second comes after it.
+        [HomesKZ.Native]::PostKey($Grid, $Key)
+        if (-not ([HomesKZ.Native]::Idle($Grid, 2000) -and [HomesKZ.Native]::Idle($Grid, 2000))) { throw (New-HkzError 'the table does not answer after an arrow key') }
+        Start-Sleep -Milliseconds 50
+    }
+}
+
+# One cell's text with its line feeds as one space.
+function Format-HkzCellLine([string]$Text) { return ($Text -replace '\s*\r?\n\s*', ' ').Trim() }
+
+# The rows of a table of 「許容応力度計算　入力不備チェック」 (番号, 内容, 問題箇所 in
+# two columns), read cell by cell: clicks the first cell of the first row, then
+# copies each cell (Read-HkzGridCell) and moves with the arrow keys, $Count
+# rows. After VK_DOWN, a 番号 that did not change is read again (the move may
+# not be done yet), up to 3 times. Stops early when a 番号 is not a number or
+# still does not change. Returns Number, Text, Place.
+function Read-HkzCheckTable([IntPtr]$Grid, [int]$Count) {
+    $rows = @()
+    if ($Count -le 0) { return $rows }
+    # A row is about 24 px high (28 with two lines) under a heading of about
+    # the same height: 36 px down is in the first row.
+    [HomesKZ.Native]::PostClick($Grid, 8, 36)
+    $null = [HomesKZ.Native]::Idle($Grid, 2000)
+    # Up to the first row (a table read before may be scrolled down).
+    Send-HkzGridKey $Grid 0x26 ($Count + 2)                              # VK_UP
+    $last = $null   # the cells of the row before (a new row is told by all its cells, not by 番号 alone)
+    $readRow = {
+        $cells = @(Read-HkzGridCell $Grid)
+        for ($c = 1; $c -le 3; $c++) { Send-HkzGridKey $Grid 0x27; $cells += Read-HkzGridCell $Grid }   # VK_RIGHT
+        Send-HkzGridKey $Grid 0x25 3                                       # VK_LEFT: back to 番号
+        , $cells
+    }
+    for ($r = 0; $r -lt $Count; $r++) {
+        if ($r -gt 0) { Send-HkzGridKey $Grid 0x28 }                     # VK_DOWN
+        if ($r -eq 0) {
+            # The heading: a text that is not a number (an empty read is read again).
+            $first = Read-HkzGridCell $Grid
+            for ($again = 0; $again -lt 2 -and -not $first; $again++) { Start-Sleep -Milliseconds 200; $first = Read-HkzGridCell $Grid }
+            if ($first -and $first -notmatch '^[0-9]+$') { Send-HkzGridKey $Grid 0x28 }
+        }
+        $cells = & $readRow
+        for ($again = 0; $again -lt 3 -and $null -ne $last -and ($cells -join "`t") -ceq ($last -join "`t"); $again++) {
+            Start-Sleep -Milliseconds 200
+            $cells = & $readRow
+        }
+        if ($cells[0] -notmatch '^[0-9]+$' -or ($null -ne $last -and ($cells -join "`t") -ceq ($last -join "`t"))) { Write-Verbose "row $($r + 1): '$($cells[0])' is not a new row; stopped"; break }
+        $last = $cells
+        # 問題箇所 is two columns (the second may repeat the first or be empty).
+        $place = @($cells[2], $cells[3] | ForEach-Object { Format-HkzCellLine $_ } | Where-Object { $_ } | Select-Object -Unique)
+        $rows += [pscustomobject]@{ Number = [int]$cells[0]; Text = $cells[1]; Place = ($place -join '／') }
+    }
+    return $rows
+}
+
+# The two tables of 「許容応力度計算　入力不備チェック」 among the children $Kids
+# (Get-HkzChild) of its window: visible, at least 600 x 40 (with no error, the
+# table of 【不備】 is 712 x 52, one row 「入力不備はありません。」), and not the
+# parent of another such window (the table of 【注意】 is inside a frame of about
+# the same size), from the top.
+function Select-HkzCheckGrid($Kids) {
+    $big = @($Kids | Where-Object { $_.Visible -and $_.Rect[2] -ge 600 -and $_.Rect[3] -ge 40 })
+    $parents = @($big | ForEach-Object { [int64]$_.Parent })
+    return @($big | Where-Object { $parents -notcontains [int64]$_.Hwnd } | Sort-Object { $_.Rect[1] })
+}
+
+# The items of 【不備】 and 【注意】 of 「許容応力度計算　入力不備チェック」 $Check:
+# its two tables (Select-HkzCheckGrid), read with Read-HkzCheckTable; a table
+# that gives fewer rows than its count is read once more. The text of the
+# clipboard is put back after. A failure to read, or fewer rows than the count,
+# is a warning, not an error (the counts are read apart): the items read are
+# returned.
+function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
+    $r = [pscustomobject]@{ Errors = @(); Cautions = @() }
+    if ($Errors -le 0 -and $Cautions -le 0) { return $r }
+    # The cells are read through the clipboard: only when what is there now
+    # (text, or nothing) can be put back.
+    $only = [HomesKZ.Native]::ClipOnlyText()
+    $saved = if ($only -eq 1) { [HomesKZ.Native]::ClipboardText() } else { $null }
+    $script:CellCopied = $false
+    $script:CellForeign = $false
+    $script:CellSeq = [HomesKZ.Native]::ClipSeq()
+    $script:CellPid = 0
+    if ($null -eq $saved) {
+        [HomesKZ.Native]::ReleaseClipOwner()
+        Write-Warning "the items of 入力不備チェック were not read: the clipboard $(if ($only -eq 0) { 'holds something other than text, which could not be put back' } else { 'could not be opened' })"
+        return $r
+    }
+    try {
+        $grids = @(Select-HkzCheckGrid @(Get-HkzChild $Check.Hwnd))
+        if ($grids.Count -lt 2) { throw (New-HkzError "expected 2 tables in '$($Check.Title)', found $($grids.Count)") }
+        foreach ($t in @(@{ Name = 'Errors'; Grid = $grids[0]; Count = $Errors; Head = '不備' }, @{ Name = 'Cautions'; Grid = $grids[1]; Count = $Cautions; Head = '注意' })) {
+            # Each table on its own: one that fails does not drop the other.
+            try {
+                $items = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count)
+                if ($items.Count -lt $t.Count) {
+                    # Again; the longer of the two is kept (also when the second fails).
+                    try { $again = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count); if ($again.Count -gt $items.Count) { $items = $again } }
+                    catch { if ($script:CellForeign) { throw }; Write-Verbose "the second read of 【$($t.Head)】 failed: $_" }
+                }
+                if ($items.Count -lt $t.Count) { Write-Warning "read $($items.Count) of the $($t.Count) items of 【$($t.Head)】 of 入力不備チェック" }
+                $r.($t.Name) = $items
+            } catch {
+                if ($script:CellForeign) { throw }   # someone else's copy: no more tables, nothing put back
+                Write-Warning "could not read the items of 【$($t.Head)】 of 入力不備チェック: $_"
+            }
+        }
+    } catch {
+        Write-Warning "could not read the items of 入力不備チェック: $_"
+        if ($script:CellForeign) { $r.Errors = @(); $r.Cautions = @() }   # none returned (docs/tools.md)
+    } finally {
+        # Only if a cell was copied, and not over something copied by someone
+        # else meanwhile: the clipboard holds the last cell's text, or nothing.
+        if ($script:CellForeign) { Write-Warning 'something was copied in another app during the read: it is left on the clipboard' }
+        elseif ($script:CellCopied) {
+            # Put back unless a window of another app owns the clipboard now.
+            $owner = [HomesKZ.Native]::ClipOwnerPid()
+            if ($owner -ne 0 -and $owner -ne $script:CellPid) { Write-Warning 'the clipboard was changed during the read: the text before it is not put back' }
+            elseif (-not [HomesKZ.Native]::SetClipboardText($saved)) { Write-Warning 'could not put the text back on the clipboard' }
+        }
+        [HomesKZ.Native]::ReleaseClipOwner()
+    }
+    return $r
+}
+
+# One line of each item: 「番号 内容（問題箇所）」.
+function Format-HkzCheckItem($Items) {
+    @($Items | ForEach-Object { ('{0} {1}' -f $_.Number, (Format-HkzCellLine $_.Text)) + $(if ($_.Place) { "（$(Format-HkzCellLine $_.Place)）" } else { '' }) })
+}
 
 # ---------------------------------------------------------------- drawings (#24, #26)
 
@@ -3044,8 +3247,10 @@ Runs 許容応力度計算 and reads the counts of its result list.
 .DESCRIPTION
 Shows the input screen 許容応力度計算 (from the menu screen) and presses
 ［計算実行］. In 「許容応力度計算　入力不備チェック」, reads the numbers of 【不備】
-(input errors) and 【注意】 (cautions). With input errors, closes it and throws
-with their number (which errors they are cannot be read: the table is drawn).
+(input errors) and 【注意】 (cautions), and the items of its two tables: each
+cell is selected and copied with Ctrl+C (the tables are drawn and expose no
+text), so the text of the clipboard is replaced while it runs and put back
+after. With input errors, closes it and throws with their number and items.
 
 The calculation needs 「設計者にて注意項目を確認済」 (the designer has checked the
 cautions) on when there are cautions. That is the designer's judgement: when it
@@ -3054,6 +3259,7 @@ is off, the command throws, unless -CautionsChecked is given, which turns it on.
 Then ［再計算］: answers いいえ to each 「…該当箇所を確認しますか？」, closes 「検定結果」,
 and reads the counts of 「検定結果一覧」: all the checks, those that are NG, and
 those over the ratio of its list (0.90 by default). NG 0 means every check is OK.
+Returns also the items of 【注意】 (CautionItems: Number, Text, Place).
 
 .PARAMETER CautionsChecked
 Turn on 「設計者にて注意項目を確認済」: you have checked the cautions (【注意】).
@@ -3083,15 +3289,17 @@ function Invoke-HkzAllowableStressCalc {
         $counts = Find-HkzRetry { @((Read-HkzCountRightOf $check '【不備】'), (Read-HkzCountRightOf $check '【注意】')) }
         $errors = $counts[0]; $cautions = $counts[1]
         Write-Verbose "不備 $errors, 注意 $cautions"
+        $items = Read-HkzCheckItemList $check $errors $cautions
+        $lines = { param($head, $list) if (@($list).Count -gt 0) { "`n$head`n  " + ((Format-HkzCheckItem $list) -join "`n  ") } else { '' } }
         if ($errors -gt 0) {
             Close-HkzWindow $check
-            throw (New-HkzError "許容応力度計算 has $errors input errors (【不備】) and $cautions cautions (【注意】); HomesKZ2 does not calculate until the errors are solved")
+            throw (New-HkzError ("許容応力度計算 has $errors input errors (【不備】) and $cautions cautions (【注意】); HomesKZ2 does not calculate until the errors are solved" + (& $lines '【不備】' $items.Errors) + (& $lines '【注意】' $items.Cautions)))
         }
         $confirmed = '設計者にて注意項目を確認済'
         if ($cautions -gt 0 -and -not (Test-HkzOn $check $confirmed)) {
             if (-not $CautionsChecked) {
                 Close-HkzWindow $check
-                throw (New-HkzError "there are $cautions cautions (【注意】) and '$confirmed' is off: check them, then turn it on or give -CautionsChecked")
+                throw (New-HkzError ("there are $cautions cautions (【注意】) and '$confirmed' is off: check them, then turn it on or give -CautionsChecked" + (& $lines '【注意】' $items.Cautions)))
             }
             $null = Invoke-HkzButton $check $confirmed
             Start-Sleep -Milliseconds 300
@@ -3137,12 +3345,13 @@ function Invoke-HkzAllowableStressCalc {
         $list = Get-HkzButtonLoose $main '検定結果一覧'
         $r = Read-HkzResultList $list.Hwnd $procId $TimeoutSeconds
         [pscustomobject]@{
-            Errors    = $errors
-            Cautions  = $cautions
-            Total     = $r.Total
-            NG        = $r.NG
-            OverRatio = $r.OverRatio
-            Title     = $main.Title
+            Errors       = $errors
+            Cautions     = $cautions
+            CautionItems = $items.Cautions
+            Total        = $r.Total
+            NG           = $r.NG
+            OverRatio    = $r.OverRatio
+            Title        = $main.Title
         }
     } finally { Exit-HkzLock $lock }
 }

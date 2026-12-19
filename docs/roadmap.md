@@ -20,7 +20,7 @@
 
 ## 次に必要な機能
 
-- [ ] 許容応力度計算に必要な入力のコマンド（#21）。`Set-HkzLoadSetting`・`Set-HkzExternalForce`・`Set-HkzRoofSetting`・`Set-HkzFoundationSpec`・`Invoke-HkzAutoInput` は確認済み（2026-12-12）。`Invoke-HkzAutoInput 梁伏図`（梁・桁）も確認済み（2026-12-13）。梁せい最低値は HomesKZ2 の既定値で入る（コマンドでは入れられない）。IFC から読み込んだデータでは、これらの後も不備が 4 項目残り（耐力壁など。表が読めず内訳は不明）、計算に進めない。IFC から読み込んだだけのデータでは入力不備が 10 項目ある（荷重・外力・屋根・基礎の仕様・梁せいの最低値・べた基礎の底盤・耐力壁・梁など）。コマンドで入力する（2026-12-12 決定）
+- [ ] 許容応力度計算に必要な入力のコマンド（#21）。`Set-HkzLoadSetting`・`Set-HkzExternalForce`・`Set-HkzRoofSetting`・`Set-HkzFoundationSpec`・`Invoke-HkzAutoInput` は確認済み（2026-12-12）。`Invoke-HkzAutoInput 梁伏図`（梁・桁）も確認済み（2026-12-13）。梁せい最低値は HomesKZ2 の既定値で入る（コマンドでは入れられない）。IFC から読み込んだデータでは、これらの後も不備が 4 項目残り（耐力壁など。内訳は `Invoke-HkzAllowableStressCalc` の例外と `CautionItems` で読める。Ver.5.20 で確認済み）、計算に進めない。IFC から読み込んだだけのデータでは入力不備が 10 項目ある（荷重・外力・屋根・基礎の仕様・梁せいの最低値・べた基礎の底盤・耐力壁・梁など）。コマンドで入力する（2026-12-12 決定）
 
 ## その他の未確認の操作
 
