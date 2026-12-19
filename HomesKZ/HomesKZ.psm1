@@ -722,9 +722,6 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
     if (-not (& $isScreen $Main)) {
         $viaStarted = $null
         $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { $Calc.Button -and (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button })
-        # From the screen of 住宅性能表示 耐震等級 to one of 建築基準法: not by the
-        # text buttons there (that tab's buttons are not known), from the menu screen.
-        if ($Calc.Name.StartsWith('建築基準法', [StringComparison]::Ordinal) -and @(Get-HkzButtonStarting $Main '耐震等級チェック').Count -gt 0) { $buttons = @() }
         # No image button (Image $null): show the screen Via first, which has the text button.
         if ($buttons.Count -eq 0 -and $null -eq $Calc.Image -and $Calc.ContainsKey('Via')) {
             $viaStarted = [DateTime]::UtcNow
