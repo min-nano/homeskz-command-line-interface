@@ -3056,7 +3056,7 @@ function Select-HkzFolderInTree([IntPtr]$Tree, [string]$Folder) {
             if ($i -ge 0 -or [DateTime]::UtcNow -gt $deadline) { break }
             Start-Sleep -Milliseconds 500
         }
-        if ($i -lt 0) { throw (New-HkzError "no folder '$($names[$n - 1])' in the folder tree (under $($names[0..([Math]::Max(0, $n - 2))] -join '\'))") }
+        if ($i -lt 0) { throw (New-HkzError "no folder '$($names[$n - 1])' in the folder tree (under $($names[0..([Math]::Max(0, $n - 2))] -join '\')). The tree shows the names Explorer shows: a folder whose name is translated (such as C:\Users), hidden (AppData) or given in a short 8.3 name cannot be chosen") }
         if (-not [HomesKZ.Native]::AccSelect($Tree, $items[$i].Id, 5000)) { throw (New-HkzError "could not select '$($names[$n - 1])' in the folder tree") }
         Start-Sleep -Milliseconds 500
     }
@@ -3140,7 +3140,15 @@ function Save-HkzProject {
 
         if ($Path) {
             $dir = [System.IO.Path]::GetDirectoryName($Path).TrimEnd('\') + '\'
-            if (-not [string]::Equals($dir, $folder, [StringComparison]::OrdinalIgnoreCase)) {
+            $name = [System.IO.Path]::GetFileNameWithoutExtension($Path)
+            $sameFolder = [string]::Equals($dir, $folder, [StringComparison]::OrdinalIgnoreCase)
+            # The file the data was opened from is saved over without a question;
+            # another needs -Force (checked before the folder is changed).
+            if (-not ($sameFolder -and $name -ieq $current) -and (Test-Path -LiteralPath $Path) -and -not $Force) {
+                & $cancel
+                throw (New-Object System.ArgumentException "The file exists: $Path (give -Force to replace it)")
+            }
+            if (-not $sameFolder) {
                 if ($dir -notmatch '^[A-Za-z]:\\') { & $cancel; throw (New-Object System.ArgumentException "Path must be on a drive (C:\...): $Path") }
                 Write-Verbose "choosing the folder $dir (was $folder)"
                 $null = Invoke-HkzButton $dialog 'フォルダ選択'
@@ -3149,13 +3157,15 @@ function Save-HkzProject {
                     $trees = @(Get-HkzChild $browse.Hwnd | Where-Object { $_.Visible -and $_.Class -ceq 'SysTreeView32' })
                     if ($trees.Count -ne 1) { throw (New-HkzError "expected 1 folder tree in '$($browse.Title)', found $($trees.Count)") }
                     Select-HkzFolderInTree $trees[0].Hwnd $dir
+                    $null = Invoke-HkzButton $browse 'OK'
                 } catch {
                     $err = $_
-                    try { $null = Invoke-HkzButton $browse 'キャンセル' } catch { Write-Verbose "could not cancel: $_" }
+                    if ([HomesKZ.Native]::IsWindow($browse.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($browse.Hwnd)) {
+                        try { $null = Invoke-HkzButton $browse 'キャンセル' } catch { Write-Verbose "could not cancel: $_" }
+                    }
                     & $cancel
                     throw $err
                 }
-                $null = Invoke-HkzButton $browse 'OK'
                 # 「データフォルダ」 shows the folder chosen.
                 $shown = $null
                 $deadline = [DateTime]::UtcNow.AddSeconds(10)
@@ -3168,12 +3178,6 @@ function Save-HkzProject {
                     & $cancel
                     throw (New-HkzError "the data folder is '$shown' after choosing $dir")
                 }
-            }
-            $name = [System.IO.Path]::GetFileNameWithoutExtension($Path)
-            # The file the data was opened from is saved over without a question; another needs -Force.
-            if ($name -ine $current -and (Test-Path -LiteralPath $Path) -and -not $Force) {
-                & $cancel
-                throw (New-Object System.ArgumentException "The file exists: $Path (give -Force to replace it)")
             }
             Set-HkzFieldText $dialog 'ファイル名' $name
         } else {
