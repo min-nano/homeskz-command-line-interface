@@ -1611,8 +1611,10 @@ function Remove-HkzOldOutput([string[]]$Path, $Dialog) {
         if (-not (Test-Path -LiteralPath $p)) { continue }
         try { ([System.IO.File]::Open($p, 'Open', 'ReadWrite', 'None')).Dispose() }
         catch {
+            $err = $_
             try { $null = Invoke-HkzButton $Dialog 'キャンセル' } catch { Write-Verbose "could not cancel the save dialog: $_" }
-            throw (New-HkzError "the old file cannot be replaced: $p ($($_.Exception.InnerException.Message))")
+            $why = if ($err.Exception.InnerException) { $err.Exception.InnerException.Message } else { $err.Exception.Message }
+            throw (New-HkzError "the old file cannot be replaced: $p ($why)")
         }
     }
     foreach ($p in $Path) {
@@ -1666,6 +1668,11 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     # ［キャンセル］ of the save dialog also closes the report window (Ver.5.16A).
     Remove-HkzOldOutput (@($Path) + @($Also)) $save
     Set-HkzFileName $save $Path
+    # A $Done message left from an earlier output (or shown again) is closed
+    # first, so that the one that comes after 保存 is this output's.
+    if ($Done) {
+        foreach ($m in @(Get-HkzMessage $ProcId -IncludeRepeated | Where-Object { $_.Text.StartsWith($Done, [StringComparison]::Ordinal) })) { Close-HkzMessage $m }
+    }
     $null = Invoke-HkzButton $save '保存(&S)'
     Write-Verbose "writing $Path"
 
@@ -1698,7 +1705,6 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
     [pscustomobject]@{
         Path   = $Path
         Length = $length
-        Early  = $sawDone   # taken once whole, after a $Done that may be from an earlier output
     }
 }
 
@@ -2652,8 +2658,10 @@ The absolute path of the .pdf file to write. Its folder must exist. For
 For 計算書: 「すべて印刷」 instead of 「荷重負担図と計算表のみ印刷」 (about 1.5 times the pages).
 
 .PARAMETER Force
-Replace the file if it exists (it is deleted first; for 計算書 also the files
-<name>_N.pdf of an earlier split output). Without it, an existing file is an error.
+Replace the file if it exists (it is deleted first; for 計算書 also every file
+<name>_N.pdf next to it, N from 2 without a leading 0, as HomesKZ2 names the
+parts of a split output, whoever wrote them). Without it, an existing file is
+an error.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -2731,23 +2739,18 @@ function Export-HkzBeamReport {
                 Start-Sleep -Milliseconds 300
             }
             $result = Save-HkzPdf $Path $procId $TimeoutSeconds '一括印刷を完了しました。' $oldParts
-            # The parts: 「一括印刷を完了しました。」 comes after all of them are
-            # written. If Save-HkzPdf took <name>.pdf after one that may be left
-            # from an earlier output (Early), wait for this output's (up to 120 s;
-            # none comes when that one was already this output's).
-            if ($result.Early) {
-                $until = [DateTime]::UtcNow.AddSeconds(120)
-                while ([DateTime]::UtcNow -lt $until) {
-                    $done = @(Get-HkzMessage $procId -IncludeRepeated | Where-Object { $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })
-                    if ($done.Count -gt 0) { Close-HkzMessage $done[0]; break }
+            # The parts: 「一括印刷を完了しました。」 (of this output: Save-HkzPdf
+            # closed those left before) comes after all of them are written; a
+            # part not yet whole (still being flushed) is waited for, up to 60 s.
+            $parts = @(Get-HkzSplitPdf $Path)
+            $until = [DateTime]::UtcNow.AddSeconds(60)
+            foreach ($part in $parts) {
+                while ((Test-HkzPdfFile $part) -lt 0) {
+                    if ([DateTime]::UtcNow -gt $until) { throw (New-HkzError "the file is not a complete PDF: $part") }
                     Start-Sleep -Milliseconds 500
                 }
+                Write-Verbose "HomesKZ2 split the PDF: $part"
             }
-            $parts = @(Get-HkzSplitPdf $Path)
-            foreach ($part in $parts) {
-                if ((Test-HkzPdfFile $part) -lt 0) { throw (New-HkzError "the file is not a complete PDF: $part") }
-            }
-            foreach ($part in $parts) { Write-Verbose "HomesKZ2 split the PDF: $part" }
             [pscustomobject]@{
                 Path   = $result.Path
                 Length = $result.Length
