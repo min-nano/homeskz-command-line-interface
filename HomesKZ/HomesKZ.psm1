@@ -1062,7 +1062,7 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
                 if ($items.Count -lt $t.Count) {
                     # Again; the longer of the two is kept (also when the second fails).
                     try { $again = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count); if ($again.Count -gt $items.Count) { $items = $again } }
-                    catch { Write-Verbose "the second read of 【$($t.Head)】 failed: $_" }
+                    catch { if ($script:CellForeign) { throw }; Write-Verbose "the second read of 【$($t.Head)】 failed: $_" }
                 }
                 if ($items.Count -lt $t.Count) { Write-Warning "read $($items.Count) of the $($t.Count) items of 【$($t.Head)】 of 入力不備チェック" }
                 $r.($t.Name) = $items
@@ -1073,6 +1073,7 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
         }
     } catch {
         Write-Warning "could not read the items of 入力不備チェック: $_"
+        if ($script:CellForeign) { $r.Errors = @(); $r.Cautions = @() }   # none returned (docs/tools.md)
     } finally {
         # Only if a cell was copied, and not over something copied by someone
         # else meanwhile: the clipboard holds the last cell's text, or nothing.
