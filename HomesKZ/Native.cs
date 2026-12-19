@@ -228,7 +228,10 @@ public static class Native {
                         string value = ""; try { value = a.get_accValue(id) ?? ""; } catch (Exception) { }
                         int role = Convert.ToInt32(a.get_accRole(id)), state = Convert.ToInt32(a.get_accState(id));
                         r.Add(Convert.ToInt32(id) + "\t" + role + "\t" + state + "\t" + value.Replace("\t", " ") + "\t" + name.Replace("\t", " "));
-                    } catch (Exception) { }
+                    } catch (Exception) {
+                        // Kept in its place with nothing known (no depth): not passed over.
+                        try { r.Add(Convert.ToInt32(id) + "\t0\t0\t\t"); } catch (Exception) { }
+                    }
                 }
             }
             result = r.ToArray();
