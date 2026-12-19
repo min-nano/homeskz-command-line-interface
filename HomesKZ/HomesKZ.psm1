@@ -749,11 +749,19 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
     $turns = @{}      # message window -> turns seen (its text can come a moment after it)
     $quiet = $null    # since when the main window takes input with nothing else shown
     $shown = $true
-    # Cancels the dialog while it is shown and takes input (not under another modal
-    # window), then throws (after it hid, OK was taken).
+    # Cancels the dialog while it is shown, once it takes input again (a message just
+    # closed above it; up to 2 s, never under another modal window), then throws
+    # (after it hid, OK was taken).
     $fail = {
         param([string]$Message)
-        if ($shown -and [HomesKZ.Native]::IsWindowEnabled($Dialog.Hwnd)) { try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" } }
+        if ($shown) {
+            $until = [DateTime]::UtcNow.AddSeconds(2)
+            while ([HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd) -and
+                -not [HomesKZ.Native]::IsWindowEnabled($Dialog.Hwnd) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
+            if ([HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowEnabled($Dialog.Hwnd)) {
+                try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" }
+            }
+        }
         $after = if ($shown) { '' } else { " (after '$($Dialog.Title)' took OK: the change may have been made)" }
         throw (New-HkzError "$Message$after")
     }
