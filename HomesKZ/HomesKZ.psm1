@@ -3602,6 +3602,8 @@ function Start-HkzColumnInput($Main, [int]$TimeoutSeconds) {
 # Ends 「柱 個別設定」: Esc, right clicks and ［柱の小径］ do not; opening the
 # window of ［ 柱 全体設定 (樹種,寸法)］ and cancelling it does (docs/survey-results.md 22).
 function Exit-HkzColumnInput($Main, [int]$TimeoutSeconds) {
+    # A column window still open would take the press: cancel it first.
+    foreach ($open in @(Get-HkzTopWindow -Title $script:ColumnTitle -ProcessId $Main.ProcessId | Where-Object { $_.Title -ceq $script:ColumnTitle })) { Stop-HkzInputDialog $open }
     $b = Find-HkzRetry { Get-HkzButtonLoose $Main '柱 全体設定 (樹種,寸法)' }
     $null = Invoke-HkzPress $b.Hwnd
     $w = Wait-HkzExactWindow '柱 断面寸法・樹種設定' $Main.ProcessId $TimeoutSeconds
@@ -3656,8 +3658,9 @@ function Read-HkzColumnDialog($Dialog) {
         if ($box -eq [IntPtr]::Zero) { throw (New-HkzError "no box right of 手入力値を使用 in '$($Dialog.Title)'") }
         $heads = @('樹種名', '材料', '等級', '備考')
         $usesManual = Test-HkzOn $Dialog '手入力値を使用'
-        $autoValue = if ($autoLabel.Count -gt 0) { ConvertTo-HkzNumber $autoLabel[0].Text } else { $null }
-        $manualValue = ConvertTo-HkzNumber ([HomesKZ.Native]::Text($box))
+        if ($autoLabel.Count -eq 0) { throw (New-HkzError "no value right of 自動設定値を使用 in '$($Dialog.Title)'") }
+        $autoValue = ConvertTo-HkzNumber (($autoLabel[0].Text -replace '[,\s]|mm$', ''))
+        $manualValue = ConvertTo-HkzNumber (([HomesKZ.Native]::Text($box) -replace '[,\s]|mm$', ''))
         [pscustomobject]@{
             Width          = ConvertTo-HkzNumber ((Read-HkzComboText (Get-HkzComboRightOf $Dialog 'W')) -replace 'mm$', '')
             Depth          = ConvertTo-HkzNumber ((Read-HkzComboText (Get-HkzComboRightOf $Dialog 'D')) -replace 'mm$', '')
@@ -3710,7 +3713,9 @@ function Test-HkzColumnAt([int]$ProcessId, [int]$Storey, [double]$X, [double]$Y,
     try {
         # With $Near (grids), also the 4 points that far across and down.
         $points = @(@{ X = $X; Y = $Y })
-        if ($Near -gt 0) { $points += @(@{ X = $X - $Near; Y = $Y }, @{ X = $X + $Near; Y = $Y }, @{ X = $X; Y = $Y - $Near }, @{ X = $X; Y = $Y + $Near }) }
+        if ($Near -gt 0) {
+            foreach ($d in @(@(-1, 0), @(1, 0), @(0, -1), @(0, 1), @(-1, -1), @(1, -1), @(-1, 1), @(1, 1))) { $points += @{ X = $X + $d[0] * $Near; Y = $Y + $d[1] * $Near } }
+        }
         foreach ($q in $points) {
             $dialog = Open-HkzColumnAt $c.View (Get-HkzPlanPoint $c.View $q.X $q.Y) $TimeoutSeconds
             if ($dialog) { Stop-HkzInputDialog $dialog; return $true }
