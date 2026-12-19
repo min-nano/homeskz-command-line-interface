@@ -42,15 +42,16 @@ function New-HkzStartInfo([string]$Exe, [string]$Path) {
     return $si
 }
 
-# The visible top-level windows of HomesKZ2 that have a title, optionally only
-# those of one process and with a title containing $Title.
-function Get-HkzTopWindow([string]$Title, [int]$ProcessId) {
+# The visible top-level windows of HomesKZ2 that have a title (with -Untitled
+# and no $Title, also those without), optionally only those of one process and
+# with a title containing $Title.
+function Get-HkzTopWindow([string]$Title, [int]$ProcessId, [switch]$Untitled) {
     $procs = @(Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue)
     if ($ProcessId) { $procs = @($procs | Where-Object { $_.Id -eq $ProcessId }) }
     foreach ($p in $procs) {
         foreach ($h in [HomesKZ.Native]::TopWindows([uint32]$p.Id)) {
             $t = [HomesKZ.Native]::Text($h)
-            if ($t -and (-not $Title -or $t.Contains($Title))) {
+            if (($t -or ($Untitled -and -not $Title)) -and (-not $Title -or $t.Contains($Title))) {
                 [pscustomobject]@{ Hwnd = $h; Title = $t; ProcessId = $p.Id }
             }
         }
@@ -159,9 +160,11 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
             $seen = $now
         }
         # A window of HomesKZ2 with a label that contains one of $StopOn: throw
-        # with its text at once, leaving it for the user to answer.
+        # with its text at once, leaving it for the user to answer. Windows
+        # without a title too (the question of restoring after an abnormal end
+        # was not stopped on Ver.5.20 when only titled windows were looked at).
         if ($StopOn.Count -gt 0) {
-            foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId)) {
+            foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId -Untitled)) {
                 $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ') -replace '\s+', ' '
                 foreach ($t in $StopOn) {
                     if ($text.Contains($t)) { throw (New-HkzError "HomesKZ2 asks '$($text.Trim())' ('$($w.Title)'); answer it on the screen, then run the command again") }
