@@ -24,7 +24,7 @@
 
 ## その他の未確認の操作
 
-- [ ] 図の編集（#24）の残り: 耐力壁の追加（「壁材種」の表の行が読めない）・開口・寸法線は未実装（`Get-HkzGridLine`・`Remove-HkzBearingWall`・`Set-HkzBrace`・`Undo-HkzEdit`・`Add-HkzColumn` は Ver.5.20 で確認済み）
+- [ ] 図の編集（#24）の残り: 「壁材種」の表の行の名前は読めない（`-Row` は数で指定。最後の行の選択は未確認）（`Get-HkzGridLine`・`Remove-HkzBearingWall`・`Set-HkzBrace`・`Undo-HkzEdit`・`Add-HkzColumn`・`Add-HkzBoardWall`・`Move-HkzOpening`・`Resize-HkzOpening`・`Add-HkzDimensionPoint` は Ver.5.20 で確認済み）
 - [ ] 梁（#26）の残り: 母屋の部分は扱えない。［1階床］・3 階建て・平屋は未確認。天端の高さと梁の一覧は、画面では読めないので IFC から読む（`Get-HkzIfcBeam`。図の天端高さの表示との対応は未確認）（`Get-HkzBeam`・`Set-HkzBeamLevel`・`Get-HkzIfcBeam` は Ver.5.20 で確認済み）
 - [ ] `Import-HkzIfc` の既存のデータのプランへの読み込み（#3）の残り: プラン2 以降を選んでの読み込みは未確認（選択中のプランへの読み込み `-IntoCurrentPlan` は Ver.5.20 で確認済み）
 - [ ] 画像ボタンの値（パネルの大きさ・ボタンの大きさ・位置）が、画面の表示倍率（DPI）によって変わるかを確認する（#6）。窓の大きさでは変わらない（調査 33。docs/tools.md「実行環境」）
