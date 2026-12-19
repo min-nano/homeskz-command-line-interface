@@ -3204,6 +3204,81 @@ function Close-HkzProject {
     } finally { Exit-HkzLock $lock }
 }
 
+# The items of the folder tree $Tree (SysTreeView32 of 「フォルダーの参照」) read
+# with MSAA (Native.AccItems): Id, State, Depth, Name.
+function Read-HkzFolderTree([IntPtr]$Tree) {
+    $lines = [HomesKZ.Native]::AccItems($Tree, 5000)
+    if ($null -eq $lines) { throw (New-HkzError 'the folder tree did not answer (MSAA)') }
+    foreach ($l in $lines) {
+        $f = $l -split "`t", 5
+        $depth = 0
+        if (-not [int]::TryParse($f[3], [ref]$depth)) { $depth = -1 }
+        [pscustomobject]@{ Id = [int]$f[0]; State = [int]$f[2]; Depth = $depth; Name = $f[4] }
+    }
+}
+
+# The index in $Items of the item reached by the names $Names from the top:
+# the first a drive (or other item) anywhere, each next one a child (depth + 1)
+# of the one before, below it and before the next item of its depth or less.
+# -1 if one is not there (a folder not opened yet).
+function Find-HkzFolderItem($Items, [string[]]$Names) {
+    $at = -1
+    for ($n = 0; $n -lt $Names.Count; $n++) {
+        if ($n -eq 0) {
+            for ($i = 0; $i -lt $Items.Count; $i++) { if ($Items[$i].Name -ieq $Names[0]) { $at = $i; break } }
+            if ($at -lt 0) { return -1 }
+            continue
+        }
+        $depth = $Items[$at].Depth
+        $found = -1
+        for ($i = $at + 1; $i -lt $Items.Count -and $Items[$i].Depth -gt $depth; $i++) {
+            if ($Items[$i].Depth -eq $depth + 1 -and $Items[$i].Name -ieq $Names[$n]) { $found = $i; break }
+        }
+        if ($found -lt 0) { return -1 }
+        $at = $found
+    }
+    return $at
+}
+
+# Chooses the folder $Folder (an existing absolute path on a drive) in the
+# folder tree $Tree of 「フォルダーの参照」: selects its drive (「… (C:)」; under
+# 「PC」, which is opened first if the drive is not shown), then each folder
+# below (accSelect selects and opens an item; docs/survey-results.md 30).
+# Checks the last one is selected. Throws if a folder is not in the tree.
+function Select-HkzFolderInTree([IntPtr]$Tree, [string]$Folder) {
+    $parts = @($Folder.TrimEnd('\') -split '\\')
+    $driveTail = '(' + $parts[0].ToUpperInvariant() + ')'
+    $items = @(Read-HkzFolderTree $Tree)
+    $drive = @($items | Where-Object { $_.Name.ToUpperInvariant().EndsWith($driveTail) })
+    if ($drive.Count -eq 0) {
+        $pc = @($items | Where-Object { $_.Name -ceq 'PC' })
+        if ($pc.Count -eq 0) { throw (New-HkzError "no drive '$($parts[0])' nor 'PC' in the folder tree") }
+        $null = [HomesKZ.Native]::AccSelect($Tree, $pc[0].Id, 5000)
+        Start-Sleep -Milliseconds 800
+        $items = @(Read-HkzFolderTree $Tree)
+        $drive = @($items | Where-Object { $_.Name.ToUpperInvariant().EndsWith($driveTail) })
+        if ($drive.Count -eq 0) { throw (New-HkzError "no drive '$($parts[0])' in the folder tree") }
+    }
+    $names = @($drive[0].Name) + @($parts | Select-Object -Skip 1)
+    for ($n = 1; $n -le $names.Count; $n++) {
+        $i = -1
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        # The children of a folder come a moment after it is opened.
+        while ($true) {
+            $items = @(Read-HkzFolderTree $Tree)
+            $i = Find-HkzFolderItem $items ($names[0..($n - 1)])
+            if ($i -ge 0 -or [DateTime]::UtcNow -gt $deadline) { break }
+            Start-Sleep -Milliseconds 500
+        }
+        if ($i -lt 0) { throw (New-HkzError "no folder '$($names[$n - 1])' in the folder tree (under $($names[0..([Math]::Max(0, $n - 2))] -join '\'))") }
+        if (-not [HomesKZ.Native]::AccSelect($Tree, $items[$i].Id, 5000)) { throw (New-HkzError "could not select '$($names[$n - 1])' in the folder tree") }
+        Start-Sleep -Milliseconds 500
+    }
+    $items = @(Read-HkzFolderTree $Tree)
+    $i = Find-HkzFolderItem $items $names
+    if ($i -lt 0 -or ($items[$i].State -band 0x2) -eq 0) { throw (New-HkzError "'$Folder' is not selected in the folder tree") }
+}
+
 <#
 .SYNOPSIS
 Saves the open data to a project file (.HK5) with 「建物データ保存」.
@@ -3219,12 +3294,15 @@ an error. Waits for 「データを保存しました。」. Returns the path an
 the main window (which shows the new file name).
 
 HomesKZ2 saves into the folder shown as 「データフォルダ」 (the folder of the
-open file; C:\HomesKZ\Data\ for new data). Choosing another folder takes a
-folder tree, which is not supported: -Path must be in that folder.
+open file; C:\HomesKZ\Data\ for new data). When the folder of -Path is
+another, presses ［フォルダ選択］ and chooses it in the tree of 「フォルダーの参照」
+(MSAA: UI Automation does not see the tree), then checks 「データフォルダ」
+shows it. HomesKZ2 keeps that folder for the next save, also as its own
+setting (C:\HomesKZ\Def2\TargetFolder.def changed; Ver.5.20).
 
 .PARAMETER Path
-The absolute path of the .HK5 file to save as. Its folder must be the one
-HomesKZ2 shows. Needed for data that has no file yet (read from IFC, or new).
+The absolute path of the .HK5 file to save as. Its folder must exist.
+Needed for data that has no file yet (read from IFC, or new).
 
 .PARAMETER Force
 Replace another file at -Path.
@@ -3277,8 +3355,33 @@ function Save-HkzProject {
         if ($Path) {
             $dir = [System.IO.Path]::GetDirectoryName($Path).TrimEnd('\') + '\'
             if (-not [string]::Equals($dir, $folder, [StringComparison]::OrdinalIgnoreCase)) {
-                & $cancel
-                throw (New-Object System.ArgumentException "HomesKZ2 saves into $folder; saving into another folder is not supported: $Path")
+                if ($dir -notmatch '^[A-Za-z]:\\') { & $cancel; throw (New-Object System.ArgumentException "Path must be on a drive (C:\...): $Path") }
+                Write-Verbose "choosing the folder $dir (was $folder)"
+                $null = Invoke-HkzButton $dialog 'フォルダ選択'
+                $browse = Wait-HkzWindow -Title 'フォルダーの参照' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -FailOnMessage
+                try {
+                    $trees = @(Get-HkzChild $browse.Hwnd | Where-Object { $_.Visible -and $_.Class -ceq 'SysTreeView32' })
+                    if ($trees.Count -ne 1) { throw (New-HkzError "expected 1 folder tree in '$($browse.Title)', found $($trees.Count)") }
+                    Select-HkzFolderInTree $trees[0].Hwnd $dir
+                } catch {
+                    $err = $_
+                    try { $null = Invoke-HkzButton $browse 'キャンセル' } catch { Write-Verbose "could not cancel: $_" }
+                    & $cancel
+                    throw $err
+                }
+                $null = Invoke-HkzButton $browse 'OK'
+                # 「データフォルダ」 shows the folder chosen.
+                $shown = $null
+                $deadline = [DateTime]::UtcNow.AddSeconds(10)
+                while ([DateTime]::UtcNow -lt $deadline) {
+                    Start-Sleep -Milliseconds 300
+                    $labels = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.EndsWith('\') -and $_.Text -match '^[A-Za-z]:\\|^\\\\' })
+                    if ($labels.Count -eq 1) { $shown = $labels[0].Text; if ([string]::Equals($shown, $dir, [StringComparison]::OrdinalIgnoreCase)) { break } }
+                }
+                if (-not [string]::Equals($shown, $dir, [StringComparison]::OrdinalIgnoreCase)) {
+                    & $cancel
+                    throw (New-HkzError "the data folder is '$shown' after choosing $dir")
+                }
             }
             $name = [System.IO.Path]::GetFileNameWithoutExtension($Path)
             # The file the data was opened from is saved over without a question; another needs -Force.

@@ -204,6 +204,44 @@ public static class Native {
             else if (ca != null && depth > 0) MenuItems(ca, depth - 1, r);
         }
     }
+    // The simple children of a window's client object (MSAA), such as the items
+    // of the folder tree (SysTreeView32) of 「フォルダーの参照」, which UI
+    // Automation shows as one Pane: "id<TAB>role<TAB>state<TAB>value<TAB>name"
+    // each (for a tree item the value is its depth, the state 0x200 expanded,
+    // 0x400 collapsed, 0x2 selected). The ids are given again when an item opens
+    // or closes. Read on a thread of its own and given up after ms: null then.
+    public static string[] AccItems(IntPtr h, int ms) {
+        string[] result = null;
+        if (!Within(() => {
+            var r = new List<string>();
+            var a = Acc(h);
+            if (a != null) {
+                int n = a.accChildCount;
+                var kids = new object[Math.Max(n, 0)]; int got = 0;
+                if (n > 0 && AccessibleChildren(a, 0, n, kids, out got) < 0) got = 0;
+                for (int i = 0; i < got; i++) {
+                    if (kids[i] is IAccessible) continue;   // not a simple item
+                    object id = kids[i];
+                    try {
+                        string name = a.get_accName(id) ?? "";
+                        string value = ""; try { value = a.get_accValue(id) ?? ""; } catch (Exception) { }
+                        int role = Convert.ToInt32(a.get_accRole(id)), state = Convert.ToInt32(a.get_accState(id));
+                        r.Add(Convert.ToInt32(id) + "\t" + role + "\t" + state + "\t" + value.Replace("\t", " ") + "\t" + name.Replace("\t", " "));
+                    } catch (Exception) { }
+                }
+            }
+            result = r.ToArray();
+        }, ms)) return null;
+        return result;
+    }
+    // accSelect(SELFLAG_TAKEFOCUS | SELFLAG_TAKESELECTION) of the child id of a
+    // window's client object: selects a tree item (which also opens it). Given
+    // up after ms; true if it was called without error.
+    public static bool AccSelect(IntPtr h, int id, int ms) {
+        bool ok = false;
+        Within(() => { try { var a = Acc(h); if (a != null) { a.accSelect(3, id); ok = true; } } catch (COMException) { } catch (ArgumentException) { } }, ms);
+        return ok;
+    }
     static List<KeyValuePair<IAccessible, object>> MenuItemList(IntPtr h) {
         var r = new List<KeyValuePair<IAccessible, object>>();
         var a = Acc(h); if (a != null) MenuItems(a, 2, r);

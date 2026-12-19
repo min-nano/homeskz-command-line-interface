@@ -139,6 +139,14 @@ if ($opened) {
     $null = Invoke-Step 'Export-HkzReport 耐震等級' { Export-HkzReport -Calculation 耐震等級 -Path (Join-Path $OutDir 'seismic.pdf') -Force -TimeoutSeconds 600 }
     $null = Invoke-Step 'Save-HkzProject' { Save-HkzProject }
     $null = Invoke-Step 'Save-HkzProject -Path' { Save-HkzProject -Path (Join-Path (Split-Path -Parent $Project) 'hkz-e2e-save.HK5') -Force }
+    # Another folder (#10): HomesKZ2 keeps it as its data folder afterwards.
+    $null = Invoke-Step 'Save-HkzProject -Path (another folder)' {
+        $sub = Join-Path $OutDir 'saved'
+        $null = New-Item -ItemType Directory -Force -Path $sub
+        $r = Save-HkzProject -Path (Join-Path $sub 'hkz-e2e-save.HK5') -Force
+        if (-not (Test-Path -LiteralPath $r.Path)) { throw "no file: $($r.Path)" }
+        $r
+    }
     $imported = Invoke-Step 'Import-HkzIfc' { Import-HkzIfc -Path (& $fixture 'box.ifc') }
     if ($imported) {
         # The data read from the IFC is not saved: without -DiscardChanges, HomesKZ2 must stay open.
