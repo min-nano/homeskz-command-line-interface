@@ -1375,9 +1375,14 @@ function Open-HkzProject {
     } finally { Exit-HkzLock $lock }
 }
 
+# The radio button of 「IFC読込設定」 that reads into the chosen plan of the open
+# data (Ver.5.20; the other, 「データを新規作成してプラン1に読み込む」, is chosen when it opens).
+$script:IfcIntoCurrent = '現在のデータの選択中のプランに読み込む'
+
 <#
 .SYNOPSIS
-Reads an IFC2x3 file of 1 to 3 storeys into new data with 「IFCファイル読込」.
+Reads an IFC2x3 file of 1 to 3 storeys into new data (or the plan of the
+open data) with 「IFCファイル読込」.
 
 .DESCRIPTION
 Chooses ファイル(F) > IFCファイル読込, closes 「IFC読込について」, opens the file,
@@ -1386,8 +1391,8 @@ the storeys of the IFC for the heights (each read again after all are
 chosen, as choosing one can reset another), and 「通り芯」 for the IfcGrid rows of
 the entity table, scrolling it when it has more rows than it shows. Then presses OK,
 closes 「建物概要」 and 「IFCファイルを読み込みました。」. The IFC is read into new
-data (「データを新規作成してプラン1に読み込む」, the default). Returns the path and
-the title of the main window.
+data (「データを新規作成してプラン1に読み込む」), or with -IntoCurrentPlan into the
+plan chosen in the open data. Returns the path and the title of the main window.
 
 The IFC needs an IfcGrid and a storey for each height, each higher than the
 one below (docs/tools.md).
@@ -1404,6 +1409,13 @@ Default, as the test files HomesKZ/tests/fixtures/box*.ifc:
 1: @{ '土台天端' = 'FD'; '1階床' = '1F'; '1階小屋梁天端' = 'RF' }
 2: @{ '土台天端' = 'FD'; '1階床' = '1F'; '2階床梁天端' = '2B'; '2階床' = '2F'; '2階小屋梁天端' = 'RF' }
 3: as 2, with '3階床梁天端' = '3B'; '3階床' = '3F'; '3階小屋梁天端' = 'RF' instead of '2階小屋梁天端'.
+
+.PARAMETER IntoCurrentPlan
+Read into the open data, replacing what its chosen plan has
+(「現在のデータの選択中のプランに読み込む」). HomesKZ2 asks nothing: a 2-storey
+project read with a 1-storey IFC (-Storeys 1) becomes 1 storey, without a
+warning (Ver.5.20). The data is not saved: Save-HkzProject keeps it, closing
+without saving drops it.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -1424,6 +1436,7 @@ function Import-HkzIfc {
         [ValidateRange(1, 3)]
         [int]$Storeys = 1,
         [hashtable]$Levels,
+        [switch]$IntoCurrentPlan,
         [int]$ProcessId,
         [switch]$DiscardChanges,
         [ValidateRange(1, 3600)]
@@ -1463,6 +1476,12 @@ function Import-HkzIfc {
         Write-Verbose "opened $Path"
 
         $set = Wait-HkzWindow -Title 'IFC読込設定' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        # A failure while 「IFC読込設定」 is shown closes it (［キャンセル］), else it blocks the next command.
+        $cancelSet = { if ([HomesKZ.Native]::IsWindow($set.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($set.Hwnd)) { try { $null = Invoke-HkzButton $set 'キャンセル' } catch { Write-Verbose "could not cancel: $_" } } }
+        try {
+        # Where to read: the chosen plan of the open data (#3; docs/survey-results.md 31),
+        # else new data as it is chosen. Chosen first: it may change the storeys shown.
+        if ($IntoCurrentPlan) { Set-HkzRadio $set $script:IfcIntoCurrent }
         $null = Invoke-HkzButton $set @('平屋', '2階建て', '3階建て')[$Storeys - 1]
         Start-Sleep -Milliseconds 500
         Select-HkzTab $set '天端の基準を選択'
@@ -1496,6 +1515,7 @@ function Import-HkzIfc {
         if ($grids -lt 1) { throw (New-HkzError 'no IfcGrid row in the entity table') }
         Write-Verbose "IfcGrid rows set to 通り芯: $grids"
         $null = Invoke-HkzButton $set 'OK'
+        } catch { $err = $_; & $cancelSet; throw $err }
 
         # After OK: 「建物概要」, then the message 「IFCファイルを読み込みました。」. Any
         # other message is a failure (such as a height that is not accepted).
@@ -1513,9 +1533,11 @@ function Import-HkzIfc {
                 # The data open now has changes that are not saved.
                 if ($DiscardChanges) { $null = Invoke-HkzButton $messages[0] 'いいえ(&N)'; Write-Verbose "discarded: $text"; continue }
                 Close-HkzMessage $messages[0]
+                Start-Sleep -Milliseconds 300; & $cancelSet
                 throw (New-HkzError "HomesKZ2 asks: $text Save the data first, or give -DiscardChanges.")
             }
             Close-HkzMessage $messages[0]
+            Start-Sleep -Milliseconds 300; & $cancelSet   # such as 「高さ設定が未設定の箇所があります。」: the settings stay open
             throw (New-HkzError "HomesKZ2 says: $text")
         }
         [pscustomobject]@{
