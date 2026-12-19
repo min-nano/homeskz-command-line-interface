@@ -11,7 +11,7 @@
                           'Set-HkzLoadSetting', 'Set-HkzExternalForce', 'Set-HkzRoofSetting', 'Set-HkzFoundationSpec', 'Invoke-HkzAutoInput',
                           'Invoke-HkzBeamCalc', 'Export-HkzBeamReport', 'Invoke-HkzAllowableStressCalc', 'Export-HkzAllowableStressReport',
                           'Get-HkzGridLine', 'Remove-HkzBearingWall', 'Set-HkzBrace', 'Undo-HkzEdit',
-                          'Get-HkzBeam', 'Set-HkzBeamLevel', 'Get-HkzColumn', 'Set-HkzColumnBuckling', 'Add-HkzColumn', 'Remove-HkzAtticStorage')
+                          'Get-HkzBeam', 'Set-HkzBeamLevel', 'Get-HkzColumn', 'Set-HkzColumnBuckling', 'Add-HkzColumn', 'Remove-HkzAtticStorage', 'Add-HkzBoardWall', 'Move-HkzOpening', 'Resize-HkzOpening', 'Add-HkzDimensionPoint')
     CmdletsToExport   = @()
     VariablesToExport = @()
     AliasesToExport   = @()
