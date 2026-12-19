@@ -453,14 +453,32 @@ Describe 'Native' {
         [HomesKZ.Native]::Text($script:Below.Handle) | Should -BeExactly $name
     }
 
-    It 'tells whether the image of a window changed' {
-        $a = [HomesKZ.Native]::ClientImage($script:Right.Handle)
-        $a | Should -Not -BeNullOrEmpty
-        [HomesKZ.Native]::ImageDiff($a, [HomesKZ.Native]::ClientImage($script:Right.Handle)) | Should -Be 0
-        [HomesKZ.Native]::SetText($script:Right.Handle, 'WWWWWWWWWWWW')
-        [System.Windows.Forms.Application]::DoEvents()
-        [HomesKZ.Native]::ImageDiff($a, [HomesKZ.Native]::ClientImage($script:Right.Handle)) | Should -BeGreaterThan 0
-        [HomesKZ.Native]::ImageDiff($a, [byte[]]@(1, 2, 3, 4)) | Should -Be -1
+    It 'counts the pixels that differ between two images' {
+        [HomesKZ.Native]::ImageDiff([byte[]]@(1, 2, 3, 255, 4, 5, 6, 255), [byte[]]@(1, 2, 3, 0, 4, 5, 7, 255)) | Should -Be 1
+        [HomesKZ.Native]::ImageDiff([byte[]]@(1, 2, 3, 4), [byte[]]@(1, 2, 3, 4, 5, 6, 7, 8)) | Should -Be -1
+        [HomesKZ.Native]::ImageDiff($null, [byte[]]@(1, 2, 3, 4)) | Should -Be -1
+    }
+
+    It 'reads the image of a window and tells when it changes' {
+        # A form of its own, not layered (the form above is transparent), off the screen.
+        $f = New-Object System.Windows.Forms.Form
+        $f.ShowInTaskbar = $false
+        $f.StartPosition = 'Manual'
+        $f.SetBounds(-3000, -3000, 200, 100)
+        $box = New-Object System.Windows.Forms.TextBox
+        $box.SetBounds(10, 10, 150, 20)
+        $f.Controls.Add($box)
+        try {
+            $f.Show()
+            [System.Windows.Forms.Application]::DoEvents()
+            $a = [HomesKZ.Native]::ClientImage($box.Handle)
+            $null -eq $a | Should -BeFalse
+            $a.Length | Should -Be ($box.ClientSize.Width * $box.ClientSize.Height * 4)
+            [HomesKZ.Native]::ImageDiff($a, [HomesKZ.Native]::ClientImage($box.Handle)) | Should -Be 0
+            $box.Text = 'WWWWWWWWWWWW'
+            [System.Windows.Forms.Application]::DoEvents()
+            [HomesKZ.Native]::ImageDiff($a, [HomesKZ.Native]::ClientImage($box.Handle)) | Should -BeGreaterThan 0
+        } finally { $f.Close(); $f.Dispose() }
     }
 }
 
