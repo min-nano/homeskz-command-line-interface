@@ -59,9 +59,26 @@ function Get-HkzTopWindow([string]$Title, [int]$ProcessId) {
 
 # The main window of HomesKZ2 (title 「ホームズ君「構造EX」 Ver…」), of process
 # $ProcessId if given. Throws if there is none or, without $ProcessId, more than one.
+# Why this PowerShell cannot show HomesKZ2 to operate it, or $null: HomesKZ2
+# needs the desktop of a signed-in user. Started by a scheduled task that runs
+# whether the user is signed in or not (session 0, not interactive), it exits
+# at once (Ver.5.20, docs/survey-results.md 32). The values are those of this
+# process unless given (for the tests).
+function Test-HkzDesktop([object]$Interactive = $null, [object]$Session = $null) {
+    if ($null -eq $Interactive) { $Interactive = [Environment]::UserInteractive }
+    if ($null -eq $Session) { $Session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId }
+    if (-not $Interactive) { return 'this PowerShell is not interactive (a service, or a scheduled task that runs whether the user is signed in or not)' }
+    if ([int]$Session -eq 0) { return 'this PowerShell runs in session 0 (of the services), which has no desktop' }
+    return $null
+}
+
 function Get-HkzMainWindow([int]$ProcessId) {
     $m = @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title.StartsWith('ホームズ君「構造EX」 Ver', [StringComparison]::Ordinal) })
-    if ($m.Count -eq 0) { throw (New-HkzError 'HomesKZ2 is not running (no main window); open a project first (Open-HkzProject)') }
+    if ($m.Count -eq 0) {
+        $why = Test-HkzDesktop
+        $more = if ($why) { "; $why, so it cannot see the windows of HomesKZ2: run it on the desktop of the signed-in user" } else { '' }
+        throw (New-HkzError "HomesKZ2 is not running (no main window); open a project first (Open-HkzProject)$more")
+    }
     if ($m.Count -gt 1) { throw (New-HkzError "$($m.Count) HomesKZ2 main windows; give -ProcessId") }
     return $m[0]
 }
@@ -1492,6 +1509,9 @@ function Open-HkzProject {
     if ([System.IO.Path]::GetExtension($Path) -ine '.hk5') { throw (New-Object System.ArgumentException 'Path must be a .HK5 file.') }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-Object System.ArgumentException "No such file: $Path") }
     if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw (New-HkzError "HomesKZ2.exe not found: $Exe") }
+    # Outside the desktop of a signed-in user, HomesKZ2 exits at once (#13).
+    $why = Test-HkzDesktop
+    if ($why) { throw (New-HkzError "HomesKZ2 needs the desktop of the signed-in user: $why. Run the command in that user's desktop session (docs/tools.md).") }
 
     $lock = Enter-HkzLock
     try {
