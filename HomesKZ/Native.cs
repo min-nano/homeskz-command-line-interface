@@ -334,7 +334,9 @@ public static class Native {
         if (root == IntPtr.Zero || root == h) return null;
         RECT rr; GetWindowRect(root, out rr);
         POINT p = new POINT(); ClientToScreen(h, ref p);
-        return Paint(root, w, ht, 0, p.X - rr.L, p.Y - rr.T, rr.R - rr.L, rr.B - rr.T);
+        bits = Paint(root, w, ht, 0, p.X - rr.L, p.Y - rr.T, rr.R - rr.L, rr.B - rr.T);
+        if (bits != null) LastImageError = "";                      // the error of the child's own attempt
+        return bits;
     }
     // PrintWindow of $h into a bitmap of fw x fh (its own size if 0), and the
     // part w x ht at x, y of it.
