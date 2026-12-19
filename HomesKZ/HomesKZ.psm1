@@ -727,7 +727,7 @@ function Open-HkzInputDialog([int]$ProcessId, [string]$Screen, [string]$Button, 
 
 # The notices that only tell that a change reset results (parts of their
 # text): closed with OK after an input dialog (Close-HkzInputDialog).
-$script:ResetNotices = @('梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。')
+$script:ResetNotices = @('梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。', '許容応力度計算の結果がリセットされました。')
 
 # Presses OK of an input dialog and waits until it has closed and the main
 # window takes input again. A message whose text contains one of $Notes is
@@ -745,12 +745,24 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
         if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "'$($Dialog.Title)' did not close within $TimeoutSeconds s") }
         Start-Sleep -Milliseconds 300
         $shown = [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)
+        # The notices by their text, whatever the title of their window.
+        $answered = @()
+        foreach ($n in @($Notes | Where-Object { $_ })) {
+            foreach ($nw in @(Find-HkzWindowWithText $Dialog.ProcessId $n)) {
+                if ($answered -contains $nw.Hwnd -or $nw.Hwnd -eq $Dialog.Hwnd) { continue }
+                $answered += $nw.Hwnd
+                try { $null = Invoke-HkzButton $nw 'OK' } catch { Write-Verbose "could not press OK: $_" }
+            }
+        }
         foreach ($m in @(Get-HkzMessage $Dialog.ProcessId)) {
+            if ($answered -contains $m.Hwnd) { continue }
             $w = [pscustomobject]@{ Hwnd = $m.Hwnd; Title = $m.Title }
             if (@($Notes | Where-Object { $_ -and $m.Text.Contains($_) }).Count -gt 0) { $null = Invoke-HkzButton $w 'OK'; continue }
             Close-HkzMessage $m
             if ($shown) { try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel: $_" } }
-            throw (New-HkzError "HomesKZ2 says: $($m.Text)")
+            # After the dialog hid, OK was taken: the change may be in already.
+            $after = if ($shown) { '' } else { " (after '$($Dialog.Title)' took OK: the change may have been made)" }
+            throw (New-HkzError "HomesKZ2 says: $($m.Text)$after")
         }
         if ($shown) { continue }
         if ($null -eq $main) { $main = Get-HkzMainWindow $Dialog.ProcessId }
@@ -1962,7 +1974,7 @@ function Set-HkzDesignerInfo {
             }
             if ($radio) { Set-HkzRadio $dialog $radio }
         } catch { Stop-HkzInputDialog $dialog; throw }
-        Close-HkzInputDialog $dialog @() $TimeoutSeconds
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
 
         $dialog = & $open
         try {
@@ -2352,7 +2364,7 @@ function Set-HkzFoundationSpec {
         # 変更されています。…よろしいですか？」, OK/キャンセル); the results reset (Ver.5.20).
         # The caution of フックなし (「▼留意事項 ：…プログラム認定の対象外になります。…」) is the
         # designer's to read: it is thrown.
-        Close-HkzInputDialog $dialog @('［基礎梁のせん断補強筋と主筋の緊結］が', '[基礎梁のせん断補強筋と主筋の緊結]', '梁せい計算の結果がリセットされました。', '構造計算結果がリセットされました。') $TimeoutSeconds
+        Close-HkzInputDialog $dialog (@('［基礎梁のせん断補強筋と主筋の緊結］が', '[基礎梁のせん断補強筋と主筋の緊結]') + $script:ResetNotices) $TimeoutSeconds
 
         # Read back what HomesKZ2 kept.
         $dialog = & $open
