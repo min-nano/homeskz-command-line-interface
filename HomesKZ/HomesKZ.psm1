@@ -2821,12 +2821,13 @@ function Export-HkzBeamReport {
                 # until a later message comes).
                 $watch = [DateTime]::UtcNow.AddSeconds(30)
                 $outputEnd = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-                # Also while the main window does not take input (HomesKZ2 still writes).
                 while ([DateTime]::UtcNow -lt $outputEnd -and ([DateTime]::UtcNow -lt $watch -or
-                        @(Get-HkzSplitPdf $Path | Where-Object { (Test-HkzPdfFile $_) -lt 0 }).Count -gt 0 -or
-                        -not [HomesKZ.Native]::IsWindowEnabled((Get-HkzMainWindow $procId).Hwnd))) {
+                        @(Get-HkzSplitPdf $Path | Where-Object { (Test-HkzPdfFile $_) -lt 0 }).Count -gt 0)) {
                     Start-Sleep -Milliseconds 500
-                    $later = @(Get-HkzMessage $procId -IncludeRepeated | Where-Object { $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })
+                    $all = @(Get-HkzMessage $procId -IncludeRepeated)
+                    $other = @($all | Where-Object { -not $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })
+                    if ($other.Count -gt 0) { Close-HkzMessage $other[0]; throw (New-HkzError "HomesKZ2 says: $($other[0].Text)") }
+                    $later = @($all | Where-Object { $_.Text.StartsWith('一括印刷を完了しました。', [StringComparison]::Ordinal) })
                     if ($later.Count -gt 0) {
                         Close-HkzMessage $later[0]
                         $count = if (($later[0].Text -replace '\s', '') -match '([0-9]+)ファイルに分けて') { [int]$Matches[1] } else { 0 }
