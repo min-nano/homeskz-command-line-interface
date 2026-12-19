@@ -942,10 +942,16 @@ function Read-HkzGridCell([IntPtr]$Grid) {
         # if it came, the clipboard now holds this module's text.
         $null = [HomesKZ.Native]::Idle($Grid, 5000)
         Start-Sleep -Milliseconds 300
-        if ([HomesKZ.Native]::ClipSeq() -ne $seq -and [HomesKZ.Native]::ClipOwnerPid() -eq $hkz) {
+        $lateOwner = [HomesKZ.Native]::ClipOwnerPid()
+        if ([HomesKZ.Native]::ClipSeq() -ne $seq -and ($lateOwner -eq $hkz -or $lateOwner -eq 0)) {
             $late = [HomesKZ.Native]::ClipboardText()
             if ($null -ne $late) { $script:CellLastText = $late }
         }
+    }
+    # Only one copy with no owner came (the others did not come in time): taken.
+    if ($null -ne $unowned) {
+        $script:CellLastText = $unowned
+        return $(if ($unowned) { ConvertFrom-HkzCellText $unowned } else { '' })
     }
     return ''
 }
