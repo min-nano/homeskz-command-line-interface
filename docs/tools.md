@@ -405,7 +405,7 @@ Import-Module .\HomesKZ -Force
 | `Set-HkzFieldText <窓> <見出し> <文字>` | 見出し（文字が完全に一致するラベル）の右か下にある、最も近い入力欄に文字を入れる（`WM_SETTEXT`。ファイルの選択画面のようにコンボボックスの中の入力欄も対象） | なし |
 | `Set-HkzFileName <窓> <パス>` | ファイルの選択画面（開く・保存）のファイル名の欄に、1 文字ずつ `WM_CHAR`（`SendMessageW`）で入れる | なし |
 | `Set-HkzTableChoice <窓> <グループの見出し> <項目> [-MaxRows <n>]` | 独自に描画された表（「IFC読込設定」の実体の表）の最後の列で、その項目を選べる行の全てでその項目を選ぶ。見えている行より多ければ、`-MaxRows`（行の数の上限）までホイールでスクロールする（[`Import-HkzIfc`](#import-hkzifc)） | 項目になっている行の数（スクロールした後は、変えた行だけを数える） |
-| `Get-HkzMessage [-ProcessId <n>] [-IncludeRepeated]` | 表示されているメッセージ（タイトル「ホームズ君「構造EX」」または「ホームズ君」）と、その文。後の手順で出し直される知らせ（「一括印刷を完了しました。」でボタンが OK だけのもの）は、`-IncludeRepeated` が無ければ OK で閉じて結果に含めない（それを待つのは梁せい計算書の PDF の出力だけ） | `Hwnd`・`Title`・`Text` |
+| `Get-HkzMessage [-ProcessId <n>] [-IncludeRepeated]` | 表示されているメッセージ（タイトル「ホームズ君「構造EX」」または「ホームズ君」。「ホームズ君「構造EX」 Ver…」の題名のダイアログ（`#32770`）もメッセージとし、主の窓とはしない: Ver.5.20 の「壁量計算や柱の小径判定のための条件が未設定です。…」）と、その文。後の手順で出し直される知らせ（「一括印刷を完了しました。」でボタンが OK だけのもの）は、`-IncludeRepeated` が無ければ OK で閉じて結果に含めない（それを待つのは梁せい計算書の PDF の出力だけ） | `Hwnd`・`Title`・`Text` |
 | `Close-HkzMessage <メッセージ>` | メッセージを、変化の最も少ないボタン（［キャンセル］、無ければ OK、［いいえ］）で閉じる。OK で閉じた後 3 秒以内に同じタイトル・同じ文のメッセージが出たら、それも OK で閉じる（最後に閉じてから 3 秒、最大 5 回） | なし |
 | `Clear-HkzStaleMessage <プロセスID>` | 前のコマンドから残った完了の知らせ（「一括印刷を完了しました。」「PDFファイルを出力しました。」「IFCファイルの出力が完了しました。」で始まり、ボタンが OK だけのもの）を閉じる。他のメッセージは残す。`Enter-HkzMenuScreen`・`Enter-HkzCalcScreen`・`Save-HkzProject` の最初に行う | なし |
 | `Enter-HkzMenuScreen <メインの窓>`・`Enter-HkzCalcScreen <メインの窓> <待ち時間> <計算>` | メニューの画面・計算の画面（`$script:Calculations` の 1 つ）を出す | メインの窓 |

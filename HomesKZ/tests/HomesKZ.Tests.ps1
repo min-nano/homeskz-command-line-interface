@@ -553,6 +553,20 @@ Describe 'messages' {
         Should -Invoke -ModuleName HomesKZ Get-HkzMessage -Times 0 -Exactly
     }
 
+    It 'takes a message box titled like the main window for a message, not for the main window' {
+        Mock -ModuleName HomesKZ Get-HkzTopWindow {
+            [pscustomobject]@{ Hwnd = [IntPtr]5; Title = 'ホームズ君「構造EX」 Ver5.20 - 物件'; ProcessId = 1 }
+            [pscustomobject]@{ Hwnd = [IntPtr]6; Title = 'ホームズ君「構造EX」 Ver5.20'; ProcessId = 1 }
+        }
+        Mock -ModuleName HomesKZ Test-HkzDialogClass { [int]$Hwnd -eq 6 }
+        Mock -ModuleName HomesKZ Get-HkzChild {
+            [pscustomobject]@{ Visible = $true; Class = 'Static'; Enabled = $true; Text = '条件が未設定です。' }
+            [pscustomobject]@{ Visible = $true; Class = 'Button'; Enabled = $true; Text = 'OK' }
+        }
+        [int](& $script:Module { Get-HkzMainWindow }).Hwnd | Should -Be 5
+        @(& $script:Module { Get-HkzMessage 1 } | ForEach-Object { [int]$_.Hwnd }) | Should -Be @(6)
+    }
+
     It 'closes and leaves out 一括印刷を完了しました left from before, unless asked for it' {
         Mock -ModuleName HomesKZ Get-HkzTopWindow {
             [pscustomobject]@{ Hwnd = [IntPtr]7; Title = 'ホームズ君「構造EX」'; ProcessId = 1 }
