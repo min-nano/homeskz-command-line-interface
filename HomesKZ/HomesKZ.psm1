@@ -968,11 +968,12 @@ function Read-HkzCheckTable([IntPtr]$Grid, [int]$Count) {
 }
 
 # The two tables of 「許容応力度計算　入力不備チェック」 among the children $Kids
-# (Get-HkzChild) of its window: visible, at least 600 x 80, and not the parent
-# of another such window (the table of 【注意】 is inside a frame of about the
-# same size), from the top.
+# (Get-HkzChild) of its window: visible, at least 600 x 40 (with no error, the
+# table of 【不備】 is 712 x 52, one row 「入力不備はありません。」), and not the
+# parent of another such window (the table of 【注意】 is inside a frame of about
+# the same size), from the top.
 function Select-HkzCheckGrid($Kids) {
-    $big = @($Kids | Where-Object { $_.Visible -and $_.Rect[2] -ge 600 -and $_.Rect[3] -ge 80 })
+    $big = @($Kids | Where-Object { $_.Visible -and $_.Rect[2] -ge 600 -and $_.Rect[3] -ge 40 })
     $parents = @($big | ForEach-Object { [int64]$_.Parent })
     return @($big | Where-Object { $parents -notcontains [int64]$_.Hwnd } | Sort-Object { $_.Rect[1] })
 }

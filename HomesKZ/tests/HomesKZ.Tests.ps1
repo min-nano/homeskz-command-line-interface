@@ -142,6 +142,17 @@ Describe 'input check of 許容応力度計算 (#21)' {
         @($g | ForEach-Object { [int64]$_.Hwnd }) | Should -Be @(10, 12)
     }
 
+    It 'takes the table of 【不備】 also when it shows only that there is none' {
+        $kids = @(
+            [pscustomobject]@{ Hwnd = [IntPtr]20; Parent = [IntPtr]1; Visible = $true; Rect = @(10, 40, 712, 52) }
+            [pscustomobject]@{ Hwnd = [IntPtr]21; Parent = [IntPtr]1; Visible = $true; Rect = @(0, 120, 734, 197) }
+            [pscustomobject]@{ Hwnd = [IntPtr]22; Parent = [IntPtr]21; Visible = $true; Rect = @(10, 140, 712, 127) }
+            [pscustomobject]@{ Hwnd = [IntPtr]23; Parent = [IntPtr]1; Visible = $true; Rect = @(10, 330, 476, 70) }
+        )
+        $g = @(& $script:Module { param($k) Select-HkzCheckGrid $k } $kids)
+        @($g | ForEach-Object { [int64]$_.Hwnd }) | Should -Be @(20, 22)
+    }
+
     It 'reads no table when there is no item' {
         $r = & $script:Module { Read-HkzCheckItemList ([pscustomobject]@{ Hwnd = [IntPtr]::Zero; Title = 'x' }) 0 0 }
         @($r.Errors).Count | Should -Be 0
