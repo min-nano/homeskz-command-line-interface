@@ -274,7 +274,11 @@ function Invoke-HkzButton($Window, [string]$Name) {
     $hwnd = Find-HkzRetry {
         $m = @(Get-HkzChild $Window.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq $Name })
         if ($m.Count -eq 0) { throw (New-HkzError "no visible button '$Name' in '$($Window.Title)'") }
-        if ($m.Count -gt 1) { throw (New-HkzError "ambiguous: $($m.Count) visible buttons '$Name' in '$($Window.Title)'") }
+        # A push button and a radio button of the same text (「判定」 of the
+        # screens of 住宅性能表示 壁量計算 and 床倍率, Ver.5.20): the push button
+        # (MSAA role 43, ROLE_SYSTEM_PUSHBUTTON).
+        if ($m.Count -gt 1) { $m = @($m | Where-Object { [HomesKZ.Native]::AccRole($_.Hwnd) -eq 43 }) }
+        if ($m.Count -ne 1) { throw (New-HkzError "ambiguous: more than one visible button '$Name' in '$($Window.Title)'") }
         if (-not $m[0].Enabled) { throw (New-HkzError "button '$Name' is disabled") }
         $m[0].Hwnd
     }
@@ -777,20 +781,48 @@ function Close-HkzNotice([int]$ProcId, [hashtable]$Answer, [int]$Ms) {
 $script:UnsetNotice = 'このまま帳票を出力してよろしいですか'
 
 $script:Calculations = @{
-    '壁量計算' = @{ Name = '建築基準法 壁量計算'; Button = '壁量'; Image = @(110, 55, 14, 198); Has = @('判定'); HasNot = @('四分割法', '① 座屈の検定式', '柱出隅設定', '耐震等級チェック'); Radio = $null; Table = '判定表' }
-    '偏心率'   = @{ Name = '建築基準法 偏心率'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '偏心率'; Table = '壁の配置判定表' }
+    '壁量計算' = @{ Name = '建築基準法 壁量計算'; Tab = '建築基準法'; Button = '壁量'; Image = @(110, 55, 14, 198); Has = @('判定'); HasNot = @('四分割法', '① 座屈の検定式', '柱出隅設定', '耐震等級チェック'); Radio = $null; Table = '判定表' }
+    '偏心率'   = @{ Name = '建築基準法 偏心率'; Tab = '建築基準法'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '偏心率'; Table = '壁の配置判定表' }
     # 「判定方法」 ［四分割法］ / ［両方］ of the same screen (Ver.5.20, docs/survey-results.md 27).
-    '四分割法' = @{ Name = '建築基準法 四分割法'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '四分割法'; Table = '壁の配置判定表' }
-    '偏心率・四分割法' = @{ Name = '建築基準法 偏心率・四分割法'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '両方'; Table = '壁の配置判定表' }
-    '柱小径'   = @{ Name = '建築基準法 柱の小径（柱の負担面積）'; Button = '柱の小径'; Image = @(110, 55, 14, 362); Has = @('判定', '① 座屈の検定式'); HasNot = @(); Radio = '③ 柱の負担面積'; Table = '柱の小径判定表' }
+    '四分割法' = @{ Name = '建築基準法 四分割法'; Tab = '建築基準法'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '四分割法'; Table = '壁の配置判定表' }
+    '偏心率・四分割法' = @{ Name = '建築基準法 偏心率・四分割法'; Tab = '建築基準法'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '両方'; Table = '壁の配置判定表' }
+    '柱小径'   = @{ Name = '建築基準法 柱の小径（柱の負担面積）'; Tab = '建築基準法'; Button = '柱の小径'; Image = @(110, 55, 14, 362); Has = @('判定', '① 座屈の検定式'); HasNot = @(); Radio = '③ 柱の負担面積'; Table = '柱の小径判定表' }
     # 柱頭柱脚 (N値計算): ［柱頭柱脚］ of the tab 「建築基準法」; its image button
     # on the menu screen is not known, so it is reached from the screen of
     # 壁量計算 (Via), which shows that tab (Ver.5.20, docs/survey-results.md 29).
-    '接合部'   = @{ Name = '建築基準法 接合部（N値計算）'; Button = '柱頭柱脚'; Image = $null; Via = '壁量計算'; Has = @('判定', '柱出隅設定'); HasNot = @(); Radio = $null; Table = '接合部判定表' }
+    '接合部'   = @{ Name = '建築基準法 接合部（N値計算）'; Tab = '建築基準法'; Button = '柱頭柱脚'; Image = $null; Via = '壁量計算'; Has = @('判定', '柱出隅設定'); HasNot = @(); Radio = $null; Table = '接合部判定表' }
     # 住宅性能表示 耐震等級: ［耐震等級］ of the tab 「住宅性能表示」, or the image
     # button 111 x 55 at 154,537. ［耐震等級チェック］ opens 「耐震等級チェック」;
     # the report is ［耐震等級　耐風等級 計算書］ (docs/survey-results.md 29).
-    '耐震等級' = @{ Name = '住宅性能表示 耐震等級'; Button = '耐震等級'; Image = @(111, 55, 154, 537); Has = @('耐震等級チェック'); HasNot = @(); Radio = $null; Table = '耐震等級チェック'; Judge = '耐震等級チェック'; Print = '耐震等級　耐風等級 計算書' }
+    '耐震等級' = @{ Name = '住宅性能表示 耐震等級'; Tab = '住宅性能表示'; Button = '耐震等級'; Image = @(111, 55, 154, 537); Has = @('耐震等級チェック'); HasNot = @(); Radio = $null; Table = '耐震等級チェック'; Judge = '耐震等級チェック'; Print = '耐震等級　耐風等級 計算書' }
+}
+
+# 住宅性能表示 ①壁量計算 ②壁の配置 ③床倍率 ④接合部: the text buttons ［壁量］
+# ［配置］［床倍率］［接合部］ of the tab 「住宅性能表示」, or the image buttons
+# 110 x 49 of the menu screen (Ver.5.20, docs/survey-results.md 29 and 37). 壁の
+# 配置 and 接合部 have the status bar and buttons of 建築基準法 (接合部 also
+# ［接合部仕様設定］), so the screens are told by the tab chosen (Tab). ⑤横架材
+# and ⑥基礎 have no screen of their own (they go to 伏図).
+$script:Calculations['性能表示壁量計算'] = @{ Name = '住宅性能表示 壁量計算'; Tab = '住宅性能表示'; Button = '壁量'; Image = @(110, 49, 155, 199); Has = @('判定', '地震被害想定'); HasNot = @(); Radio = $null; Table = '性能表示 壁量計算' }
+$script:Calculations['性能表示偏心率'] = @{ Name = '住宅性能表示 偏心率'; Tab = '住宅性能表示'; Button = '配置'; Image = @(110, 49, 155, 257); Has = @('判定', '四分割法'); HasNot = @(); Radio = '偏心率'; Table = '壁の配置判定表' }
+$script:Calculations['性能表示四分割法'] = @{ Name = '住宅性能表示 四分割法'; Tab = '住宅性能表示'; Button = '配置'; Image = @(110, 49, 155, 257); Has = @('判定', '四分割法'); HasNot = @(); Radio = '四分割法'; Table = '壁の配置判定表' }
+$script:Calculations['性能表示偏心率・四分割法'] = @{ Name = '住宅性能表示 偏心率・四分割法'; Tab = '住宅性能表示'; Button = '配置'; Image = @(110, 49, 155, 257); Has = @('判定', '四分割法'); HasNot = @(); Radio = '両方'; Table = '壁の配置判定表' }
+$script:Calculations['床倍率'] = @{ Name = '住宅性能表示 床倍率'; Tab = '住宅性能表示'; Button = '床倍率'; Image = @(110, 49, 155, 313); Has = @('判定', '床倍率アドバイス'); HasNot = @(); Radio = $null; Table = '床倍率判定表' }
+$script:Calculations['性能表示接合部'] = @{ Name = '住宅性能表示 接合部'; Tab = '住宅性能表示'; Button = '接合部'; Image = @(110, 49, 155, 369); Has = @('判定', '接合部仕様設定'); HasNot = @(); Radio = $null; Table = '接合部判定表' }
+
+# The label of the tab chosen in the tabs of the input screens of the main
+# window $W (「建築基準法」「住宅性能表示」「伏図」…), or $null (the menu screen,
+# or no such tabs).
+function Get-HkzMainTab($W) {
+    foreach ($t in @(Get-HkzChild $W.Hwnd | Where-Object { $_.Visible -and $_.Class -like '*SysTabControl32*' })) {
+        $labels = @([HomesKZ.Native]::TabLabels($t.Hwnd))
+        if ($labels -ccontains '建築基準法' -and $labels -ccontains '住宅性能表示') {
+            $cur = [HomesKZ.Native]::TabCur($t.Hwnd)
+            if ($cur -ge 0 -and $cur -lt $labels.Count) { return $labels[$cur] }
+            return $null
+        }
+    }
+    return $null
 }
 
 # The screen 「確認申請」 (Export-HkzPermitReport): 「建築基準法」 tab ［確認申請］,
@@ -813,8 +845,13 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
     # Set-StrictMode: the keys HasLabel and Radio are optional.
     $labels = @(if ($Calc.ContainsKey('HasLabel')) { $Calc.HasLabel | Where-Object { $_ } })
     $radioText = if ($Calc.ContainsKey('Radio')) { $Calc.Radio } else { $null }
+    # The tab that the screen is on (Set-StrictMode: optional): screens of the
+    # two tabs can have the same buttons (docs/survey-results.md 37).
+    $tabName = if ($Calc.ContainsKey('Tab')) { $Calc.Tab } else { $null }
+    $onTab = { param($w) (-not $tabName) -or ((Get-HkzMainTab $w) -ceq $tabName) }
     $isScreen = {
         param($w)
+        if (-not (& $onTab $w)) { return $false }
         foreach ($t in $Calc.Has) { if (@(Get-HkzButtonStarting $w $t).Count -eq 0) { return $false } }
         foreach ($t in $Calc.HasNot) { if (@(Get-HkzButtonStarting $w $t).Count -gt 0) { return $false } }
         foreach ($t in $labels) { if (@(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text -ceq $t }).Count -eq 0) { return $false } }
@@ -822,12 +859,11 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
     }
     if (-not (& $isScreen $Main)) {
         $viaStarted = $null
-        # From the screen of 住宅性能表示 耐震等級 straight to one of 建築基準法: not
-        # checked on the product (whether that tab has buttons of the same names).
-        if ($Calc.Name.StartsWith('建築基準法', [StringComparison]::Ordinal) -and @(Get-HkzButtonStarting $Main '耐震等級チェック').Count -gt 0) {
-            throw (New-Object System.NotImplementedException "going from the screen of 耐震等級 straight to $($Calc.Name) is not checked on HomesKZ2: show another screen first (such as Export-HkzPermitReport)")
-        }
-        $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { $Calc.Button -and (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button })
+        # The text button only on the screens of the same tab: the other tab has
+        # buttons of the same names (［壁量］［配置］, docs/survey-results.md 37).
+        # From another tab, through the menu screen: choosing the tab itself can
+        # ask a question that Select-HkzTab cannot answer (after 耐震等級, 37).
+        $buttons = @(if (& $onTab $Main) { Get-HkzChild $Main.Hwnd | Where-Object { $Calc.Button -and (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button } })
         # No image button (Image $null): show the screen Via first, which has the text button.
         if ($buttons.Count -eq 0 -and $null -eq $Calc.Image -and $Calc.ContainsKey('Via')) {
             $viaStarted = [DateTime]::UtcNow
@@ -2138,7 +2174,9 @@ it is answered OK and returned in Notices (the judgement is NG).
 「判定方法」 偏心率, 四分割法 or 両方); 柱小径 (柱の小径 by ③ 柱の負担面積);
 接合部 (柱頭柱脚, N値計算); 耐震等級 (住宅性能表示). Showing the screen of
 耐震等級 resets the result of 許容応力度計算 (「許容-済」 becomes 「許容-未」,
-without a message; Ver.5.20).
+without a message; Ver.5.20). Of 住宅性能表示 also: 性能表示壁量計算;
+性能表示偏心率, 性能表示四分割法 or 性能表示偏心率・四分割法 (壁の配置); 床倍率;
+性能表示接合部 (they do not reset other results; Ver.5.20).
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -2150,7 +2188,7 @@ function Invoke-HkzCalc {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
-        [ValidateSet('壁量計算', '偏心率', '四分割法', '偏心率・四分割法', '柱小径', '接合部', '耐震等級')]
+        [ValidateSet('壁量計算', '偏心率', '四分割法', '偏心率・四分割法', '柱小径', '接合部', '耐震等級', '性能表示壁量計算', '性能表示偏心率', '性能表示四分割法', '性能表示偏心率・四分割法', '床倍率', '性能表示接合部')]
         [string]$Calculation = '壁量計算',
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
@@ -2497,6 +2535,8 @@ The absolute path of the .pdf file to write. Its folder must exist.
 「判定方法」 偏心率, 四分割法 or 両方); 柱小径 (柱の小径 by ③ 柱の負担面積);
 接合部 (柱頭柱脚金物算定表 and the rest, N値計算); 耐震等級 (耐震等級・耐風等級
 計算書 of 住宅性能表示; showing its screen resets the result of 許容応力度計算).
+Of 住宅性能表示 also: 性能表示壁量計算; 性能表示偏心率, 性能表示四分割法 or
+性能表示偏心率・四分割法 (壁の配置); 床倍率; 性能表示接合部.
 
 .PARAMETER PlanLayout
 「平面図の用紙設定」 of 「印刷選択」: 縦, 横, 縦階別 or 横階別 (「用紙　縦」 …,
@@ -2532,7 +2572,7 @@ function Export-HkzReport {
     param(
         [Parameter(Mandatory = $true, Position = 0)]
         [string]$Path,
-        [ValidateSet('壁量計算', '偏心率', '四分割法', '偏心率・四分割法', '柱小径', '接合部', '耐震等級')]
+        [ValidateSet('壁量計算', '偏心率', '四分割法', '偏心率・四分割法', '柱小径', '接合部', '耐震等級', '性能表示壁量計算', '性能表示偏心率', '性能表示四分割法', '性能表示偏心率・四分割法', '床倍率', '性能表示接合部')]
         [string]$Calculation = '壁量計算',
         [ValidateSet('縦', '横', '縦階別', '横階別')]
         [string]$PlanLayout,
@@ -5329,8 +5369,11 @@ function Add-HkzBoardWall {
             $cx = $table.Rect[0] + [int]($t.Width / 2); $cy = $table.Rect[1] + [int]($t.Height / 2)
             for ($i = 0; $i -lt 70; $i++) { [HomesKZ.Native]::PostWheel($table.Hwnd, 120, $cx, $cy) }
             $notches = [int][Math]::Max(0, [Math]::Ceiling(($Row - $t.Shown) / $t.RowsPerNotch))
-            # Each notch must move the table (its image changes): at its end it
-            # stops, and the row worked out from the notches would be another.
+            # The rows each notch moved, from the image before and after it: 3,
+            # but at the end of the table the last notch moves 1 or 2 rows and
+            # then it stops (Ver.5.20, docs/survey-results.md 36), so the rows
+            # are counted, and the row is found from where the table stopped.
+            $moved = 0
             for ($i = 0; $i -lt $notches; $i++) {
                 $null = [HomesKZ.Native]::Idle($table.Hwnd, 5000)
                 $ti = Get-HkzStableImage $table.Hwnd
@@ -5338,14 +5381,19 @@ function Add-HkzBoardWall {
                 $null = [HomesKZ.Native]::Idle($table.Hwnd, 5000)
                 $tj = Get-HkzStableImage $table.Hwnd
                 if ($null -eq $ti -or $null -eq $tj) { throw (New-HkzError "cannot read the image of the table of 壁材種 ($([HomesKZ.Native]::LastImageError))") }
-                # Moved by exactly RowsPerNotch rows: else (at its end) the row worked out would be another.
-                if (-not [HomesKZ.Native]::ShiftedUp($ti, $tj, [HomesKZ.Native]::ClientWidth($table.Hwnd), $t.Head, $t.Row * $t.RowsPerNotch)) {
-                    throw (New-Object System.ArgumentException "the table of 壁材種 did not move by $($t.RowsPerNotch) rows a notch before row $Row (its end: rows near the end cannot be chosen by number)")
+                $by = -1
+                for ($d = $t.RowsPerNotch; $d -ge 1; $d--) {
+                    if ([HomesKZ.Native]::ShiftedUp($ti, $tj, [HomesKZ.Native]::ClientWidth($table.Hwnd), $t.Head, $t.Row * $d)) { $by = $d; break }
                 }
+                if ($by -lt 0 -and [HomesKZ.Native]::ImageDiff($ti, $tj) -eq 0) { $by = 0 }   # at its end already
+                if ($by -lt 0) { throw (New-HkzError "the table of 壁材種 moved by an unknown number of rows a notch before row $Row") }
+                $moved += $by
+                if ($by -lt $t.RowsPerNotch) { break }   # its end
             }
             if (-not [HomesKZ.Native]::Idle($table.Hwnd, 5000)) { throw (New-HkzError 'the table of 壁材種 does not answer') }
             Start-Sleep -Milliseconds 300
-            $k = $Row - $notches * $t.RowsPerNotch
+            $k = $Row - $moved
+            if ($k -gt $t.Shown) { throw (New-Object System.ArgumentException "no row $Row in the table of 壁材種 (it ends before)") }
             # A row with nothing drawn in it is past the last one.
             $timg = Get-HkzStableImage $table.Hwnd
             if ($null -eq $timg) { throw (New-HkzError "cannot read the image of the table of 壁材種 ($([HomesKZ.Native]::LastImageError))") }

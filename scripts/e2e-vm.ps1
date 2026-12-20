@@ -130,11 +130,20 @@ if ($opened) {
     }
     $null = Invoke-Step 'Invoke-HkzCalc 接合部' { Invoke-HkzCalc -Calculation 接合部 }
     $null = Invoke-Step 'Export-HkzReport 接合部' { Export-HkzReport -Calculation 接合部 -Path (Join-Path $OutDir 'joint.pdf') -Force }
+    # 住宅性能表示 (#7): 壁量計算・壁の配置・床倍率・接合部; then back to the same
+    # names of 建築基準法 (the screens are told by the tab).
+    foreach ($c in @('性能表示壁量計算', '性能表示偏心率・四分割法', '床倍率', '性能表示接合部')) {
+        $null = Invoke-Step "Invoke-HkzCalc $c" { Invoke-HkzCalc -Calculation $c }
+        $null = Invoke-Step "Export-HkzReport $c" { Export-HkzReport -Calculation $c -Path (Join-Path $OutDir "performance-$c.pdf") -Force }
+    }
+    $null = Invoke-Step 'Invoke-HkzCalc 接合部 (after 性能表示)' { $r = Invoke-HkzCalc -Calculation 接合部; if (-not $r.Calculation.StartsWith('建築基準法')) { throw "judged $($r.Calculation)" }; $r }
     # 耐震等級 before 梁せい・許容応力度計算: after them its report stops on the input of
     # 基礎 of the sample (「基礎の入力に不備があるため、計算書を出力できません。」), and
     # entering it resets 許容応力度計算, which the steps below calculate again.
     $null = Invoke-Step 'Invoke-HkzCalc 耐震等級' { Invoke-HkzCalc -Calculation 耐震等級 }
     $null = Invoke-Step 'Export-HkzReport 耐震等級' { Export-HkzReport -Calculation 耐震等級 -Path (Join-Path $OutDir 'seismic.pdf') -Force -TimeoutSeconds 600 }
+    # From 耐震等級 to 建築基準法 (through the menu screen; was NotImplementedException).
+    $null = Invoke-Step 'Invoke-HkzCalc 壁量計算 (after 耐震等級)' { Invoke-HkzCalc }
     $null = Invoke-Step 'Export-HkzPermitReport' { Export-HkzPermitReport -Path (Join-Path $OutDir 'permit.pdf') -Force }
     $null = Invoke-Step 'Set-HkzDesignerInfo' { Set-HkzDesignerInfo -Line1 'e2e 設計事務所　一級建築士事務所' -Line2 '一級建築士 e2e' -PostalCode '000-0000' -Address 'e2e' -Phone '00-0000-0000' -Url 'example.com' }
     $null = Invoke-Step 'Export-HkzPermitReport -Include' { Export-HkzPermitReport -Path (Join-Path $OutDir '確認申請　計算書（e2e）.pdf') -Include '壁量計算表 兼 耐力壁図', '柱頭柱脚金物算定', '柱の小径' -Force }

@@ -22,11 +22,11 @@
 
 ## その他の未確認の操作
 
-- [ ] 図の編集（#24）の残り: 「壁材種」の表の行の名前は読めない（`-Row` は数で指定。最後の行の選択は未確認）（`Get-HkzGridLine`・`Remove-HkzBearingWall`・`Set-HkzBrace`・`Undo-HkzEdit`・`Add-HkzColumn`・`Add-HkzBoardWall`・`Move-HkzOpening`・`Resize-HkzOpening`・`Add-HkzDimensionPoint` は Ver.5.20 で確認済み）
-- [ ] 梁（#26）の残り: 母屋の部分は扱えない。［1階床］・3 階建て・平屋は未確認。天端の高さと梁の一覧は、画面では読めないので IFC から読む（`Get-HkzIfcBeam`。図の天端高さの表示との対応は未確認）（`Get-HkzBeam`・`Set-HkzBeamLevel`・`Get-HkzIfcBeam` は Ver.5.20 で確認済み）
-- [ ] `Import-HkzIfc` の既存のデータのプランへの読み込み（#3）の残り: プラン2 以降を選んでの読み込みは未確認（選択中のプランへの読み込み `-IntoCurrentPlan` は Ver.5.20 で確認済み）
+- [ ] 図の編集（#24）の残り: 「壁材種」の表の行の名前は読めない（`-Row` は数で指定。最後の行の選択は、最後のノッチで動いた行の数を数えるように直した。未確認）（`Get-HkzGridLine`・`Remove-HkzBearingWall`・`Set-HkzBrace`・`Undo-HkzEdit`・`Add-HkzColumn`・`Add-HkzBoardWall`・`Move-HkzOpening`・`Resize-HkzOpening`・`Add-HkzDimensionPoint` は Ver.5.20 で確認済み）
+- [ ] 梁（#26）の残り: 母屋の部分は扱えない。［1階床］は［梁せい計算］が無効で扱えない（調査 36）。3 階建て・平屋は未確認（平屋は `Get-HkzGridLine` の［自動］の制限で確かめられなかった）。天端の高さと梁の一覧は、画面では読めないので IFC から読む（`Get-HkzIfcBeam`。図の表示は基準からの差で、IFC の Top の差と一致）（`Get-HkzBeam`・`Set-HkzBeamLevel`・`Get-HkzIfcBeam` は Ver.5.20 で確認済み）
+- [ ] `Import-HkzIfc` の既存のデータのプランへの読み込み（#3）の残り: プランの切り替えのコマンド（今のプランが窓から読めない）、プラン3〜5（選択中のプランへの読み込み `-IntoCurrentPlan` は、プラン1・プラン2 で Ver.5.20 で確認済み）
 - [ ] 画像ボタンの値（パネルの大きさ・ボタンの大きさ・位置）が、画面の表示倍率（DPI）によって変わるかを確認する（#6）。窓の大きさでは変わらない（調査 33。docs/tools.md「実行環境」）
-- [ ] その他の計算と帳票（耐震等級以外の住宅性能表示・N値計算など）（#7）。接合部（柱頭柱脚）と耐震等級の計算・帳票は Ver.5.20 で確認済み
+- [ ] その他の計算と帳票（#7）。接合部（柱頭柱脚）と耐震等級の計算・帳票は Ver.5.20 で確認済み。住宅性能表示の壁量計算・壁の配置・床倍率・接合部は調査 37 から実装した（未確認）。［横架材］［基礎］は伏図に移るだけで、専用の画面は無い
 - [ ] `Export-HkzReport` で出力する帳票の種類の指定（#8）。「印刷選択」に帳票ごとのチェックは無い（調査 28）。平面図・立面図の用紙の指定は Ver.5.20 で確認済み
 - [ ] `Invoke-HkzCalc` の結果（判定表の「適合」など）の読み取り。判定表は独自に描画されており、今は PDF で確認するしかない（範囲外: [設計](design.md#計算結果の扱い)）
 

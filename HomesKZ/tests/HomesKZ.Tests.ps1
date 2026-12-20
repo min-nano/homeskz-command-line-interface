@@ -83,6 +83,10 @@ Describe 'calculations' {
         @{ cmd = 'Invoke-HkzCalc'; calc = '耐震等級' }
         @{ cmd = 'Export-HkzReport'; calc = '接合部' }
         @{ cmd = 'Export-HkzReport'; calc = '耐震等級' }
+        @{ cmd = 'Invoke-HkzCalc'; calc = '性能表示壁量計算' }
+        @{ cmd = 'Invoke-HkzCalc'; calc = '床倍率' }
+        @{ cmd = 'Export-HkzReport'; calc = '性能表示偏心率・四分割法' }
+        @{ cmd = 'Export-HkzReport'; calc = '性能表示接合部' }
     ) {
         $params = @{ Calculation = $calc; ProcessId = 1 }
         if ($cmd -eq 'Export-HkzReport') { $params.Path = Join-Path $TestDrive "$calc.pdf" }
@@ -98,6 +102,16 @@ Describe 'calculations' {
         $calcs['接合部'].Via | Should -Be '壁量計算'
         $calcs['耐震等級'].Judge | Should -Be '耐震等級チェック'
         $calcs['耐震等級'].Print | Should -Not -BeNullOrEmpty
+    }
+
+    It 'tells the screens of the two tabs apart by the tab (#7)' {
+        $calcs = & $script:Module { $script:Calculations }
+        foreach ($k in $calcs.Keys) { $calcs[$k].Tab | Should -BeIn @('建築基準法', '住宅性能表示') }
+        # The same buttons on both tabs: only the tab tells them.
+        $calcs['性能表示偏心率'].Button | Should -Be $calcs['偏心率'].Button
+        $calcs['性能表示偏心率'].Tab | Should -Not -Be $calcs['偏心率'].Tab
+        $calcs['性能表示接合部'].Tab | Should -Be '住宅性能表示'
+        $calcs['床倍率'].Table | Should -Be '床倍率判定表'
     }
 
     It 'rejects an unknown calculation' {
