@@ -848,8 +848,9 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
     # The tab that the screen is on (Set-StrictMode: optional): screens of the
     # two tabs can have the same buttons (docs/survey-results.md 37).
     $tabName = if ($Calc.ContainsKey('Tab')) { $Calc.Tab } else { $null }
-    # No such tabs (unknown): told by the buttons alone, as before.
-    $onTab = { param($w) if (-not $tabName) { return $true }; $cur = Get-HkzMainTab $w; ($null -eq $cur) -or ($cur -ceq $tabName) }
+    # Tabs that cannot be read (such as while the screen is shown) are not
+    # the screen yet: the buttons alone would take one tab for the other.
+    $onTab = { param($w) (-not $tabName) -or ((Get-HkzMainTab $w) -ceq $tabName) }
     $isScreen = {
         param($w)
         if (-not (& $onTab $w)) { return $false }
