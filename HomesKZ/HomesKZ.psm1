@@ -121,8 +121,8 @@ function Test-HkzTextHas([string]$Text, [string]$Key) { return ($Text -replace '
 # window waited for until the time is up, and the next command's press can
 # make HomesKZ2 fail (「既にモーダルに表示されているフォームは…」). A message
 # closed with OK may let HomesKZ2 go on to the window waited for after all:
-# with $Title, one that comes within 3 s is closed too (WM_CLOSE, as its close
-# box), so that it is not left for the next command; -LeaveLate leaves it (the
+# with $Title, one that comes within 3 s is closed too (Close-HkzLateWindow),
+# so that it is not left for the next command; -LeaveLate leaves it (the
 # start screen, whose close box can end HomesKZ2).
 function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$TimeoutSeconds = 60, [string[]]$StopOn = @(), [hashtable]$Answer = @{}, [hashtable]$Decline = @{}, [switch]$AllowMessage, [switch]$LeaveLate) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
@@ -191,7 +191,10 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
                 $now[$key] = 1 + $(if ($seen.ContainsKey($key)) { $seen[$key] } else { 0 })
                 if ($now[$key] -ge 4) {   # 4 turns of 0.5 s: its text is whole
                     Close-HkzMessage $m
-                    if ($Title -and -not $LeaveLate) { Close-HkzLateWindow $Title $ProcessId }
+                    # Close-HkzMessage presses OK only without キャンセル: only then
+                    # may HomesKZ2 go on to the window waited for.
+                    $byOk = ($buttons -ccontains 'OK') -and -not ($buttons -ccontains 'キャンセル')
+                    if ($byOk -and $Title -and -not $LeaveLate) { Close-HkzLateWindow $Title $ProcessId }
                     throw (New-HkzError "HomesKZ2 says: $($m.Text)")
                 }
             }
@@ -212,8 +215,9 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
     throw (New-HkzError ("no HomesKZ2 window with {0} within {1} s; shown: {2}" -f ($what -join ' and '), $TimeoutSeconds, ($shown -join ', ')))
 }
 
-# Closes (WM_CLOSE, as its close box) a window whose title contains $Title that
-# comes within 3 s, after Wait-HkzWindow closed a message that blocked it. Best
+# Closes a window whose title contains $Title that comes within 3 s, after
+# Wait-HkzWindow closed a message that blocked it with OK: with its own
+# ［キャンセル］ when it has one, else as its close box does (WM_CLOSE). Best
 # effort: never throws, so that the caller throws the message's text.
 function Close-HkzLateWindow([string]$Title, [int]$ProcessId) {
     $deadline = [DateTime]::UtcNow.AddSeconds(3)
@@ -222,7 +226,10 @@ function Close-HkzLateWindow([string]$Title, [int]$ProcessId) {
         if ($late.Count -gt 0) {
             foreach ($w in $late) {
                 Write-Verbose "closing '$($w.Title)', which came after the message"
-                try { Close-HkzWindow $w } catch { Write-Verbose "could not close '$($w.Title)': $_" }
+                try {
+                    $cancel = @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq 'キャンセル' })
+                    if ($cancel.Count -gt 0) { $null = Invoke-HkzButton $w 'キャンセル' } else { Close-HkzWindow $w }
+                } catch { Write-Verbose "could not close '$($w.Title)': $_" }
             }
             return
         }

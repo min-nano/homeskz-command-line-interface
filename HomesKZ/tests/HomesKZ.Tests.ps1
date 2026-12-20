@@ -647,6 +647,21 @@ Describe 'messages' {
         @($script:Closed) | Should -Be @('印刷選択')
     }
 
+    It 'does not close the window waited for after a question was cancelled (#12)' {
+        $script:Closed = [System.Collections.ArrayList]::new()
+        Mock -ModuleName HomesKZ Get-HkzChild {
+            [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.BUTTON.app.0'; Enabled = $true; Text = 'OK' }
+            [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.BUTTON.app.0'; Enabled = $true; Text = 'キャンセル' }
+        }
+        Mock -ModuleName HomesKZ Get-HkzTopWindow { if ($script:Pressed.Count -gt 0) { [pscustomobject]@{ Hwnd = [IntPtr]31; Title = '印刷選択'; ProcessId = 1 } } }
+        Mock -ModuleName HomesKZ Get-HkzMessage { if ($script:Pressed.Count -eq 0) { New-Message 17 'このまま帳票を出力してよろしいですか？' } }
+        Mock -ModuleName HomesKZ Close-HkzMessage { [void]$script:Pressed.Add("$($Message.Hwnd) closed") }
+        Mock -ModuleName HomesKZ Close-HkzWindow { [void]$script:Closed.Add($Window.Title) }
+        { & $script:Module { Wait-HkzWindow -Title '印刷選択' -TimeoutSeconds 30 } } | Should -Throw '*よろしいですか*'
+        @($script:Pressed) | Should -Be @('17 closed')
+        @($script:Closed).Count | Should -Be 0
+    }
+
     It 'leaves a message to the timeout with -AllowMessage' {
         Mock -ModuleName HomesKZ Get-HkzTopWindow { }
         Mock -ModuleName HomesKZ Get-HkzMessage { New-Message 14 '許容応力度計算が未計算です。' }
