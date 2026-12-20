@@ -660,6 +660,12 @@ Describe 'messages' {
         Mock -ModuleName HomesKZ Get-HkzChild { [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.STATIC.app.0'; Enabled = $true; Text = 'Ver.5.20' } }
         { & $script:Module { Test-HkzLicense ([pscustomobject]@{ Hwnd = [IntPtr]15; Title = 'ホームズ君「構造EX」 へようこそ' }) } } | Should -Not -Throw
     }
+
+    It 'stops on a line-broken text of -StopOn (#13)' {
+        Mock -ModuleName HomesKZ Get-HkzTopWindow { [pscustomobject]@{ Hwnd = [IntPtr]16; Title = 'ホームズ君「構造EX」 へようこそ'; ProcessId = 1 } }
+        Mock -ModuleName HomesKZ Get-HkzChild { [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.STATIC.app.0'; Enabled = $true; Text = "選択可能なライセンスが`r`n見つかりませんでした。" } }
+        { & $script:Module { Wait-HkzWindow -Label 'データを開きました。' -TimeoutSeconds 30 -StopOn @($script:NoLicenseText) } } | Should -Throw '*ライセンス*'
+    }
 }
 
 # The Win32 helpers on a WinForms form of the test (the same kind of windows as

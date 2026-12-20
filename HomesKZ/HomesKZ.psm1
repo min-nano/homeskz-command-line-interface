@@ -138,7 +138,7 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
             foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcessId)) {
                 $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ') -replace '\s+', ' '
                 foreach ($t in $StopOn) {
-                    if ($text.Contains($t)) { throw (New-HkzError "HomesKZ2 asks '$($text.Trim())' ('$($w.Title)'); answer it on the screen, then run the command again") }
+                    if (Test-HkzTextHas $text $t) { throw (New-HkzError "HomesKZ2 asks '$($text.Trim())' ('$($w.Title)'); answer it on the screen, then run the command again") }
                 }
             }
         }
@@ -1878,9 +1878,17 @@ function Open-HkzProject {
         $welcome = Wait-HkzWindow -Title 'ようこそ' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds -StopOn @('復元しますか')
         # Without a license (USB key or network key), the start screen shows
         # 「選択可能なライセンスが見つかりませんでした。」 and does not go on
-        # (docs/tools.md, Ver.5.16A): thrown at once (#13; not seen since this check).
-        Test-HkzLicense $welcome
-        $null = Invoke-HkzButtonAt $welcome -PanelWidth 974 -PanelHeight 83 -Width 190
+        # (docs/tools.md, Ver.5.16A): thrown at once (#13; not seen since this
+        # check), also while looking for ［起動］, which may differ then. A text
+        # that comes after the press is found by the wait below (-StopOn).
+        $deadline = [DateTime]::UtcNow.AddMilliseconds($script:FindWaitMs)
+        while ($true) {
+            Test-HkzLicense $welcome
+            try { $start = Find-HkzButtonAt $welcome -PanelWidth 974 -PanelHeight 83 -Width 190; break }
+            catch { if ([DateTime]::UtcNow -gt $deadline) { throw } }
+            Start-Sleep -Milliseconds 250
+        }
+        $null = Invoke-HkzPress $start
         Write-Verbose 'pressed ［起動］'
 
         $done = Wait-HkzWindow -Label 'データを開きました。' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds -StopOn @('復元しますか', $script:NoLicenseText)
