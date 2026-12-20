@@ -5391,7 +5391,17 @@ function Add-HkzBoardWall {
                 for ($d = $t.RowsPerNotch; $d -ge 1; $d--) {
                     if ([HomesKZ.Native]::ShiftedUp($ti, $tj, [HomesKZ.Native]::ClientWidth($table.Hwnd), $t.Head, $t.Row * $d)) { $by = $d; break }
                 }
-                if ($by -lt 0 -and [HomesKZ.Native]::ImageDiff($ti, $tj) -eq 0) { $by = 0 }   # at its end already
+                if ($by -lt 0 -and [HomesKZ.Native]::ImageDiff($ti, $tj) -eq 0) {
+                    # No change: at its end already, unless it was not drawn yet. Read again once.
+                    Start-Sleep -Milliseconds 500
+                    $null = [HomesKZ.Native]::Idle($table.Hwnd, 5000)
+                    $tj = Get-HkzStableImage $table.Hwnd
+                    if ($null -eq $tj) { throw (New-HkzError "cannot read the image of the table of 壁材種 ($([HomesKZ.Native]::LastImageError))") }
+                    for ($d = $t.RowsPerNotch; $d -ge 1; $d--) {
+                        if ([HomesKZ.Native]::ShiftedUp($ti, $tj, [HomesKZ.Native]::ClientWidth($table.Hwnd), $t.Head, $t.Row * $d)) { $by = $d; break }
+                    }
+                    if ($by -lt 0 -and [HomesKZ.Native]::ImageDiff($ti, $tj) -eq 0) { $by = 0 }
+                }
                 if ($by -lt 0) { throw (New-HkzError "the table of 壁材種 moved by an unknown number of rows a notch before row $Row") }
                 $moved += $by
                 if ($by -lt $t.RowsPerNotch) { break }   # its end

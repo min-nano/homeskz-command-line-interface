@@ -686,7 +686,9 @@ public static class Native {
                 BitConverter.GetBytes(CCH).CopyTo(b, 24);                            // cchTextMax
                 Write(hp, mem, b);
                 Write(hp, mem + TEXTOFF, new byte[CCH * 2]);
-                SendRead(tab, TCM_GETITEMW, (IntPtr)i, mem);
+                // Blocking: a timed-out send would stay queued and write into the freed memory.
+                // TabCount above already waited for an answer (2 s at most).
+                SendMessage(tab, TCM_GETITEMW, (IntPtr)i, mem);
                 var t = new byte[CCH * 2]; Read(hp, mem + TEXTOFF, t);
                 var s = Encoding.Unicode.GetString(t); int z = s.IndexOf('\0'); res[i] = z >= 0 ? s.Substring(0, z) : s;
             }
