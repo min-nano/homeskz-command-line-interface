@@ -653,6 +653,20 @@ function Set-HkzFileName($Window, [string]$Path) {
 
 # Shows the menu screen of the main window (the first screen after a project is
 # opened): from an input screen with ［メニュー］. Returns the main window.
+# 「基礎の構造計算について、入力不備または注意事項があります。表示しますか？」
+# (Ver.5.20, entering 耐震等級 after 許容応力度計算, and leaving it): only whether
+# to show them. Answers いいえ on message $Message, the text told; returns
+# whether it was that question.
+function Resolve-HkzFoundationQuestion($Message) {
+    $flat = $Message.Text -replace '\s+', ''
+    if (-not $flat.Contains('基礎の構造計算について、入力不備または注意事項があります。表示しますか')) { return $false }
+    $no = @(Get-HkzChild $Message.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -in @('いいえ(&N)', 'いいえ') })
+    if ($no.Count -eq 0) { return $false }
+    Write-Warning "HomesKZ2 says: $($Message.Text) -> $($no[0].Text)"
+    try { $null = Invoke-HkzPress $no[0].Hwnd } catch { Write-Verbose "could not answer: $_" }
+    return $true
+}
+
 function Enter-HkzMenuScreen($Main, [int]$TimeoutSeconds) {
     Clear-HkzStaleMessage $Main.ProcessId
     $hasMenuButton = { param($w) @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq 'メニュー' }).Count -gt 0 }
@@ -661,6 +675,7 @@ function Enter-HkzMenuScreen($Main, [int]$TimeoutSeconds) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 500
+        foreach ($m in @(Get-HkzMessage $Main.ProcessId)) { $null = Resolve-HkzFoundationQuestion $m }   # leaving 耐震等級
         $main = Get-HkzMainWindow $Main.ProcessId
         if (-not (& $hasMenuButton $main)) { return $main }
     }
@@ -731,12 +746,20 @@ function Close-HkzNotice([int]$ProcId, [hashtable]$Answer, [int]$Ms) {
 $script:UnsetNotice = 'このまま帳票を出力してよろしいですか'
 
 $script:Calculations = @{
-    '壁量計算' = @{ Name = '建築基準法 壁量計算'; Button = '壁量'; Image = @(110, 55, 14, 198); Has = @('判定'); HasNot = @('四分割法', '① 座屈の検定式'); Radio = $null; Table = '判定表' }
+    '壁量計算' = @{ Name = '建築基準法 壁量計算'; Button = '壁量'; Image = @(110, 55, 14, 198); Has = @('判定'); HasNot = @('四分割法', '① 座屈の検定式', '柱出隅設定', '耐震等級チェック'); Radio = $null; Table = '判定表' }
     '偏心率'   = @{ Name = '建築基準法 偏心率'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '偏心率'; Table = '壁の配置判定表' }
     # 「判定方法」 ［四分割法］ / ［両方］ of the same screen (Ver.5.20, docs/survey-results.md 27).
     '四分割法' = @{ Name = '建築基準法 四分割法'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '四分割法'; Table = '壁の配置判定表' }
     '偏心率・四分割法' = @{ Name = '建築基準法 偏心率・四分割法'; Button = '配置'; Image = @(110, 55, 14, 253); Has = @('判定', '四分割法'); HasNot = @(); Radio = '両方'; Table = '壁の配置判定表' }
     '柱小径'   = @{ Name = '建築基準法 柱の小径（柱の負担面積）'; Button = '柱の小径'; Image = @(110, 55, 14, 362); Has = @('判定', '① 座屈の検定式'); HasNot = @(); Radio = '③ 柱の負担面積'; Table = '柱の小径判定表' }
+    # 柱頭柱脚 (N値計算): ［柱頭柱脚］ of the tab 「建築基準法」; its image button
+    # on the menu screen is not known, so it is reached from the screen of
+    # 壁量計算 (Via), which shows that tab (Ver.5.20, docs/survey-results.md 29).
+    '接合部'   = @{ Name = '建築基準法 接合部（N値計算）'; Button = '柱頭柱脚'; Image = $null; Via = '壁量計算'; Has = @('判定', '柱出隅設定'); HasNot = @(); Radio = $null; Table = '接合部判定表' }
+    # 住宅性能表示 耐震等級: ［耐震等級］ of the tab 「住宅性能表示」, or the image
+    # button 111 x 55 at 154,537. ［耐震等級チェック］ opens 「耐震等級チェック」;
+    # the report is ［耐震等級　耐風等級 計算書］ (docs/survey-results.md 29).
+    '耐震等級' = @{ Name = '住宅性能表示 耐震等級'; Button = '耐震等級'; Image = @(111, 55, 154, 537); Has = @('耐震等級チェック'); HasNot = @(); Radio = $null; Table = '耐震等級チェック'; Judge = '耐震等級チェック'; Print = '耐震等級　耐風等級 計算書' }
 }
 
 # The screen 「確認申請」 (Export-HkzPermitReport): 「建築基準法」 tab ［確認申請］,
@@ -767,13 +790,34 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
         return $true
     }
     if (-not (& $isScreen $Main)) {
+        $viaStarted = $null
+        # From the screen of 住宅性能表示 耐震等級 straight to one of 建築基準法: not
+        # checked on the product (whether that tab has buttons of the same names).
+        if ($Calc.Name.StartsWith('建築基準法', [StringComparison]::Ordinal) -and @(Get-HkzButtonStarting $Main '耐震等級チェック').Count -gt 0) {
+            throw (New-Object System.NotImplementedException "going from the screen of 耐震等級 straight to $($Calc.Name) is not checked on HomesKZ2: show another screen first (such as Export-HkzPermitReport)")
+        }
         $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { $Calc.Button -and (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button })
+        # No image button (Image $null): show the screen Via first, which has the text button.
+        if ($buttons.Count -eq 0 -and $null -eq $Calc.Image -and $Calc.ContainsKey('Via')) {
+            $viaStarted = [DateTime]::UtcNow
+            try { $Main = Enter-HkzCalcScreen $Main $TimeoutSeconds $script:Calculations[$Calc.Via] }
+            catch { throw (New-HkzError "cannot show the screen of $($script:Calculations[$Calc.Via].Name), the way to $($Calc.Name): $($_.Exception.Message)") }
+            $buttons = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -ceq $Calc.Button })
+            if ($buttons.Count -eq 0) { throw (New-HkzError "no button '$($Calc.Button)' on the screen of $($script:Calculations[$Calc.Via].Name)") }
+        }
+        # Entering 耐震等級 resets 許容応力度計算 (docs/survey-results.md 29): told.
+        if ($Calc.Name -ceq '住宅性能表示 耐震等級' -and (@([HomesKZ.Native]::StatusTexts($Main.Hwnd, 3000)) -join ' ').Contains('許容-済')) {
+            Write-Warning 'entering 耐震等級 resets the result of 許容応力度計算 (許容-済 becomes 許容-未)'
+        }
         if ($buttons.Count -gt 0) { $null = Invoke-HkzPress $buttons[0].Hwnd }
         else {
             $Main = Enter-HkzMenuScreen $Main $TimeoutSeconds
             $null = Invoke-HkzButtonAt $Main -Width $Calc.Image[0] -Height $Calc.Image[1] -Offset $Calc.Image[2], $Calc.Image[3]   # height 0: any
         }
+        # From the press (less the time the screen Via took: one timeout in all).
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        if ($null -ne $viaStarted) { $deadline = $deadline - ([DateTime]::UtcNow - $viaStarted) }
+        if ($deadline -lt [DateTime]::UtcNow.AddSeconds(5)) { $deadline = [DateTime]::UtcNow.AddSeconds(5) }   # 5 s at least
         while ($true) {
             if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the screen of $($Calc.Name) did not open within $TimeoutSeconds s") }
             Start-Sleep -Milliseconds 500
@@ -793,6 +837,7 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                     try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
                     continue
                 }
+                if (Resolve-HkzFoundationQuestion $msg[0]) { continue }
                 Close-HkzMessage $msg[0]
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
@@ -1998,13 +2043,15 @@ function Close-HkzJudgementTable($Table) {
 
 <#
 .SYNOPSIS
-Runs a check of the open data: ［判定］ of 建築基準法 壁量計算, 壁の配置 or 柱の小径.
+Runs a check of the open data: ［判定］ of 建築基準法 壁量計算, 壁の配置, 柱の小径
+or 接合部 (N値計算), or ［耐震等級チェック］ of 住宅性能表示 耐震等級.
 
 .DESCRIPTION
 Shows the screen of the calculation (「建築基準法 壁量計算」; 「壁の配置」 with
 「判定方法」 偏心率; 「柱の小径」 with 「検討方法」 ③ 柱の負担面積) and presses
 ［判定］, which opens the judgement table (「建築基準法 壁量計算　判定表」,
-「壁の配置判定表」 or 「柱の小径判定表」), then closes it. HomesKZ2
+「壁の配置判定表」, 「柱の小径判定表」, 「接合部判定表」 or 「耐震等級チェック」), then
+closes it. HomesKZ2
 draws the table itself and exposes nothing of it, so the result is not
 returned: write the report with Export-HkzReport to read it. A message that
 HomesKZ2 shows instead (such as 「壁量計算や柱の小径判定のための条件が未設定です。」)
@@ -2016,7 +2063,10 @@ it is answered OK and returned in Notices (the judgement is NG).
 
 .PARAMETER Calculation
 壁量計算 (the default); 偏心率, 四分割法 or 偏心率・四分割法 (壁の配置 with
-「判定方法」 偏心率, 四分割法 or 両方); 柱小径 (柱の小径 by ③ 柱の負担面積).
+「判定方法」 偏心率, 四分割法 or 両方); 柱小径 (柱の小径 by ③ 柱の負担面積);
+接合部 (柱頭柱脚, N値計算); 耐震等級 (住宅性能表示). Showing the screen of
+耐震等級 resets the result of 許容応力度計算 (「許容-済」 becomes 「許容-未」,
+without a message; Ver.5.20).
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -2028,7 +2078,7 @@ function Invoke-HkzCalc {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
-        [ValidateSet('壁量計算', '偏心率', '四分割法', '偏心率・四分割法', '柱小径')]
+        [ValidateSet('壁量計算', '偏心率', '四分割法', '偏心率・四分割法', '柱小径', '接合部', '耐震等級')]
         [string]$Calculation = '壁量計算',
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
@@ -2039,7 +2089,8 @@ function Invoke-HkzCalc {
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $calc
-        $null = Invoke-HkzButton $main '判定'
+        $judge = if ($calc.ContainsKey('Judge')) { $calc.Judge } else { '判定' }
+        $null = Invoke-HkzButton $main $judge
         # The notice of 1/2 (#12) comes before the table, which opens only
         # after its OK (Ver.5.20, 実機確認 PR 44), and can come again on top
         # of the table: answered while waiting for the table and 1.5 s after.
@@ -2289,10 +2340,12 @@ function Test-HkzPdfFile([string]$Path) {
 
 <#
 .SYNOPSIS
-Writes the report (帳票) of 建築基準法 壁量計算, 壁の配置 or 柱の小径 as PDF.
+Writes the report (帳票) of 建築基準法 壁量計算, 壁の配置, 柱の小径 or 接合部, or
+the report of 住宅性能表示 耐震等級, as PDF.
 
 .DESCRIPTION
-Shows the screen of the calculation (as Invoke-HkzCalc), presses ［印刷］, and in
+Shows the screen of the calculation (as Invoke-HkzCalc), presses ［印刷］ (for
+耐震等級, ［耐震等級　耐風等級 計算書］), and in
 「印刷選択」 ［PDF出力］ with the reports and paper settings as they are (the
 「判定方法」 of 壁の配置 decides its reports: 偏心率, 四分割法 or both). Gives $Path to the
 save dialog and waits for 「PDFファイルを出力しました。」. Returns the path and the
@@ -2303,7 +2356,9 @@ The absolute path of the .pdf file to write. Its folder must exist.
 
 .PARAMETER Calculation
 壁量計算 (the default); 偏心率, 四分割法 or 偏心率・四分割法 (壁の配置 with
-「判定方法」 偏心率, 四分割法 or 両方); 柱小径 (柱の小径 by ③ 柱の負担面積).
+「判定方法」 偏心率, 四分割法 or 両方); 柱小径 (柱の小径 by ③ 柱の負担面積);
+接合部 (柱頭柱脚金物算定表 and the rest, N値計算); 耐震等級 (耐震等級・耐風等級
+計算書 of 住宅性能表示; showing its screen resets the result of 許容応力度計算).
 
 .PARAMETER Force
 Replace the file if it exists (it is deleted first). Without it, an existing file is an error.
@@ -2320,7 +2375,7 @@ function Export-HkzReport {
     param(
         [Parameter(Mandatory = $true, Position = 0)]
         [string]$Path,
-        [ValidateSet('壁量計算', '偏心率', '四分割法', '偏心率・四分割法', '柱小径')]
+        [ValidateSet('壁量計算', '偏心率', '四分割法', '偏心率・四分割法', '柱小径', '接合部', '耐震等級')]
         [string]$Calculation = '壁量計算',
         [switch]$Force,
         [int]$ProcessId,
@@ -2335,7 +2390,8 @@ function Export-HkzReport {
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $calc
         $procId = $main.ProcessId
-        $null = Invoke-HkzButton $main '印刷'
+        if ($calc.ContainsKey('Print')) { $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $main $calc.Print }).Hwnd }
+        else { $null = Invoke-HkzButton $main '印刷' }
         # HomesKZ2 may first ask 「設計者情報が未設定です。設定を行いますか？」 (いいえ)
         # and tell that the program's certification number is not printed (OK).
         $select = Wait-HkzWindow -Title '印刷選択' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $script:ReportNotices -FailOnMessage
@@ -3670,6 +3726,12 @@ function Close-HkzProject {
                     throw (New-HkzError "HomesKZ2 asks: $($m.Text) Save the data first (Save-HkzProject), or give -DiscardChanges.")
                 }
                 if ($m.Text.StartsWith('ホームズ君 構造EXを終了します', [StringComparison]::Ordinal)) { $null = Invoke-HkzButton $w 'はい(&Y)'; continue }
+                # 「基礎の構造計算について、入力不備または注意事項があります。表示しますか？」
+                # also comes on closing from the screen of 耐震等級 (Ver.5.20): いいえ.
+                if (($m.Text -replace '\s+', '').Contains('入力不備または注意事項があります。表示しますか')) {
+                    $no = @(Get-HkzChild $m.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -in @('いいえ(&N)', 'いいえ') })
+                    if ($no.Count -gt 0) { $null = Invoke-HkzPress $no[0].Hwnd; Write-Verbose "$($m.Text) -> いいえ"; continue }
+                }
                 Close-HkzMessage $m
                 throw (New-HkzError "HomesKZ2 says: $($m.Text)")
             }
