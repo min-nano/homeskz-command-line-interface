@@ -626,6 +626,40 @@ Describe 'messages' {
         & $script:Module { Clear-HkzStaleMessage 1 }
         @($script:Pressed) | Should -Be @('7 OK')
     }
+
+    It 'throws an unexpected message while waiting, without waiting for the timeout (#12)' {
+        Mock -ModuleName HomesKZ Get-HkzTopWindow { }
+        Mock -ModuleName HomesKZ Get-HkzMessage { New-Message 12 '性能表示の判定画面が未確認です。' }
+        Mock -ModuleName HomesKZ Close-HkzMessage { [void]$script:Pressed.Add("$($Message.Hwnd) closed") }
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        { & $script:Module { Wait-HkzWindow -Title '印刷選択' -TimeoutSeconds 30 } } | Should -Throw '*HomesKZ2 says: 性能表示の判定画面が未確認です。*'
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 10
+        @($script:Pressed) | Should -Be @('12 closed')
+    }
+
+    It 'closes the window waited for when it comes after the message was closed (#12)' {
+        $script:Closed = [System.Collections.ArrayList]::new()
+        Mock -ModuleName HomesKZ Get-HkzTopWindow { if ($script:Pressed.Count -gt 0) { [pscustomobject]@{ Hwnd = [IntPtr]30; Title = '印刷選択'; ProcessId = 1 } } }
+        Mock -ModuleName HomesKZ Get-HkzMessage { if ($script:Pressed.Count -eq 0) { New-Message 13 '認定番号は表記されません。' } }
+        Mock -ModuleName HomesKZ Close-HkzMessage { [void]$script:Pressed.Add("$($Message.Hwnd) closed") }
+        Mock -ModuleName HomesKZ Close-HkzWindow { [void]$script:Closed.Add($Window.Title) }
+        { & $script:Module { Wait-HkzWindow -Title '印刷選択' -TimeoutSeconds 30 } } | Should -Throw '*認定番号は表記されません。*'
+        @($script:Closed) | Should -Be @('印刷選択')
+    }
+
+    It 'leaves a message to the timeout with -AllowMessage' {
+        Mock -ModuleName HomesKZ Get-HkzTopWindow { }
+        Mock -ModuleName HomesKZ Get-HkzMessage { New-Message 14 '許容応力度計算が未計算です。' }
+        { & $script:Module { Wait-HkzWindow -Title '印刷選択' -TimeoutSeconds 3 -AllowMessage } } | Should -Throw '*no HomesKZ2 window with title*'
+        @($script:Pressed).Count | Should -Be 0
+    }
+
+    It 'throws when the start screen finds no license (#13)' {
+        Mock -ModuleName HomesKZ Get-HkzChild { [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.STATIC.app.0'; Enabled = $true; Text = "選択可能なライセンスが`r`n見つかりませんでした。" } }
+        { & $script:Module { Test-HkzLicense ([pscustomobject]@{ Hwnd = [IntPtr]15; Title = 'ホームズ君「構造EX」 へようこそ' }) } } | Should -Throw '*found no license*'
+        Mock -ModuleName HomesKZ Get-HkzChild { [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.STATIC.app.0'; Enabled = $true; Text = 'Ver.5.20' } }
+        { & $script:Module { Test-HkzLicense ([pscustomobject]@{ Hwnd = [IntPtr]15; Title = 'ホームズ君「構造EX」 へようこそ' }) } } | Should -Not -Throw
+    }
 }
 
 # The Win32 helpers on a WinForms form of the test (the same kind of windows as

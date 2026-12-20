@@ -115,13 +115,17 @@ function Test-HkzTextHas([string]$Text, [string]$Key) { return ($Text -replace '
 # Waits until a HomesKZ2 window appears whose title contains $Title and, if
 # given, that shows a label starting with $Label (a message box puts its whole
 # message in one label). Returns the window; throws after the timeout, naming
-# the windows shown then. With -FailOnMessage, a message box of HomesKZ2
-# (Get-HkzMessage) that is not one of $Answer or $Decline and stays for 2 s is
-# closed (Close-HkzMessage) and thrown at once: left open, the next command's
-# press can make HomesKZ2 fail (「既にモーダルに表示されているフォームは…」).
-function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$TimeoutSeconds = 60, [string[]]$StopOn = @(), [hashtable]$Answer = @{}, [hashtable]$Decline = @{}, [switch]$FailOnMessage) {
+# the windows shown then. A message box of HomesKZ2 (Get-HkzMessage) that is
+# not one of $Answer or $Decline and stays for 2 s is closed (Close-HkzMessage)
+# and thrown at once (#12), unless -AllowMessage: left open, it blocks the
+# window waited for until the time is up, and the next command's press can
+# make HomesKZ2 fail (「既にモーダルに表示されているフォームは…」). A message
+# closed with OK may let HomesKZ2 go on to the window waited for after all:
+# with $Title, one that comes within 3 s is closed too (WM_CLOSE, as its close
+# box), so that it is not left for the next command.
+function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$TimeoutSeconds = 60, [string[]]$StopOn = @(), [hashtable]$Answer = @{}, [hashtable]$Decline = @{}, [switch]$AllowMessage) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-    $seen = @{}   # message window -> turns seen in a row (-FailOnMessage)
+    $seen = @{}   # message window -> turns seen in a row (unless -AllowMessage)
     # The texts answered by $Answer, one per window, for the caller.
     $script:WaitAnswered = @()
     $answeredBy = @{}
@@ -172,7 +176,7 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
                 }
             }
         }
-        if ($FailOnMessage) {
+        if (-not $AllowMessage) {
             $now = @{}
             foreach ($m in @(Get-HkzMessage $ProcessId)) {
                 $flat = $m.Text -replace '\s+', ' '
@@ -186,6 +190,7 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
                 $now[$key] = 1 + $(if ($seen.ContainsKey($key)) { $seen[$key] } else { 0 })
                 if ($now[$key] -ge 4) {   # 4 turns of 0.5 s: its text is whole
                     Close-HkzMessage $m
+                    if ($Title) { Close-HkzLateWindow $Title $ProcessId }
                     throw (New-HkzError "HomesKZ2 says: $($m.Text)")
                 }
             }
@@ -204,6 +209,24 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
             if ($first.Count -gt 0) { "'{0}' ({1})" -f $_.Title, ($first[0] -replace '\s+', ' ').Trim() } else { "'{0}'" -f $_.Title }
         })
     throw (New-HkzError ("no HomesKZ2 window with {0} within {1} s; shown: {2}" -f ($what -join ' and '), $TimeoutSeconds, ($shown -join ', ')))
+}
+
+# Closes (WM_CLOSE, as its close box) a window whose title contains $Title that
+# comes within 3 s, after Wait-HkzWindow closed a message that blocked it. Best
+# effort: never throws, so that the caller throws the message's text.
+function Close-HkzLateWindow([string]$Title, [int]$ProcessId) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(3)
+    do {
+        $late = @(Get-HkzTopWindow -Title $Title -ProcessId $ProcessId)
+        if ($late.Count -gt 0) {
+            foreach ($w in $late) {
+                Write-Verbose "closing '$($w.Title)', which came after the message"
+                try { Close-HkzWindow $w } catch { Write-Verbose "could not close '$($w.Title)': $_" }
+            }
+            return
+        }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $deadline)
 }
 
 # What a window shows: its labels, buttons and status bar.
@@ -1768,6 +1791,17 @@ function Select-HkzStorey($Main, [int]$Storey) {
 $script:LockName = 'Local\HomesKZ.Module.Operation'
 
 # Takes the lock or throws. Returns the mutex for Exit-HkzLock.
+# The text of the start screen when no license is found (docs/tools.md, #13).
+$script:NoLicenseText = '選択可能なライセンスが見つかりませんでした'
+
+# Throws when the start screen $Welcome says that no license is found.
+function Test-HkzLicense($Welcome) {
+    $text = (@(Get-HkzChild $Welcome.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ') -replace '\s+', ' '
+    if (Test-HkzTextHas $text $script:NoLicenseText) {
+        throw (New-HkzError "HomesKZ2 found no license ('$($text.Trim())'): attach the USB key or make the network key reachable, close HomesKZ2, then run the command again")
+    }
+}
+
 function Enter-HkzLock {
     $m = New-Object System.Threading.Mutex($false, $script:LockName)
     $taken = $false
@@ -1842,10 +1876,14 @@ function Open-HkzProject {
         # After HomesKZ2 ended abnormally, it first asks whether to restore the
         # data it kept (「…このデータを復元しますか？」): not answered here (#12).
         $welcome = Wait-HkzWindow -Title 'ようこそ' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds -StopOn @('復元しますか')
+        # Without a license (USB key or network key), the start screen shows
+        # 「選択可能なライセンスが見つかりませんでした。」 and does not go on
+        # (docs/tools.md, Ver.5.16A): thrown at once (#13; not seen since this check).
+        Test-HkzLicense $welcome
         $null = Invoke-HkzButtonAt $welcome -PanelWidth 974 -PanelHeight 83 -Width 190
         Write-Verbose 'pressed ［起動］'
 
-        $done = Wait-HkzWindow -Label 'データを開きました。' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds -StopOn @('復元しますか')
+        $done = Wait-HkzWindow -Label 'データを開きました。' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds -StopOn @('復元しますか', $script:NoLicenseText)
         $null = Invoke-HkzButton $done 'OK'
         Write-Verbose 'closed 「データを開きました。」'
         # Data of Ver.5.10x or older: the notice of グレー本2025年版 comes about 0.1 s
@@ -2489,7 +2527,7 @@ function Export-HkzReport {
         else { $null = Invoke-HkzButton $main '印刷' }
         # HomesKZ2 may first ask 「設計者情報が未設定です。設定を行いますか？」 (いいえ)
         # and tell that the program's certification number is not printed (OK).
-        $select = Wait-HkzWindow -Title '印刷選択' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $script:ReportNotices -FailOnMessage
+        $select = Wait-HkzWindow -Title '印刷選択' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $script:ReportNotices
         # The paper settings (#8): group, part, value, name for the errors.
         $paper = @(
             @{ Group = '平面図の用紙設定'; Part = 'Layout'; Value = $PlanLayout; What = '平面図の用紙設定' }
@@ -2591,7 +2629,7 @@ function Export-HkzPermitReport {
         $print = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -and $_.Text.Trim() -ceq '印刷・PDF' -and $_.Rect[1] -gt $top -and $_.Rect[1] -lt $bottom } | Sort-Object { $_.Rect[1] })
         if ($print.Count -eq 0) { throw (New-HkzError "no button '印刷・PDF' under '▼計算書' in '$($main.Title)'") }
         $null = Invoke-HkzPress $print[0].Hwnd
-        $dialog = Wait-HkzWindow -Title '計算書  印刷・PDF' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $answer -Decline $decline -FailOnMessage
+        $dialog = Wait-HkzWindow -Title '計算書  印刷・PDF' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $answer -Decline $decline
         $close = { try { $null = Invoke-HkzButton $dialog '閉じる' } catch { Write-Verbose "could not close: $_" } }
 
         # The reports: the check boxes (MSAA role 44) but the option 「印刷時刻を表示しない」.
@@ -2827,7 +2865,7 @@ function Set-HkzClearHeight {
     $open = {
         $main = Enter-HkzMenuScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
         $null = Invoke-HkzButtonAt $main -Width 94 -Height 50 -Offset 17, 81
-        Wait-HkzWindow -Title '建物概要 -' -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds -FailOnMessage
+        Wait-HkzWindow -Title '建物概要 -' -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds
     }
     $field = { param($d, $label) Get-HkzEditBelow $d (Get-HkzLabelLoose $d $label) }
     $lock = Enter-HkzLock
@@ -3551,7 +3589,7 @@ function Export-HkzBeamReport {
             $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $menu '梁せい計算条件・計算結果一覧表' }).Hwnd
             # 「性能表示の壁の配置の判定画面が未確認のため、計算書にはプログラム認定番号は
             # 表記されません。…」 (Ver.5.20): OK, as the other reports.
-            $preview = Wait-HkzWindow -Title '印刷プレビュー' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $script:ReportNotices -FailOnMessage
+            $preview = Wait-HkzWindow -Title '印刷プレビュー' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $script:ReportNotices
             try {
                 $null = Find-HkzRetry { if (-not [HomesKZ.Native]::InvokeNamed($preview.Hwnd, 'Print', $script:ActionWaitMs)) { throw (New-HkzError "no button 'Print' in '$($preview.Title)'") } }
                 $print = Wait-HkzExactWindow '印刷' $procId $TimeoutSeconds
@@ -4077,7 +4115,7 @@ function Save-HkzProject {
                 $browse = $null
                 try {
                     $null = Invoke-HkzButton $dialog 'フォルダ選択'
-                    $browse = Wait-HkzWindow -Title 'フォルダーの参照' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -FailOnMessage
+                    $browse = Wait-HkzWindow -Title 'フォルダーの参照' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
                     $trees = @(Get-HkzChild $browse.Hwnd | Where-Object { $_.Visible -and $_.Class -ceq 'SysTreeView32' })
                     if ($trees.Count -ne 1) { throw (New-HkzError "expected 1 folder tree in '$($browse.Title)', found $($trees.Count)") }
                     Select-HkzFolderInTree $trees[0].Hwnd $dir
@@ -4212,11 +4250,12 @@ function Export-HkzIfc {
         $answer = if ($AllowUncalculated) { $question } else { @{} }
         $decline = if ($AllowUncalculated) { @{} } else { $question }
         try {
-            $save = Wait-HkzWindow -Title 'IFCファイルの保存' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $answer -Decline $decline -FailOnMessage
+            $save = Wait-HkzWindow -Title 'IFCファイルの保存' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $answer -Decline $decline
         } catch {
             $err = $_
-            # A message closed with OK (-FailOnMessage) may let HomesKZ2 go on to
-            # the save dialog after all: cancel it if it comes within 3 s.
+            # A message closed with OK may let HomesKZ2 go on to the save dialog
+            # after all: cancel it if it comes within 3 s (Wait-HkzWindow closes
+            # one that comes in its 3 s; this is for one that comes later still).
             $late = @(Get-HkzTopWindow -Title 'IFCファイルの保存' -ProcessId $procId)
             for ($i = 0; $i -lt 6 -and $late.Count -eq 0; $i++) { Start-Sleep -Milliseconds 500; $late = @(Get-HkzTopWindow -Title 'IFCファイルの保存' -ProcessId $procId) }
             foreach ($w in $late) { try { $null = Invoke-HkzButton $w 'キャンセル' } catch { Write-Verbose "could not cancel '$($w.Title)': $_" } }
