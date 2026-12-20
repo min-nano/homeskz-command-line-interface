@@ -1792,6 +1792,23 @@ function Select-HkzStorey($Main, [int]$Storey) {
 $script:LockName = 'Local\HomesKZ.Module.Operation'
 
 # Takes the lock or throws. Returns the mutex for Exit-HkzLock.
+# The file versions of HomesKZ2.exe whose drawn tables (the entity table of
+# 「IFC読込設定」) were checked on a real machine: Ver.5.16A and Ver.5.20 (#5).
+$script:CheckedVersions = @('5.1.6.1', '5.2.0.0')
+
+# Warns when HomesKZ2 (process $ProcessId) is of a version whose drawn tables
+# were not checked: their columns are found at fixed places (Set-HkzTableChoice
+# stops when the opened box is not in the last column, but cannot tell why).
+# Says nothing when the version cannot be read.
+function Test-HkzTableVersion([int]$ProcessId) {
+    try { $path = (Get-Process -Id $ProcessId -ErrorAction Stop).Path } catch { $path = $null }
+    if (-not $path) { Write-Verbose "the version of HomesKZ2 (process $ProcessId) could not be read"; return }
+    $version = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileVersion
+    if ($version -and $script:CheckedVersions -notcontains $version.Trim()) {
+        Write-Warning "HomesKZ2 $version was not checked with this module (checked: $($script:CheckedVersions -join ', ')); the columns of its tables may be elsewhere (#5)"
+    }
+}
+
 # The text of the start screen when no license is found (docs/tools.md, #13).
 $script:NoLicenseText = '選択可能なライセンスが見つかりませんでした'
 
@@ -2044,6 +2061,7 @@ function Import-HkzIfc {
         }
         $wrong = @($heights | Where-Object { (& $shown $_) -cne $want[$_] })
         if ($wrong.Count -gt 0) { throw (New-HkzError ('the heights did not keep their storeys: {0}' -f (($wrong | ForEach-Object { "$_ = '$(& $shown $_)' (not '$($want[$_])')" }) -join ', '))) }
+        Test-HkzTableVersion $procId
         $grids = Set-HkzTableChoice $set 'エンティティごとの読込先設定' '通り芯' -MaxRows $placements
         if ($grids -lt 1) { throw (New-HkzError 'no IfcGrid row in the entity table') }
         Write-Verbose "IfcGrid rows set to 通り芯: $grids"
