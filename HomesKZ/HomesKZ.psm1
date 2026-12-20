@@ -816,7 +816,7 @@ $script:Calculations['性能表示接合部'] = @{ Name = '住宅性能表示 �
 function Get-HkzMainTab($W) {
     foreach ($t in @(Get-HkzChild $W.Hwnd | Where-Object { $_.Visible -and $_.Class -like '*SysTabControl32*' })) {
         $labels = @([HomesKZ.Native]::TabLabels($t.Hwnd))
-        if ($labels -ccontains '建築基準法' -and $labels -ccontains '住宅性能表示') {
+        if ($labels -ccontains '建築基準法') {
             $cur = [HomesKZ.Native]::TabCur($t.Hwnd)
             if ($cur -ge 0 -and $cur -lt $labels.Count) { return $labels[$cur] }
             return $null
@@ -848,7 +848,8 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
     # The tab that the screen is on (Set-StrictMode: optional): screens of the
     # two tabs can have the same buttons (docs/survey-results.md 37).
     $tabName = if ($Calc.ContainsKey('Tab')) { $Calc.Tab } else { $null }
-    $onTab = { param($w) (-not $tabName) -or ((Get-HkzMainTab $w) -ceq $tabName) }
+    # No such tabs (unknown): told by the buttons alone, as before.
+    $onTab = { param($w) if (-not $tabName) { return $true }; $cur = Get-HkzMainTab $w; ($null -eq $cur) -or ($cur -ceq $tabName) }
     $isScreen = {
         param($w)
         if (-not (& $onTab $w)) { return $false }
