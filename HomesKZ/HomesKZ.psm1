@@ -122,8 +122,9 @@ function Test-HkzTextHas([string]$Text, [string]$Key) { return ($Text -replace '
 # make HomesKZ2 fail (「既にモーダルに表示されているフォームは…」). A message
 # closed with OK may let HomesKZ2 go on to the window waited for after all:
 # with $Title, one that comes within 3 s is closed too (WM_CLOSE, as its close
-# box), so that it is not left for the next command.
-function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$TimeoutSeconds = 60, [string[]]$StopOn = @(), [hashtable]$Answer = @{}, [hashtable]$Decline = @{}, [switch]$AllowMessage) {
+# box), so that it is not left for the next command; -LeaveLate leaves it (the
+# start screen, whose close box can end HomesKZ2).
+function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$TimeoutSeconds = 60, [string[]]$StopOn = @(), [hashtable]$Answer = @{}, [hashtable]$Decline = @{}, [switch]$AllowMessage, [switch]$LeaveLate) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $seen = @{}   # message window -> turns seen in a row (unless -AllowMessage)
     # The texts answered by $Answer, one per window, for the caller.
@@ -190,7 +191,7 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
                 $now[$key] = 1 + $(if ($seen.ContainsKey($key)) { $seen[$key] } else { 0 })
                 if ($now[$key] -ge 4) {   # 4 turns of 0.5 s: its text is whole
                     Close-HkzMessage $m
-                    if ($Title) { Close-HkzLateWindow $Title $ProcessId }
+                    if ($Title -and -not $LeaveLate) { Close-HkzLateWindow $Title $ProcessId }
                     throw (New-HkzError "HomesKZ2 says: $($m.Text)")
                 }
             }
@@ -1875,7 +1876,7 @@ function Open-HkzProject {
         # The start screen: ［起動］ is an image button without text (docs/tools.md).
         # After HomesKZ2 ended abnormally, it first asks whether to restore the
         # data it kept (「…このデータを復元しますか？」): not answered here (#12).
-        $welcome = Wait-HkzWindow -Title 'ようこそ' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds -StopOn @('復元しますか')
+        $welcome = Wait-HkzWindow -Title 'ようこそ' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds -StopOn @('復元しますか') -LeaveLate
         # Without a license (USB key or network key), the start screen shows
         # 「選択可能なライセンスが見つかりませんでした。」 and does not go on
         # (docs/tools.md, Ver.5.16A): thrown at once (#13; not seen since this
