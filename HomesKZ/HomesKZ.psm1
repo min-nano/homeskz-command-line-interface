@@ -182,8 +182,10 @@ function Wait-HkzWindow([string]$Title, [string]$Label, [int]$ProcessId, [int]$T
             foreach ($m in @(Get-HkzMessage $ProcessId)) {
                 $flat = $m.Text -replace '\s+', ' '
                 $buttons = @(Get-HkzChild $m.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
-                # Not one that can be closed (a notice without buttons, such as one of progress).
-                if (@($buttons | Where-Object { @('OK', 'キャンセル', 'いいえ(&N)', 'いいえ') -ccontains $_ }).Count -eq 0) { continue }
+                # Not one that can be closed (a notice without buttons, such as one
+                # of progress), nor one with ［キャンセル］ alone (a box of progress
+                # that stops HomesKZ2's work: not a question, left to the time).
+                if (@($buttons | Where-Object { @('OK', 'いいえ(&N)', 'いいえ') -ccontains $_ }).Count -eq 0) { continue }
                 # One that the loop above answers (its button is there).
                 $all = $Answer.Clone(); foreach ($k in $Decline.Keys) { $all[$k] = $Decline[$k] }
                 if (@($all.Keys | Where-Object { (Test-HkzTextHas $flat $_) -and $buttons -ccontains $all[$_] }).Count -gt 0) { continue }
@@ -815,7 +817,8 @@ $script:Calculations['性能表示接合部'] = @{ Name = '住宅性能表示 �
 # or no such tabs).
 function Get-HkzMainTab($W) {
     foreach ($t in @(Get-HkzChild $W.Hwnd | Where-Object { $_.Visible -and $_.Class -like '*SysTabControl32*' })) {
-        $labels = @([HomesKZ.Native]::TabLabels($t.Hwnd))
+        # Not readable while the screen is rebuilt (the tabs are destroyed): $null.
+        try { $labels = @([HomesKZ.Native]::TabLabels($t.Hwnd)) } catch { Write-Verbose "cannot read the tabs: $_"; return $null }
         if ($labels -ccontains '建築基準法') {
             $cur = [HomesKZ.Native]::TabCur($t.Hwnd)
             if ($cur -ge 0 -and $cur -lt $labels.Count) { return $labels[$cur] }
