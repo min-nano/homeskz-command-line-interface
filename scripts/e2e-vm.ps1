@@ -13,6 +13,7 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
       Get-HkzBeam again (the same)
    2. Set-HkzClearHeight -Storey1 2800, Invoke-HkzCalc, Export-HkzReport (壁量計算) into -OutDir
    3. Invoke-HkzCalc, Export-HkzReport -Calculation 偏心率, 四分割法 and both, then 柱小径
+      (with -PaperAuto, also -PlanScale 1/100 and then 自動)
       Export-HkzPermitReport: as it is, Set-HkzDesignerInfo, then with -Include (3 reports) into a
       Japanese file name (full-width space and brackets, #28)
       Invoke-HkzBeamCalc, Export-HkzBeamReport (計算結果一覧表, then 計算書: about 5 min)
@@ -48,7 +49,10 @@ param(
     # A bearing wall of the project: 'storey,gridX,gridY[,face]' such as '1,41.5,28,上' (face for a board).
     [string]$Wall,
     # A beam of the project: 'plan,gridX,gridY' such as '2階床,41.5,28' (plan 2階小屋, 2階床 or 1階床).
-    [string]$Beam
+    [string]$Beam,
+    # The paper of 柱小径 (#8): -PlanScale 1/100, then 自動. HomesKZ2 keeps the paper
+    # of a PDF for every project (C:\HomesKZ\Def2): only when the plan scale is 自動 there.
+    [switch]$PaperAuto
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -119,6 +123,11 @@ if ($opened) {
     $null = Invoke-Step 'Export-HkzReport 偏心率・四分割法' { Invoke-HkzCalc -Calculation 偏心率・四分割法; Export-HkzReport -Calculation 偏心率・四分割法 -Path (Join-Path $OutDir 'wall-layout.pdf') -Force }
     $null = Invoke-Step 'Invoke-HkzCalc 柱小径' { Invoke-HkzCalc -Calculation 柱小径 }
     $null = Invoke-Step 'Export-HkzReport 柱小径' { Export-HkzReport -Calculation 柱小径 -Path (Join-Path $OutDir 'column.pdf') -Force }
+    if ($PaperAuto) {
+        # Paper (#8): HomesKZ2 keeps what a PDF was written with, so 自動 (as it was) is given back after.
+        $null = Invoke-Step 'Export-HkzReport -PlanScale 1/100' { Export-HkzReport -Calculation 柱小径 -PlanScale 1/100 -Path (Join-Path $OutDir 'column-100.pdf') -Force }
+        $null = Invoke-Step 'Export-HkzReport -PlanScale 自動' { Export-HkzReport -Calculation 柱小径 -PlanScale 自動 -Path (Join-Path $OutDir 'column-auto.pdf') -Force }
+    }
     $null = Invoke-Step 'Invoke-HkzCalc 接合部' { Invoke-HkzCalc -Calculation 接合部 }
     $null = Invoke-Step 'Export-HkzReport 接合部' { Export-HkzReport -Calculation 接合部 -Path (Join-Path $OutDir 'joint.pdf') -Force }
     # 耐震等級 before 梁せい・許容応力度計算: after them its report stops on the input of

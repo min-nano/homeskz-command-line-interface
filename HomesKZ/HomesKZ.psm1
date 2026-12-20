@@ -2338,6 +2338,72 @@ function Test-HkzPdfFile([string]$Path) {
     return $bytes.Length
 }
 
+# The combo boxes of the group $Group (「平面図の用紙設定」, 「立面図の用紙設定」)
+# of a 「印刷選択」 $Window: those from the top of its heading down to the next
+# heading of a group (or 80 px), told apart by their items: Size (A4, A3),
+# Scale (自動, 1/…), Layout (用紙　縦 …). $null if there is no such group
+# (docs/survey-results.md 28).
+function Get-HkzPaperComboSet($Window, [string]$Group) {
+    $kids = @(Get-HkzChild $Window.Hwnd)
+    $g = @($kids | Where-Object { $_.Visible -and $_.Text -and $_.Text.Trim() -ceq $Group })
+    if ($g.Count -eq 0) { return $null }
+    if ($g.Count -gt 1) { throw (New-HkzError "more than one heading '$Group' in '$($Window.Title)'") }
+    $h = $g[0]
+    $top = $h.Rect[1]
+    # A group box (class BUTTON) bounds its own; a label: down to the next heading (or 80 px).
+    $isBox = $h.Class -like '*BUTTON*' -and $h.Rect[3] -gt 30
+    $bottom = if ($isBox) { $top + $h.Rect[3] } else { $top + [Math]::Max($h.Rect[3], 80) }
+    $left = $h.Rect[0] - 20
+    $right = if ($isBox) { $h.Rect[0] + $h.Rect[2] } else { [int]::MaxValue }
+    $others = @($kids | Where-Object { $_.Visible -and $_.Text -and $_.Hwnd -ne $h.Hwnd -and $_.Text.Trim() -match '^\S+の用紙設定$' })
+    # First the column: a heading right of this one (at any height) bounds it.
+    foreach ($other in $others) { if ($other.Rect[0] -ge $h.Rect[0] + $h.Rect[2]) { $right = [Math]::Min($right, $other.Rect[0]) } }
+    # Then the next heading below in the same column.
+    foreach ($other in $others) { if ($other.Rect[1] -gt $top + 4 -and $other.Rect[0] -lt $right -and $other.Rect[0] + $other.Rect[2] -gt $left) { $bottom = [Math]::Min($bottom, $other.Rect[1]) } }
+    $r = @{}
+    $dup = @()
+    foreach ($c in @($kids | Where-Object { $_.Visible -and $_.Class -like '*COMBOBOX*' -and $_.Rect[1] -ge $top -and $_.Rect[1] -lt $bottom -and $_.Rect[0] -ge $left -and $_.Rect[0] -lt $right })) {
+        $items = @([HomesKZ.Native]::ComboItems($c.Hwnd))
+        $part = if ($items -ccontains 'A4') { 'Size' } elseif ($items -ccontains '自動') { 'Scale' } elseif (@($items | Where-Object { $_ -like '用紙*' }).Count -gt 0) { 'Layout' } else { $null }
+        if (-not $part) { continue }
+        if ($r.ContainsKey($part)) { $dup += $part } else { $r[$part] = $c.Hwnd }
+    }
+    # Two of one part: which belongs to the group cannot be told (thrown by the caller for a part it sets).
+    $r.Duplicate = @($dup | Select-Object -Unique)
+    return $r
+}
+
+# Chooses the item $Want of the combo box $Combo, white space ignored (for the
+# layout, also without the 「用紙」 in front: 横階別 is 「用紙　横　階別」), and
+# checks it is chosen. An item it does not have is an ArgumentException that
+# lists the items.
+function Set-HkzComboItem([IntPtr]$Combo, [string]$Want, [string]$What) {
+    $items = @([HomesKZ.Native]::ComboItems($Combo))
+    $flat = { param($t) $t -replace '\s', '' }
+    $w = & $flat $Want
+    $i = -1
+    for ($k = 0; $k -lt $items.Count; $k++) {
+        $t = & $flat $items[$k]
+        if ($t -ceq $w -or $t -ceq ('用紙' + $w)) { $i = $k; break }
+    }
+    if ($i -lt 0) { throw (New-Object System.ArgumentException ("No {0} '{1}'. The items are: {2}" -f $What, $Want, ($items -join ', '))) }
+    if ([HomesKZ.Native]::ComboCur($Combo) -ne $i) {
+        if (-not [HomesKZ.Native]::IsWindowEnabled($Combo)) { throw (New-Object System.ArgumentException "$What cannot be chosen now (HomesKZ2 has turned it off)") }
+        if (-not [HomesKZ.Native]::ComboSelectWithin($Combo, $i, $script:ActionWaitMs * 2)) {
+            # A message of HomesKZ2 holds it up: closed, and its text thrown.
+            $m = @(Get-HkzMessage ([int][HomesKZ.Native]::Pid($Combo)))
+            if ($m.Count -gt 0) { Close-HkzMessage $m[0]; throw (New-HkzError "choosing $What '$Want': HomesKZ2 says: $($m[0].Text)") }
+            throw (New-HkzError "choosing $What '$Want' did not finish")
+        }
+        Start-Sleep -Milliseconds 200
+        # A message HomesKZ2 showed for the choice: closed, and its text thrown.
+        $m = @(Get-HkzMessage ([int][HomesKZ.Native]::Pid($Combo)))
+        if ($m.Count -gt 0) { Close-HkzMessage $m[0]; throw (New-HkzError "choosing $What '$Want': HomesKZ2 says: $($m[0].Text)") }
+        if ([HomesKZ.Native]::ComboCur($Combo) -ne $i) { throw (New-HkzError "$What '$Want' is not chosen") }
+    }
+    Write-Verbose "$What`: $($items[$i])"
+}
+
 <#
 .SYNOPSIS
 Writes the report (帳票) of 建築基準法 壁量計算, 壁の配置, 柱の小径 or 接合部, or
@@ -2360,6 +2426,25 @@ The absolute path of the .pdf file to write. Its folder must exist.
 接合部 (柱頭柱脚金物算定表 and the rest, N値計算); 耐震等級 (耐震等級・耐風等級
 計算書 of 住宅性能表示; showing its screen resets the result of 許容応力度計算).
 
+.PARAMETER PlanLayout
+「平面図の用紙設定」 of 「印刷選択」: 縦, 横, 縦階別 or 横階別 (「用紙　縦」 …,
+「用紙　横　階別」). The paper settings are left as they are when not given.
+HomesKZ2 keeps the settings of a PDF it wrote as its own (C:\HomesKZ\Def2,
+for every project), so they stay for the next report too (Ver.5.20).
+
+.PARAMETER PlanPaperSize
+The paper of the plans: A4 or A3.
+
+.PARAMETER PlanScale
+The scale of the plans: 自動 or 1/n (such as 1/100; the items of HomesKZ2,
+1/30 to 1/500).
+
+.PARAMETER ElevationLayout
+「立面図の用紙設定」: 縦 or 横.
+
+.PARAMETER ElevationPaperSize
+The paper of the elevations: A4 or A3.
+
 .PARAMETER Force
 Replace the file if it exists (it is deleted first). Without it, an existing file is an error.
 
@@ -2377,6 +2462,16 @@ function Export-HkzReport {
         [string]$Path,
         [ValidateSet('壁量計算', '偏心率', '四分割法', '偏心率・四分割法', '柱小径', '接合部', '耐震等級')]
         [string]$Calculation = '壁量計算',
+        [ValidateSet('縦', '横', '縦階別', '横階別')]
+        [string]$PlanLayout,
+        [ValidateSet('A4', 'A3')]
+        [string]$PlanPaperSize,
+        [ValidatePattern('^(自動|1/[0-9]+)$')]
+        [string]$PlanScale,
+        [ValidateSet('縦', '横')]
+        [string]$ElevationLayout,
+        [ValidateSet('A4', 'A3')]
+        [string]$ElevationPaperSize,
         [switch]$Force,
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
@@ -2395,6 +2490,27 @@ function Export-HkzReport {
         # HomesKZ2 may first ask 「設計者情報が未設定です。設定を行いますか？」 (いいえ)
         # and tell that the program's certification number is not printed (OK).
         $select = Wait-HkzWindow -Title '印刷選択' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds -Answer $script:ReportNotices -FailOnMessage
+        # The paper settings (#8): group, part, value, name for the errors.
+        $paper = @(
+            @{ Group = '平面図の用紙設定'; Part = 'Layout'; Value = $PlanLayout; What = '平面図の用紙設定' }
+            @{ Group = '平面図の用紙設定'; Part = 'Size'; Value = $PlanPaperSize; What = '平面図の用紙サイズ' }
+            @{ Group = '平面図の用紙設定'; Part = 'Scale'; Value = $PlanScale; What = '平面図の縮尺' }
+            @{ Group = '立面図の用紙設定'; Part = 'Layout'; Value = $ElevationLayout; What = '立面図の用紙設定' }
+            @{ Group = '立面図の用紙設定'; Part = 'Size'; Value = $ElevationPaperSize; What = '立面図の用紙サイズ' }
+        ) | Where-Object { $_.Value }
+        try {
+            foreach ($setting in $paper) {
+                $combos = Get-HkzPaperComboSet $select $setting.Group
+                if ($null -eq $combos) { throw (New-Object System.ArgumentException "The reports of $($calc.Name) have no '$($setting.Group)'.") }
+                if (-not $combos.ContainsKey($setting.Part)) { throw (New-HkzError "no combo box of $($setting.What) in '$($setting.Group)'") }
+                if ($combos.Duplicate -contains $setting.Part) { throw (New-HkzError "more than one combo box of $($setting.What) in '$($setting.Group)'") }
+                Set-HkzComboItem $combos[$setting.Part] $setting.Value $setting.What
+            }
+        } catch {
+            $err = $_
+            try { Close-HkzWindow $select } catch { Write-Verbose "could not close: $_" }
+            throw $err
+        }
         $null = Invoke-HkzButton $select 'PDF出力'
         Save-HkzPdf $Path $procId $TimeoutSeconds
     } finally { Exit-HkzLock $lock }
