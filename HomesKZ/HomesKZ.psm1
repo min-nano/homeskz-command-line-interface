@@ -817,10 +817,11 @@ $script:Calculations['性能表示接合部'] = @{ Name = '住宅性能表示 �
 # or no such tabs).
 function Get-HkzMainTab($W) {
     foreach ($t in @(Get-HkzChild $W.Hwnd | Where-Object { $_.Visible -and $_.Class -like '*SysTabControl32*' })) {
-        # Not readable while the screen is rebuilt (the tabs are destroyed): $null.
-        try { $labels = @([HomesKZ.Native]::TabLabels($t.Hwnd)) } catch { Write-Verbose "cannot read the tabs: $_"; return $null }
+        # Not readable while the screen is rebuilt (the tabs are destroyed) or
+        # while HomesKZ2 is busy (2 s at most): $null.
+        try { $labels = @([HomesKZ.Native]::TabLabels($t.Hwnd)); $cur = [HomesKZ.Native]::TabCur($t.Hwnd) }
+        catch { Write-Verbose "cannot read the tabs: $_"; return $null }
         if ($labels -ccontains '建築基準法') {
-            $cur = [HomesKZ.Native]::TabCur($t.Hwnd)
             if ($cur -ge 0 -and $cur -lt $labels.Count) { return $labels[$cur] }
             return $null
         }

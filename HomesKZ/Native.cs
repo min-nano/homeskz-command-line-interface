@@ -648,8 +648,15 @@ public static class Native {
 
     // --- SysTabControl32 (64-bit target) ---
     const uint TCM_GETITEMCOUNT = 0x1304, TCM_GETCURSEL = 0x130B, TCM_SETCURSEL = 0x130C, TCM_SETCURFOCUS = 0x1330, TCM_GETITEMW = 0x133C;
-    public static int TabCount(IntPtr tab) { return (int)SendMessage(tab, TCM_GETITEMCOUNT, IntPtr.Zero, IntPtr.Zero); }
-    public static int TabCur(IntPtr tab) { return (int)SendMessage(tab, TCM_GETCURSEL, IntPtr.Zero, IntPtr.Zero); }
+    // Reads of the tabs wait 2 s at most (a busy UI thread would block SendMessage): throws then.
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")] static extern IntPtr SendMessageTimeoutP(IntPtr h, uint m, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+    static IntPtr SendRead(IntPtr h, uint m, IntPtr w, IntPtr l) {
+        IntPtr r;
+        if (SendMessageTimeoutP(h, m, w, l, 0x0002, 2000, out r) == IntPtr.Zero) throw new Exception("the window did not answer within 2 s (message 0x" + m.ToString("x") + ")"); // SMTO_ABORTIFHUNG
+        return r;
+    }
+    public static int TabCount(IntPtr tab) { return (int)SendRead(tab, TCM_GETITEMCOUNT, IntPtr.Zero, IntPtr.Zero); }
+    public static int TabCur(IntPtr tab) { return (int)SendRead(tab, TCM_GETCURSEL, IntPtr.Zero, IntPtr.Zero); }
     // Memory in another process: fail rather than send it a bad pointer.
     static IntPtr Alloc(IntPtr hp, int size) {
         IntPtr mem = VirtualAllocEx(hp, IntPtr.Zero, (UIntPtr)size, 0x3000, 0x04);
@@ -679,7 +686,7 @@ public static class Native {
                 BitConverter.GetBytes(CCH).CopyTo(b, 24);                            // cchTextMax
                 Write(hp, mem, b);
                 Write(hp, mem + TEXTOFF, new byte[CCH * 2]);
-                SendMessage(tab, TCM_GETITEMW, (IntPtr)i, mem);
+                SendRead(tab, TCM_GETITEMW, (IntPtr)i, mem);
                 var t = new byte[CCH * 2]; Read(hp, mem + TEXTOFF, t);
                 var s = Encoding.Unicode.GetString(t); int z = s.IndexOf('\0'); res[i] = z >= 0 ? s.Substring(0, z) : s;
             }
