@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzGridLine', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Open-HkzProject', 'Remove-HkzBearingWall', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
+            Should -Be @('Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBearingWall', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
     }
 
     It 'has a valid manifest' {
@@ -135,6 +135,112 @@ Describe 'Save-HkzProject' {
     }
 }
 
+Describe 'input check of 許容応力度計算 (#21)' {
+    It 'reads the cell text <text>' -ForEach @(
+        @{ text = "68`r`n"; want = '68' }
+        @{ text = "耐力壁・準耐力壁等が入力されていません。`r`n"; want = '耐力壁・準耐力壁等が入力されていません。' }
+        @{ text = "`"火打構面の範囲が入力されていません。`r`n【柱・水平面】モードの「火打構面」ボタンから`"`r`n"; want = "火打構面の範囲が入力されていません。`r`n【柱・水平面】モードの「火打構面」ボタンから" }
+        @{ text = "`"a `"`"b`"`"`r`nc`"`r`n"; want = "a `"b`"`r`nc" }
+        @{ text = "`"A`" と `"B`" が一致しません`r`n"; want = '"A" と "B" が一致しません' }
+    ) {
+        & $script:Module { param($t) ConvertFrom-HkzCellText $t } $text | Should -BeExactly $want
+    }
+
+    It 'writes one line for each item' {
+        $items = @(
+            [pscustomobject]@{ Number = 1; Text = '耐力壁・準耐力壁等が入力されていません。'; Place = '1階X方向／1階Y方向' }
+            [pscustomobject]@{ Number = 5; Text = "火打構面の範囲が入力されていません。`r`n【柱・水平面】モード"; Place = '1階' }
+            [pscustomobject]@{ Number = 10; Text = '屋根勾配が一致しません。'; Place = '' }
+            [pscustomobject]@{ Number = 12; Text = '梁が不足しています。'; Place = "2階床/1階`n小屋梁伏図" }
+        )
+        & $script:Module { param($i) Format-HkzCheckItem $i } $items | Should -Be @(
+            '1 耐力壁・準耐力壁等が入力されていません。（1階X方向／1階Y方向）'
+            '5 火打構面の範囲が入力されていません。 【柱・水平面】モード（1階）'
+            '10 屋根勾配が一致しません。'
+            '12 梁が不足しています。（2階床/1階 小屋梁伏図）'
+        )
+    }
+
+    It 'takes the two tables, not the frame around one' {
+        $kids = @(
+            [pscustomobject]@{ Hwnd = [IntPtr]10; Parent = [IntPtr]1; Visible = $true; Rect = @(10, 40, 712, 160) }
+            [pscustomobject]@{ Hwnd = [IntPtr]11; Parent = [IntPtr]1; Visible = $true; Rect = @(0, 230, 734, 170) }
+            [pscustomobject]@{ Hwnd = [IntPtr]12; Parent = [IntPtr]11; Visible = $true; Rect = @(10, 250, 712, 100) }
+            [pscustomobject]@{ Hwnd = [IntPtr]13; Parent = [IntPtr]1; Visible = $true; Rect = @(10, 420, 80, 24) }
+        )
+        $g = @(& $script:Module { param($k) Select-HkzCheckGrid $k } $kids)
+        @($g | ForEach-Object { [int64]$_.Hwnd }) | Should -Be @(10, 12)
+    }
+
+    It 'takes the table of 【不備】 also when it shows only that there is none' {
+        $kids = @(
+            [pscustomobject]@{ Hwnd = [IntPtr]20; Parent = [IntPtr]1; Visible = $true; Rect = @(10, 40, 712, 52) }
+            [pscustomobject]@{ Hwnd = [IntPtr]21; Parent = [IntPtr]1; Visible = $true; Rect = @(0, 120, 734, 197) }
+            [pscustomobject]@{ Hwnd = [IntPtr]22; Parent = [IntPtr]21; Visible = $true; Rect = @(10, 140, 712, 127) }
+            [pscustomobject]@{ Hwnd = [IntPtr]23; Parent = [IntPtr]1; Visible = $true; Rect = @(10, 330, 476, 70) }
+        )
+        $g = @(& $script:Module { param($k) Select-HkzCheckGrid $k } $kids)
+        @($g | ForEach-Object { [int64]$_.Hwnd }) | Should -Be @(20, 22)
+    }
+
+    It 'reads no table when there is no item' {
+        $r = & $script:Module { Read-HkzCheckItemList ([pscustomobject]@{ Hwnd = [IntPtr]::Zero; Title = 'x' }) 0 0 }
+        @($r.Errors).Count | Should -Be 0
+        @($r.Cautions).Count | Should -Be 0
+    }
+
+    It 'puts text on the clipboard and reads it back' {
+        $saved = [HomesKZ.Native]::ClipboardText()
+        if ($null -eq $saved) { Set-ItResult -Inconclusive -Because 'the clipboard cannot be opened here'; return }
+        try {
+            [HomesKZ.Native]::SetClipboardText('柱頭柱脚 "x"') | Should -BeTrue
+            [HomesKZ.Native]::ClipboardText() | Should -BeExactly '柱頭柱脚 "x"'
+            [HomesKZ.Native]::SetClipboardText('') | Should -BeTrue
+            [HomesKZ.Native]::ClipboardText() | Should -BeExactly ''
+        } finally { $null = [HomesKZ.Native]::SetClipboardText($saved) }
+    }
+}
+
+Describe 'folder tree of Save-HkzProject' {
+    BeforeAll {
+        $script:Tree = @(
+            @{ Name = 'デスクトップ'; Depth = 0 }
+            @{ Name = 'PC'; Depth = 1 }
+            @{ Name = 'ローカル ディスク (C:)'; Depth = 2 }
+            @{ Name = 'HomesKZ'; Depth = 3 }
+            @{ Name = 'sub'; Depth = 4 }
+            @{ Name = 'hkz-work'; Depth = 3 }
+            @{ Name = 'sub'; Depth = 4 }
+            @{ Name = 'DVD (D:)'; Depth = 2 }
+            @{ Name = 'sub'; Depth = 3 }
+        ) | ForEach-Object { [pscustomobject]$_ }
+    }
+
+    It 'finds <names> at <index>' -ForEach @(
+        @{ names = @('ローカル ディスク (C:)'); index = 2 }
+        @{ names = @('ローカル ディスク (C:)', 'hkz-work', 'SUB'); index = 6 }
+        @{ names = @('ローカル ディスク (C:)', 'HomesKZ', 'sub'); index = 4 }
+        @{ names = @('ローカル ディスク (C:)', 'sub'); index = -1 }
+        @{ names = @('ローカル ディスク (C:)', 'hkz-work', 'none'); index = -1 }
+        @{ names = @('DVD (D:)', 'sub'); index = 8 }
+    ) {
+        & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $script:Tree $names | Should -Be $index
+    }
+
+    It 'is not found while the depth of an item is unknown, and takes a drive only at depth 2' {
+        $t = @(
+            @{ Name = 'x (C:)'; Depth = 1 }
+            @{ Name = 'PC'; Depth = 1 }
+            @{ Name = 'x (C:)'; Depth = 2 }
+            @{ Name = ''; Depth = -1 }
+            @{ Name = 'work'; Depth = 3 }
+        ) | ForEach-Object { [pscustomobject]$_ }
+        & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $t @('x (C:)', 'work') | Should -Be -1
+        $t[3].Depth = 3
+        & $script:Module { param($t, $n) Find-HkzFolderItem $t $n } $t @('x (C:)', 'work') | Should -Be 4
+    }
+}
+
 Describe 'Export-HkzPermitReport' {
     It 'rejects the path <path>' -ForEach @(
         @{ path = 'permit.pdf' }
@@ -214,6 +320,45 @@ Describe '梁せい計算 and 許容応力度計算' {
         { Export-HkzBeamReport -Path (Join-Path $TestDrive 'beam.pdf') -Report 計算結果一覧表 -All -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
     }
 
+    It 'does not choose the 検討方法 of 柱の小径 for the columns' {
+        & $script:Module { (Get-HkzColumnScreen).Radio } | Should -BeNullOrEmpty
+        & $script:Module { $script:Calculations['柱小径'].Radio } | Should -Not -BeNullOrEmpty
+    }
+
+    It 'does not replace a part of an earlier split 計算書 without -Force' {
+        $dir = Join-Path $TestDrive 'split1'
+        $null = New-Item -ItemType Directory -Path $dir
+        Set-Content -LiteralPath (Join-Path $dir 'beam_2.pdf') -Value 'x'
+        { Export-HkzBeamReport -Path (Join-Path $dir 'beam.pdf') -ProcessId 1 } | Should -Throw '*beam_2.pdf*-Force*'
+    }
+
+    It 'keeps the parts with -Force when HomesKZ2 cannot write a new one' {
+        $dir = Join-Path $TestDrive 'split2'
+        $null = New-Item -ItemType Directory -Path $dir
+        Set-Content -LiteralPath (Join-Path $dir 'beam_2.pdf') -Value 'x'
+        { Export-HkzBeamReport -Path (Join-Path $dir 'beam.pdf') -Force -ProcessId 1 } | Should -Throw '*no main window*'
+        Get-Content -LiteralPath (Join-Path $dir 'beam_2.pdf') | Should -Be 'x'
+    }
+
+    It 'ignores the parts for 計算結果一覧表' {
+        $dir = Join-Path $TestDrive 'split3'
+        $null = New-Item -ItemType Directory -Path $dir
+        Set-Content -LiteralPath (Join-Path $dir 'list_2.pdf') -Value 'x'
+        { Export-HkzBeamReport -Path (Join-Path $dir 'list.pdf') -Report 計算結果一覧表 -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'finds the parts of a split PDF in order' {
+        $dir = Join-Path $TestDrive 'split4'
+        $null = New-Item -ItemType Directory -Path $dir
+        foreach ($n in @('beam.pdf', 'beam_1.pdf', 'beam_2.pdf', 'beam_10.pdf', 'beam_3.PDF', 'beam_x.pdf', 'beam_2.txt', 'other_2.pdf', 'beam_2_2.pdf', 'beam_02.pdf')) { Set-Content -LiteralPath (Join-Path $dir $n) -Value 'x' }
+        $found = @(& $script:Module { param($p) Get-HkzSplitPdf $p } (Join-Path $dir 'beam.pdf'))
+        @($found | ForEach-Object { Split-Path $_ -Leaf }) | Should -Be @('beam_2.pdf', 'beam_3.PDF', 'beam_10.pdf')
+    }
+
+    It 'finds no parts of a single PDF' {
+        @(& $script:Module { param($p) Get-HkzSplitPdf $p } (Join-Path $TestDrive 'none.pdf')).Count | Should -Be 0
+    }
+
     It 'does not show the beam screen with a text button' {
         & $script:Module { $script:BeamScreen.Button } | Should -BeNullOrEmpty
     }
@@ -233,6 +378,10 @@ Describe 'Export-HkzIfc' {
         Set-Content -LiteralPath $ifc -Value 'x'
         { Export-HkzIfc -Path $ifc -ProcessId 1 } | Should -Throw '*-Force*'
         Get-Content -LiteralPath $ifc | Should -Be 'x'
+    }
+
+    It 'takes -AllowUncalculated and fails without a HomesKZ2 main window' {
+        { Export-HkzIfc -Path (Join-Path $TestDrive 'u.ifc') -AllowUncalculated -ProcessId 1 } | Should -Throw '*no main window*'
     }
 
     It 'keeps the file with -Force when HomesKZ2 cannot write a new one' {
@@ -316,6 +465,17 @@ Describe 'Open-HkzProject' {
         { Open-HkzProject -Path $script:Existing -Exe 'C:\no\such\HomesKZ2.exe' } | Should -Throw '*HomesKZ2.exe not found*'
     }
 
+    It 'tells why it cannot run outside a desktop: <why>' -ForEach @(
+        @{ why = 'not interactive'; interactive = $false; session = 1; like = '*not interactive*' }
+        @{ why = 'session 0'; interactive = $true; session = 0; like = '*session 0*' }
+    ) {
+        & $script:Module { param($i, $s) Test-HkzDesktop $i $s } $interactive $session | Should -BeLike $like
+    }
+
+    It 'runs on the desktop of a signed-in user' {
+        & $script:Module { Test-HkzDesktop $true 1 } | Should -BeNullOrEmpty
+    }
+
     It 'starts HomesKZ2 with exactly "<exe>" "<path>" and no trailing space' {
         $si = & $script:Module { New-HkzStartInfo 'C:\HomesKZ\HomesKZ2.exe' 'C:\work\a b.HK5' }
         $si.FileName | Should -Be 'C:\HomesKZ\HomesKZ2.exe'
@@ -353,6 +513,13 @@ Describe 'Import-HkzIfc' {
         $ifc = Join-Path $TestDrive 'a.ifc'
         Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
         { Import-HkzIfc -Path $ifc -Storeys $_ -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'takes -IntoCurrentPlan (#3)' {
+        $ifc = Join-Path $TestDrive 'a.ifc'
+        Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
+        { Import-HkzIfc -Path $ifc -IntoCurrentPlan -ProcessId 1 } | Should -Throw '*no main window*'
+        & $script:Module { $script:IfcIntoCurrent } | Should -Be '現在のデータの選択中のプランに読み込む'
     }
 }
 
@@ -397,6 +564,20 @@ Describe 'messages' {
         & $script:Module { Close-HkzMessage ([pscustomobject]@{ Hwnd = [IntPtr]100; Title = 'ホームズ君' }) }
         @($script:Pressed) | Should -Be @('100 OK')
         Should -Invoke -ModuleName HomesKZ Get-HkzMessage -Times 0 -Exactly
+    }
+
+    It 'takes a message box titled like the main window for a message, not for the main window' {
+        Mock -ModuleName HomesKZ Get-HkzTopWindow {
+            [pscustomobject]@{ Hwnd = [IntPtr]5; Title = 'ホームズ君「構造EX」 Ver5.20 - 物件'; ProcessId = 1 }
+            [pscustomobject]@{ Hwnd = [IntPtr]6; Title = 'ホームズ君「構造EX」 Ver5.20'; ProcessId = 1 }
+        }
+        Mock -ModuleName HomesKZ Test-HkzDialogClass { [int]$Hwnd -eq 6 }
+        Mock -ModuleName HomesKZ Get-HkzChild {
+            [pscustomobject]@{ Visible = $true; Class = 'Static'; Enabled = $true; Text = '条件が未設定です。' }
+            [pscustomobject]@{ Visible = $true; Class = 'Button'; Enabled = $true; Text = 'OK' }
+        }
+        [int](& $script:Module { Get-HkzMainWindow }).Hwnd | Should -Be 5
+        @(& $script:Module { Get-HkzMessage 1 } | ForEach-Object { [int]$_.Hwnd }) | Should -Be @(6)
     }
 
     It 'closes and leaves out 一括印刷を完了しました left from before, unless asked for it' {
@@ -495,6 +676,42 @@ Describe 'Native' {
         [HomesKZ.Native]::SendChars($script:Below.Handle, $name)
         [HomesKZ.Native]::Text($script:Below.Handle) | Should -BeExactly $name
     }
+
+    It 'counts the pixels that differ between two images' {
+        [HomesKZ.Native]::ImageDiff([byte[]]@(1, 2, 3, 255, 4, 5, 6, 255), [byte[]]@(1, 2, 3, 0, 4, 5, 7, 255)) | Should -Be 1
+        [HomesKZ.Native]::ImageDiff([byte[]]@(1, 2, 3, 4), [byte[]]@(1, 2, 3, 4, 5, 6, 7, 8)) | Should -Be -1
+        [HomesKZ.Native]::ImageDiff($null, [byte[]]@(1, 2, 3, 4)) | Should -Be -1
+    }
+
+    It 'reads the image of a window and tells when it changes' {
+        # A form of its own, not layered (the form above is transparent), off the screen.
+        $f = New-Object System.Windows.Forms.Form
+        $f.ShowInTaskbar = $false
+        $f.StartPosition = 'Manual'
+        $f.SetBounds(-3000, -3000, 200, 100)
+        $box = New-Object System.Windows.Forms.TextBox
+        $box.SetBounds(10, 10, 150, 20)
+        $f.Controls.Add($box)
+        try {
+            $f.Show()
+            [System.Windows.Forms.Application]::DoEvents()
+            $a = [HomesKZ.Native]::ClientImage($box.Handle)
+            # The runner of CI has no desktop that paints (PrintWindow fails
+            # there): then the reason must be given. On a desktop (the VM of
+            # docs/survey.md, scripts/e2e-vm.ps1) the image is read.
+            if ($null -eq $a) {
+                [HomesKZ.Native]::LastImageError | Should -Not -BeNullOrEmpty
+                Set-ItResult -Inconclusive -Because "PrintWindow does not paint here: $([HomesKZ.Native]::LastImageError)"
+                return
+            }
+            [HomesKZ.Native]::LastImageError | Should -BeNullOrEmpty
+            $a.Length | Should -Be ($box.ClientSize.Width * $box.ClientSize.Height * 4)
+            [HomesKZ.Native]::ImageDiff($a, [HomesKZ.Native]::ClientImage($box.Handle)) | Should -Be 0
+            $box.Text = 'WWWWWWWWWWWW'
+            [System.Windows.Forms.Application]::DoEvents()
+            [HomesKZ.Native]::ImageDiff($a, [HomesKZ.Native]::ClientImage($box.Handle)) | Should -BeGreaterThan 0
+        } finally { $f.Close(); $f.Dispose() }
+    }
 }
 
 Describe 'drawings (#24)' {
@@ -506,6 +723,15 @@ Describe 'drawings (#24)' {
         @{ name = 'Undo-HkzEdit'; params = @{} }
         @{ name = 'Get-HkzBeam'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28 } }
         @{ name = 'Set-HkzBeamLevel'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28; Offset = -100 } }
+        @{ name = 'Get-HkzColumn'; params = @{ Storey = 1; GridX = 41; GridY = 28 } }
+        @{ name = 'Set-HkzColumnBuckling'; params = @{ Storey = 1; GridX = 41; GridY = 28; Length = 2700 } }
+        @{ name = 'Set-HkzColumnBuckling'; params = @{ Storey = 1; GridX = 41; GridY = 28; Auto = $true } }
+        @{ name = 'Add-HkzColumn'; params = @{ Storey = 2; GridX = 41; GridY = 28 } }
+        @{ name = 'Remove-HkzAtticStorage'; params = @{ Storey = 2; GridX = 41; GridY = 28 } }
+        @{ name = 'Add-HkzBoardWall'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 43; ToY = 28; Face = '下'; Row = 1 } }
+        @{ name = 'Move-HkzOpening'; params = @{ Storey = 1; GridX = 45; GridY = 40; ToGridX = 44.85; ToGridY = 40 } }
+        @{ name = 'Resize-HkzOpening'; params = @{ Storey = 1; GridX = 44.1; GridY = 40; ToGridX = 44.3; ToGridY = 40 } }
+        @{ name = 'Add-HkzDimensionPoint'; params = @{ Storey = 1; GridX = 38; GridY = 40; Distance = 455; Direction = '上' } }
     ) {
         { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
     }
@@ -516,6 +742,15 @@ Describe 'drawings (#24)' {
         @{ name = 'Set-HkzBrace'; why = 'an unknown type'; params = @{ Storey = 1; GridX = 41; GridY = 28; Type = 'たすき' } }
         @{ name = 'Get-HkzBeam'; why = 'the plan 基礎'; params = @{ Plan = '基礎'; GridX = 41.5; GridY = 28 } }
         @{ name = 'Set-HkzBeamLevel'; why = 'an offset out of range'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28; Offset = 10000 } }
+        @{ name = 'Set-HkzColumnBuckling'; why = 'both -Length and -Auto'; params = @{ Storey = 1; GridX = 41; GridY = 28; Length = 2700; Auto = $true } }
+        @{ name = 'Set-HkzColumnBuckling'; why = 'a length of 0'; params = @{ Storey = 1; GridX = 41; GridY = 28; Length = 0 } }
+        @{ name = 'Add-HkzColumn'; why = 'storey 0'; params = @{ Storey = 0; GridX = 41; GridY = 28 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'a slanted wall'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 43; ToY = 29; Face = '下'; Row = 1 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'a wall of no length'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 41; ToY = 28; Face = '下'; Row = 1 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'the side 左 of a wall across'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 43; ToY = 28; Face = '左'; Row = 1 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'the side 上 of a wall down'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 41; ToY = 30; Face = '上'; Row = 1 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'row 0'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 43; ToY = 28; Face = '下'; Row = 0 } }
+        @{ name = 'Add-HkzDimensionPoint'; why = 'a distance of 0'; params = @{ Storey = 1; GridX = 38; GridY = 40; Distance = 0; Direction = '上' } }
     ) {
         $err = $null
         try { & $name @params -ProcessId 1 } catch { $err = $_ }
@@ -536,5 +771,65 @@ Describe 'drawings (#24)' {
         $view = [pscustomobject]@{ Left = 39; Top = 26; PixelsPerGrid = 910 / 100 * 96 / 25.4; Width = 860; Height = 526 }
         { & $script:Module { param($v) Get-HkzPlanPoint $v 38 28 } $view } | Should -Throw '*not in the part*'
         { & $script:Module { param($v) Get-HkzPlanPoint $v 41 42 } $view } | Should -Throw '*not in the part*'
+    }
+}
+
+Describe 'Get-HkzIfcBeam' {
+    BeforeAll { $script:Beams = @(Get-HkzIfcBeam (Join-Path $PSScriptRoot 'fixtures\beams.ifc')) }
+
+    It 'reads every beam' {
+        $script:Beams.Count | Should -Be 2
+    }
+
+    It 'decodes the name and its part' {
+        $script:Beams[0].Name | Should -Be '木梁:軒桁:1_1_0'
+        $script:Beams[0].Part | Should -Be '軒桁'
+        $script:Beams[1].Name | Should -Be 'B'
+        $script:Beams[1].Part | Should -BeNullOrEmpty
+    }
+
+    It 'gives the ends as grid numbers (Y down)' {
+        $script:Beams[0].StartX | Should -Be 41.558
+        $script:Beams[0].StartY | Should -Be 28
+        $script:Beams[0].EndX | Should -Be 44.121
+        $script:Beams[1].EndY | Should -Be 25.437
+    }
+
+    It 'takes the vertical side of the section as the depth' {
+        $script:Beams[0].Width | Should -Be 150
+        $script:Beams[0].Depth | Should -Be 105
+        $script:Beams[1].Width | Should -Be 105
+        $script:Beams[1].Depth | Should -Be 150
+    }
+
+    It 'gives the top level from the center of the section' {
+        $script:Beams[0].Top | Should -Be 3531.5
+        $script:Beams[1].Top | Should -Be 3554
+        $script:Beams[1].Bottom | Should -Be 3404
+    }
+
+    It 'scales a file in metres, also with white space before its header' {
+        $f = Join-Path $TestDrive 'm.ifc'
+        $text = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures\beams.ifc')).Replace('.MILLI.', '$')
+        [System.IO.File]::WriteAllText($f, "`r`n" + $text)
+        $m = @(Get-HkzIfcBeam $f)
+        $m.Count | Should -Be 2
+        $m[0].Length | Should -Be ($script:Beams[0].Length * 1000)
+    }
+
+    It 'rejects a file that is not IFC' {
+        $f = Join-Path $TestDrive 'x.ifc'
+        Set-Content -LiteralPath $f -Value 'x'
+        { Get-HkzIfcBeam $f } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'parses strings with quotes and typed values' {
+        $v = & $script:Module { ConvertFrom-HkzStepArgument "'it''s; a',#1,(1.,2.),`$,.T.,IFCLABEL('x')" }
+        $v[0] | Should -Be "it's; a"
+        $v[1] | Should -Be '#1'
+        $v[2] | Should -Be @(1, 2)
+        $v[3] | Should -BeNullOrEmpty
+        $v[4] | Should -Be '.T.'
+        $v[5] | Should -Be 'x'
     }
 }

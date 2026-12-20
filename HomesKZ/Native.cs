@@ -204,6 +204,48 @@ public static class Native {
             else if (ca != null && depth > 0) MenuItems(ca, depth - 1, r);
         }
     }
+    // The simple children of a window's client object (MSAA), such as the items
+    // of the folder tree (SysTreeView32) of 「フォルダーの参照」, which UI
+    // Automation shows as one Pane: "id<TAB>role<TAB>state<TAB>value<TAB>name"
+    // each (for a tree item the value is its depth, the state 0x200 expanded,
+    // 0x400 collapsed, 0x2 selected). The ids are given again when an item opens
+    // or closes. Read on a thread of its own and given up after ms: null then.
+    public static string[] AccItems(IntPtr h, int ms) {
+        string[] result = null;
+        if (!Within(() => {
+            var r = new List<string>();
+            IAccessible a = null; int n = 0;
+            // A tree being rebuilt can refuse the call: null (read again later).
+            try { a = Acc(h); if (a != null) n = a.accChildCount; } catch (Exception) { return; }
+            if (a != null) {
+                var kids = new object[Math.Max(n, 0)]; int got = 0;
+                if (n > 0 && AccessibleChildren(a, 0, n, kids, out got) < 0) got = 0;
+                for (int i = 0; i < got; i++) {
+                    if (kids[i] is IAccessible) continue;   // not a simple item
+                    object id = kids[i];
+                    try {
+                        string name = a.get_accName(id) ?? "";
+                        string value = ""; try { value = a.get_accValue(id) ?? ""; } catch (Exception) { }
+                        int role = Convert.ToInt32(a.get_accRole(id)), state = Convert.ToInt32(a.get_accState(id));
+                        r.Add(Convert.ToInt32(id) + "\t" + role + "\t" + state + "\t" + value.Replace("\t", " ") + "\t" + name.Replace("\t", " "));
+                    } catch (Exception) {
+                        // Kept in its place with nothing known (no depth): not passed over.
+                        try { r.Add(Convert.ToInt32(id) + "\t0\t0\t\t"); } catch (Exception) { }
+                    }
+                }
+            }
+            result = r.ToArray();
+        }, ms)) return null;
+        return result;
+    }
+    // accSelect(SELFLAG_TAKEFOCUS | SELFLAG_TAKESELECTION) of the child id of a
+    // window's client object: selects a tree item (which also opens it). Given
+    // up after ms; true if it was called without error.
+    public static bool AccSelect(IntPtr h, int id, int ms) {
+        bool ok = false;
+        Within(() => { try { var a = Acc(h); if (a != null) { a.accSelect(3, id); ok = true; } } catch (COMException) { } catch (ArgumentException) { } }, ms);
+        return ok;
+    }
     static List<KeyValuePair<IAccessible, object>> MenuItemList(IntPtr h) {
         var r = new List<KeyValuePair<IAccessible, object>>();
         var a = Acc(h); if (a != null) MenuItems(a, 2, r);
@@ -305,10 +347,248 @@ public static class Native {
         }
         finally { if (set) SetThreadDpiAwarenessContext(old); }
     }
+    [DllImport("user32.dll", SetLastError=true)] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern int GetDIBits(IntPtr dc, IntPtr bmp, uint start, uint lines, [Out] byte[] bits, byte[] info, uint usage);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+    // Why the last ClientImage returned null (for the errors of the module).
+    public static string LastImageError = "";
+    // The pixels of the client area of one window as HomesKZ2 draws it
+    // (PrintWindow: the window is asked to paint into memory, so nothing on
+    // the desktop is read): 32-bit BGRA rows from the top, or null. A child
+    // window that does not paint itself this way is taken from the image of
+    // its top-level window. Kept in this process only, to tell whether a
+    // drawing changed.
+    public static byte[] ClientImage(IntPtr h) {
+        LastImageError = "";
+        RECT r; GetClientRect(h, out r);
+        int w = r.R - r.L, ht = r.B - r.T;
+        if (w <= 0 || ht <= 0) { LastImageError = "the window has no client area"; return null; }
+        byte[] bits = Paint(h, w, ht, 1, 0, 0);                    // PW_CLIENTONLY
+        // A window that does not paint for PrintWindow gives a bitmap of one
+        // color (black) although PrintWindow succeeds: then the root is tried.
+        if (bits != null && !Plain(bits)) return bits;
+        if (bits != null) LastImageError = "the window painted nothing for PrintWindow";
+        IntPtr root = GetAncestor(h, 2);                            // GA_ROOT
+        if (root == IntPtr.Zero || root == h) return null;
+        RECT rr; GetWindowRect(root, out rr);
+        POINT p = new POINT(); ClientToScreen(h, ref p);
+        bits = Paint(root, w, ht, 0, p.X - rr.L, p.Y - rr.T, rr.R - rr.L, rr.B - rr.T);
+        if (bits == null) return null;
+        if (Plain(bits)) { LastImageError = "the window painted nothing for PrintWindow, also through its top-level window"; return null; }
+        LastImageError = "";                                        // the error of the child's own attempt
+        return bits;
+    }
+    // Whether every pixel of the bits has the same color.
+    static bool Plain(byte[] bits) {
+        for (int i = 4; i + 3 < bits.Length; i += 4)
+            if (bits[i] != bits[0] || bits[i + 1] != bits[1] || bits[i + 2] != bits[2]) return false;
+        return true;
+    }
+    // PrintWindow of $h into a bitmap of fw x fh (its own size if 0), and the
+    // part w x ht at x, y of it.
+    static byte[] Paint(IntPtr h, int w, int ht, uint flags, int x, int y, int fw = 0, int fh = 0) {
+        if (fw == 0) { fw = w; fh = ht; }
+        if (x < 0 || y < 0 || x + w > fw || y + ht > fh) { LastImageError = "the child is outside its top-level window"; return null; }
+        IntPtr screen = GetDC(IntPtr.Zero);
+        IntPtr dc = CreateCompatibleDC(screen);
+        IntPtr bmp = CreateCompatibleBitmap(screen, fw, fh);
+        IntPtr old = SelectObject(dc, bmp);
+        try {
+            if (!PrintWindow(h, dc, flags)) { LastImageError = "PrintWindow failed (" + Marshal.GetLastWin32Error() + ")"; return null; }
+            SelectObject(dc, old);
+            var info = new byte[44]; // BITMAPINFOHEADER (+ room): 32 bpp, top-down, BI_RGB
+            BitConverter.GetBytes(40).CopyTo(info, 0);
+            BitConverter.GetBytes(fw).CopyTo(info, 4);
+            BitConverter.GetBytes(-fh).CopyTo(info, 8);
+            BitConverter.GetBytes((short)1).CopyTo(info, 12);
+            BitConverter.GetBytes((short)32).CopyTo(info, 14);
+            var all = new byte[fw * fh * 4];
+            if (GetDIBits(screen, bmp, 0, (uint)fh, all, info, 0) != fh) { LastImageError = "GetDIBits failed"; return null; }
+            if (fw == w && fh == ht) return all;
+            var bits = new byte[w * ht * 4];
+            for (int row = 0; row < ht; row++) Buffer.BlockCopy(all, ((y + row) * fw + x) * 4, bits, row * w * 4, w * 4);
+            return bits;
+        } finally {
+            SelectObject(dc, old); DeleteObject(bmp); DeleteDC(dc); ReleaseDC(IntPtr.Zero, screen);
+        }
+    }
+    // The number of pixels that differ between two images of ClientImage (-1
+    // if they are not of the same size).
+    public static int ImageDiff(byte[] a, byte[] b) {
+        if (a == null || b == null || a.Length != b.Length) return -1;
+        int n = 0;
+        for (int i = 0; i < a.Length; i += 4)
+            if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2]) n++;
+        return n;
+    }
+    // Whether the rows y0 to y1 - 1 of an image (ClientImage) of the given
+    // width all have one color (nothing drawn there, such as below the last row
+    // of a table). The left 2 px (border) and the right 24 px (a scroll bar
+    // drawn in the table) are left out.
+    public static bool BandPlain(byte[] bits, int width, int y0, int y1) {
+        if (bits == null || width <= 26) return false;
+        int h = bits.Length / 4 / width;
+        y0 = Math.Max(0, y0); y1 = Math.Min(h, y1);
+        if (y1 <= y0) return false;
+        int first = (y0 * width + 2) * 4;
+        for (int y = y0; y < y1; y++)
+            for (int x = 2; x < width - 24; x++) {
+                int i = (y * width + x) * 4;
+                if (bits[i] != bits[first] || bits[i + 1] != bits[first + 1] || bits[i + 2] != bits[first + 2]) return false;
+            }
+        return true;
+    }
+    // Whether image b is image a moved up by dy rows below the row top (as a
+    // table scrolled by dy px under its heading), comparing what both show.
+    // The right 24 px (a scroll bar drawn in the table, whose thumb moves) and
+    // the left 2 px and the bottom 3 px (borders) are left out.
+    public static bool ShiftedUp(byte[] a, byte[] b, int width, int top, int dy) {
+        if (a == null || b == null || a.Length != b.Length || width <= 26) return false;
+        int h = a.Length / 4 / width;
+        if (top + 4 + dy >= h - 3) return false;
+        // From 4 px below top (the heading's height is known only roughly) to
+        // 3 px above the bottom (a border).
+        for (int y = top + 4; y < h - dy - 3; y++) {
+            int ib = y * width * 4, ia = (y + dy) * width * 4;
+            for (int x = 2 * 4; x < (width - 24) * 4; x += 4)
+                if (a[ia + x] != b[ib + x] || a[ia + x + 1] != b[ib + x + 1] || a[ia + x + 2] != b[ib + x + 2]) return false;
+        }
+        return true;
+    }
+    // The width of the client area of a window.
+    public static int ClientWidth(IntPtr h) { RECT r; GetClientRect(h, out r); return r.R - r.L; }
     // A key pressed on one window (WM_KEYDOWN / WM_KEYUP posted to it).
     public static void PostKey(IntPtr h, int vk) {
         PostMessage(h, 0x0100, (IntPtr)vk, (IntPtr)1);
         PostMessage(h, 0x0101, (IntPtr)vk, (IntPtr)unchecked((int)0xC0000001));
+    }
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] state);
+    [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] state);
+    // Ctrl+C sent to one window (a cell of a table that HomesKZ2 draws, such
+    // as those of 「許容応力度計算　入力不備チェック」, which copies the selected
+    // cell; docs/survey-results.md 26). The window reads Ctrl with GetKeyState,
+    // which keys sent as messages do not change, so this thread joins the input
+    // of the window's thread (AttachThreadInput), sets Ctrl down in the keyboard
+    // state they then share, sends the keys (SendMessage: posted, they copied
+    // only every other time on Ver.5.20), waits until the window is idle (at
+    // most ms), and puts the state back. Nothing is sent to the desktop. False
+    // if the input could not be joined.
+    public static bool SendCopy(IntPtr h, int ms) {
+        uint pid; uint target = GetWindowThreadProcessId(h, out pid), me = GetCurrentThreadId();
+        if (target == 0 || !AttachThreadInput(me, target, true)) return false;
+        var old = new byte[256];
+        bool idle = true, set = false;
+        try {
+            if (!GetKeyboardState(old)) return false;   // the state could not be read: nothing set
+            var ctrl = (byte[])old.Clone(); ctrl[0x11] = 0x80; ctrl[0xA2] = 0x80;   // VK_CONTROL, VK_LCONTROL
+            SetKeyboardState(ctrl); set = true;
+            // Each with a timeout (SMTO_ABORTIFHUNG): a busy HomesKZ2 does not hold this thread.
+            IntPtr r; bool ok = true;
+            ok &= SendMessageTimeout(h, 0x0100, (IntPtr)0x11, null, 0x0002, (uint)ms, out r) != IntPtr.Zero;   // WM_KEYDOWN Ctrl
+            ok &= ok && SendMessageTimeout(h, 0x0100, (IntPtr)0x43, null, 0x0002, (uint)ms, out r) != IntPtr.Zero;   // 'C'
+            SendMessageTimeout(h, 0x0101, (IntPtr)0x43, null, 0x0002, (uint)ms, out r);                          // WM_KEYUP
+            SendMessageTimeout(h, 0x0101, (IntPtr)0x11, null, 0x0002, (uint)ms, out r);
+            if (!ok) return false;
+        } finally {
+            // The keys handled (also after a timeout: they may still be queued)
+            // before Ctrl is let go; only Ctrl is put back (other keys as they are now).
+            // A key that timed out stays queued: up to 5 waits for it to be taken.
+            if (set) {
+                idle = false;
+                for (int i = 0; i < 5 && !idle; i++) idle = Idle(h, ms);
+                var now = new byte[256];
+                if (GetKeyboardState(now)) { now[0x11] = old[0x11]; now[0xA2] = old[0xA2]; SetKeyboardState(now); }
+                else SetKeyboardState(old);
+            }
+            AttachThreadInput(me, target, false);
+        }
+        return idle;   // the keys were handled, and HomesKZ2 answered after them
+    }
+    [DllImport("user32.dll", SetLastError=true)] static extern bool OpenClipboard(IntPtr owner);
+    [DllImport("user32.dll")] static extern bool CloseClipboard();
+    [DllImport("user32.dll")] static extern bool EmptyClipboard();
+    [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint format);
+    [DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint format, IntPtr mem);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr mem);
+    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr mem);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr mem);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(int exStyle, string cls, string name, int style, int x, int y, int w, int hgt, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+    static IntPtr clipOwner = IntPtr.Zero;
+    [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr h);
+    // Destroys the owner window of the clipboard, after each use (this thread
+    // does not answer its messages, which another app's EmptyClipboard would
+    // wait for; the text put there stays).
+    public static void ReleaseClipOwner() { if (clipOwner != IntPtr.Zero) { DestroyWindow(clipOwner); clipOwner = IntPtr.Zero; } }
+    // The clipboard opened with an owner: a message-only window of this
+    // process (with no owner, EmptyClipboard makes SetClipboardData fail).
+    static bool OpenClip() {
+        if (clipOwner == IntPtr.Zero || !IsWindow(clipOwner)) clipOwner = CreateWindowEx(0, "STATIC", "HomesKZ clipboard", 0, 0, 0, 0, 0, (IntPtr)(-3), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);   // HWND_MESSAGE
+        for (int i = 0; i < 20; i++) { if (OpenClipboard(clipOwner)) return true; System.Threading.Thread.Sleep(50); }
+        return false;
+    }
+    [DllImport("user32.dll")] static extern uint EnumClipboardFormats(uint format);
+    // Whether the clipboard holds text (with, at most, registered formats
+    // such as HTML Format that go with copied text) or nothing (1), something
+    // else, such as an image or files (0), or could not be opened (-1).
+    public static int ClipOnlyText() {
+        if (!OpenClip()) return -1;
+        try {
+            bool text = false, other = false, registered = false;
+            for (uint f = EnumClipboardFormats(0); f != 0; f = EnumClipboardFormats(f)) {
+                if (f == 13) text = true;
+                else if (f == 1 || f == 7 || f == 16) { }                // CF_TEXT, CF_OEMTEXT, CF_LOCALE
+                else if (f >= 0xC000) registered = true;
+                else other = true;
+            }
+            if (other || (registered && !text)) return 0;
+            return 1;
+        } finally { CloseClipboard(); ReleaseClipOwner(); }
+    }
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] static extern IntPtr GetClipboardOwner();
+    // The process of the window that owns the clipboard (0: none).
+    public static uint ClipOwnerPid() { IntPtr o = GetClipboardOwner(); return o == IntPtr.Zero ? 0 : Pid(o); }
+    // The number that changes with each change of the clipboard.
+    public static uint ClipSeq() { return GetClipboardSequenceNumber(); }
+    // The text on the clipboard (CF_UNICODETEXT): "" if none, null if the
+    // clipboard could not be opened.
+    public static string ClipboardText() {
+        if (!OpenClip()) return null;
+        try {
+            IntPtr m = GetClipboardData(13);
+            if (m == IntPtr.Zero) return "";
+            IntPtr p = GlobalLock(m);
+            if (p == IntPtr.Zero) return "";
+            try { return Marshal.PtrToStringUni(p) ?? ""; } finally { GlobalUnlock(m); }
+        } finally { CloseClipboard(); ReleaseClipOwner(); }
+    }
+    // Puts the text on the clipboard (empties it for null or ""). False if the
+    // clipboard could not be opened.
+    public static bool SetClipboardText(string text) {
+        if (!OpenClip()) return false;
+        try {
+            EmptyClipboard();
+            if (string.IsNullOrEmpty(text)) return true;
+            byte[] b = Encoding.Unicode.GetBytes(text + "\0");
+            IntPtr m = GlobalAlloc(0x0002, (UIntPtr)b.Length);                    // GMEM_MOVEABLE
+            if (m == IntPtr.Zero) return false;
+            IntPtr p = GlobalLock(m);
+            if (p == IntPtr.Zero) { GlobalFree(m); return false; }
+            Marshal.Copy(b, 0, p, b.Length);
+            GlobalUnlock(m);
+            if (SetClipboardData(13, m) == IntPtr.Zero) { GlobalFree(m); return false; }
+            return true;
+        } finally { CloseClipboard(); ReleaseClipOwner(); }
     }
     // A turn of the mouse wheel on one window (WM_MOUSEWHEEL posted to it):
     // delta 120 per notch, negative to scroll down; the point is in screen coordinates.
