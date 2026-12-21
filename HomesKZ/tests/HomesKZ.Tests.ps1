@@ -280,6 +280,7 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzRoofSetting'; params = @{ RoofingSpec = 'test'; UpliftCapacity = 2000 } }
         @{ name = 'Set-HkzFoundationSpec'; params = @{ ShearRebarTie = 'フックあり' } }
         @{ name = 'Set-HkzFoundationSpec'; params = @{ BearingCapacity = 50; SlabRebarShort = 'D16'; SlabRebarShortPitch = 200 } }
+        @{ name = 'Set-HkzFoundationSpec'; params = @{ AboveGroundHeight = 400; SlabThickness = 250; CoverAboveGround = 50; CoverInGround = 70; BeamWidth = 150; EmbedmentDepth = 300 } }
         @{ name = 'Set-HkzDesignerInfo'; params = @{ Line1 = '（仮称）設計事務所'; PostalCode = '000-0000' } }
         @{ name = 'Set-HkzClearHeight'; params = @{ Storey1 = 2800 } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '構造区画' } }
@@ -294,6 +295,7 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzFoundationSpec'; why = 'an unknown tie'; params = @{ ShearRebarTie = 'なし' } }
         @{ name = 'Set-HkzFoundationSpec'; why = 'no setting'; params = @{} }
         @{ name = 'Set-HkzFoundationSpec'; why = 'a bar that is not D..'; params = @{ SlabRebarLong = '13' } }
+        @{ name = 'Set-HkzFoundationSpec'; why = 'a size of 0'; params = @{ SlabThickness = 0 } }
         @{ name = 'Set-HkzDesignerInfo'; why = 'a line feed'; params = @{ Line1 = "a`nb" } }
         @{ name = 'Set-HkzClearHeight'; why = 'no storey'; params = @{} }
         @{ name = 'Set-HkzDesignerInfo'; why = 'both -ShowInFooter and -HideInFooter'; params = @{ ShowInFooter = $true; HideInFooter = $true } }

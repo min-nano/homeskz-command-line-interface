@@ -3156,7 +3156,8 @@ function Set-HkzRoofSetting {
 <#
 .SYNOPSIS
 Sets 「基礎 仕様設定」 (許容応力度計算): the tie of the shear reinforcement, the
-allowable bearing capacity qa, and the reinforcement of the slab.
+allowable bearing capacity qa, the reinforcement of the slab, and the sizes
+(beam width, height above the ground, slab thickness, embedment, covers).
 
 .DESCRIPTION
 Shows the input screen 基礎伏図 of 許容応力度計算 and opens ［基礎 仕様設定］,
@@ -3188,6 +3189,26 @@ The bar in the long direction (長辺), such as 'D13'.
 .PARAMETER SlabRebarLongPitch
 Its pitch (mm).
 
+.PARAMETER BeamWidth
+The width of the foundation beam b (mm, 「基礎梁幅 b」).
+
+.PARAMETER AboveGroundHeight
+The height of the foundation beam above the ground Dg (mm, 「地上高さ Dg」). The
+caution of 許容応力度計算 asks 400 or more.
+
+.PARAMETER SlabThickness
+The thickness of the slab d (mm, 「底盤厚 d」). A べた基礎 whose slab is 1/30 of
+the short side of a section or thinner cannot be checked (input error 127).
+
+.PARAMETER EmbedmentDepth
+The depth of embedment Df (mm, 「根入れ深さ Df」).
+
+.PARAMETER CoverAboveGround
+The cover above the ground dt (mm, 「かぶり厚さ dt」; the caution asks 50 or more).
+
+.PARAMETER CoverInGround
+The cover in the ground fdt (mm, 「かぶり厚さ fdt」; the caution asks 70 or more).
+
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
 
@@ -3210,13 +3231,26 @@ function Set-HkzFoundationSpec {
         [string]$SlabRebarLong,
         [ValidateRange(1, 10000)]
         [int]$SlabRebarLongPitch,
+        [ValidateRange(1, 10000)]
+        [int]$BeamWidth,
+        [ValidateRange(1, 10000)]
+        [int]$AboveGroundHeight,
+        [ValidateRange(1, 10000)]
+        [int]$SlabThickness,
+        [ValidateRange(1, 10000)]
+        [int]$EmbedmentDepth,
+        [ValidateRange(1, 1000)]
+        [int]$CoverAboveGround,
+        [ValidateRange(1, 1000)]
+        [int]$CoverInGround,
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
         [int]$TimeoutSeconds = 120
     )
     $ErrorActionPreference = 'Stop'
     $bound = $PSBoundParameters   # a script block of Where-Object has its own
-    $given = @('ShearRebarTie', 'BearingCapacity', 'SlabRebarShort', 'SlabRebarShortPitch', 'SlabRebarLong', 'SlabRebarLongPitch') | Where-Object { $bound.ContainsKey($_) }
+    $sizes = @($script:FoundationSizeLabels.Keys | Where-Object { $bound.ContainsKey($_) })
+    $given = @('ShearRebarTie', 'BearingCapacity', 'SlabRebarShort', 'SlabRebarShortPitch', 'SlabRebarLong', 'SlabRebarLongPitch') + $sizes | Where-Object { $bound.ContainsKey($_) }
     if (@($given).Count -eq 0) { throw (New-Object System.ArgumentException 'Give at least one setting.') }
     $radio = if ($ShearRebarTie) { @{ 'フックあり' = '緊結あり (フックあり)'; 'ユニット鉄筋等' = '緊結あり (ユニット鉄筋等)'; '設計者判断' = '緊結あり (設計者判断)'; 'フックなし' = '緊結なし (フックなし)' }[$ShearRebarTie] } else { $null }
     $qa = if ($PSBoundParameters.ContainsKey('BearingCapacity')) { $BearingCapacity.ToString([System.Globalization.CultureInfo]::InvariantCulture) } else { $null }
@@ -3232,6 +3266,7 @@ function Set-HkzFoundationSpec {
             if ($SlabRebarShortPitch -or $SlabRebarLongPitch) { $pitch = @(Get-HkzSlabPitchBox $dialog) }
             if ($SlabRebarShortPitch) { Set-HkzEditText $pitch[0] ([string]$SlabRebarShortPitch) '短辺のピッチ' }
             if ($SlabRebarLongPitch) { Set-HkzEditText $pitch[1] ([string]$SlabRebarLongPitch) '長辺のピッチ' }
+            foreach ($k in $sizes) { Set-HkzEditText (Get-HkzFoundationSizeBox $dialog $k) ([string]$bound[$k]) $script:FoundationSizeLabels[$k] }
         } catch { Stop-HkzInputDialog $dialog; throw }
         # Notes: the width of the beam for フックあり; a change of the tie (「[基礎梁の…緊結]\nの設定が
         # 変更されています。…よろしいですか？」, OK/キャンセル); the results reset (Ver.5.20).
@@ -3251,6 +3286,7 @@ function Set-HkzFoundationSpec {
             if ($SlabRebarShortPitch -or $SlabRebarLongPitch) { $pitch = @(Get-HkzSlabPitchBox $dialog) }
             if ($SlabRebarShortPitch) { $kept.SlabRebarShortPitch = [HomesKZ.Native]::Text($pitch[0]) }
             if ($SlabRebarLongPitch) { $kept.SlabRebarLongPitch = [HomesKZ.Native]::Text($pitch[1]) }
+            foreach ($k in $sizes) { $kept[$k] = [HomesKZ.Native]::Text((Get-HkzFoundationSizeBox $dialog $k)) }
         } finally { Stop-HkzInputDialog $dialog }
         $bad = @()
         if ($radio -and $kept.ShearRebarTie -cne $radio) { $bad += "'$radio' is not on" }
@@ -3259,6 +3295,11 @@ function Set-HkzFoundationSpec {
         if ($SlabRebarLong -and $kept.SlabRebarLong -cne $SlabRebarLong) { $bad += "長辺 shows '$($kept.SlabRebarLong)'" }
         if ($SlabRebarShortPitch -and $kept.SlabRebarShortPitch -cne [string]$SlabRebarShortPitch) { $bad += "the pitch of 短辺 shows '$($kept.SlabRebarShortPitch)'" }
         if ($SlabRebarLongPitch -and $kept.SlabRebarLongPitch -cne [string]$SlabRebarLongPitch) { $bad += "the pitch of 長辺 shows '$($kept.SlabRebarLongPitch)'" }
+        foreach ($k in $sizes) {
+            # The box may show the number with decimals (as 「3.50」 in 「外力設定」).
+            $v = 0.0
+            if (-not [double]::TryParse($kept[$k], [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v) -or [Math]::Abs($v - $bound[$k]) -gt 0.005) { $bad += "$($script:FoundationSizeLabels[$k]) shows '$($kept[$k])'" }
+        }
         if ($bad.Count -gt 0) { throw (New-HkzError ("「基礎 仕様設定」 did not keep the values: {0}" -f ($bad -join '; '))) }
         [pscustomobject]$kept
     } finally { Exit-HkzLock $lock }
@@ -3266,6 +3307,25 @@ function Set-HkzFoundationSpec {
 
 # The heading of qa in 「基礎 仕様設定」 (Ver.5.20).
 $script:QaLabel = 'qa ＝'
+
+# The headings of the sizes (mm) in 「基礎 仕様設定」 by the parameter of
+# Set-HkzFoundationSpec (survey 13 and 38, Ver.5.20; compared without spaces). The
+# two covers are told apart by their symbols: dt above the ground (地上部分), fdt
+# in the ground (接地部分, the footing).
+$script:FoundationSizeLabels = [ordered]@{
+    BeamWidth         = '基礎梁幅 b'
+    AboveGroundHeight = '地上高さ Dg'
+    SlabThickness     = '底盤厚 d'
+    EmbedmentDepth    = '根入れ深さ Df'
+    CoverAboveGround  = 'かぶり厚さ dt'
+    CoverInGround     = 'かぶり厚さ fdt'
+}
+
+# The edit box of the size $Key (a key of $script:FoundationSizeLabels) in 「基礎 仕様設定」:
+# the one on the line of its heading.
+function Get-HkzFoundationSizeBox($Dialog, [string]$Key) {
+    return (Get-HkzEditOnLine $Dialog (Get-HkzLabelLoose $Dialog $script:FoundationSizeLabels[$Key]))
+}
 
 # Sets the text of the edit box $Hwnd and checks it ($What names it in errors).
 function Set-HkzEditText([IntPtr]$Hwnd, [string]$Text, [string]$What) {

@@ -25,7 +25,7 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
    7. Close-HkzProject without -DiscardChanges must refuse (the IFC data is not saved)
       then the inputs of 許容応力度計算: Set-HkzLoadSetting, Set-HkzExternalForce,
       Set-HkzRoofSetting, Invoke-HkzAutoInput 構造区画 and 基礎伏図, Set-HkzFoundationSpec
-      (with qa and the slab),
+      (with qa and the slab, then the sizes),
       Invoke-HkzAutoInput 梁伏図; Invoke-HkzAllowableStressCalc must report the input errors left
    8. Import-HkzIfc box2.ifc -Storeys 2, box3.ifc -Storeys 3, many3.ifc -Storeys 3
       (its entity table scrolls), each discarding the data before
@@ -194,6 +194,8 @@ if ($opened) {
         $null = Invoke-Step 'Invoke-HkzAutoInput 構造区画' { Invoke-HkzAutoInput 構造区画 }
         $null = Invoke-Step 'Invoke-HkzAutoInput 基礎伏図' { Invoke-HkzAutoInput 基礎伏図 }
         $null = Invoke-Step 'Set-HkzFoundationSpec' { Set-HkzFoundationSpec -ShearRebarTie フックあり -BearingCapacity 50 -SlabRebarShort D16 -SlabRebarShortPitch 200 -SlabRebarLong D13 -SlabRebarLongPitch 150 }
+        # The sizes (#71): the cautions of 基礎梁の地上高さ and the covers, and the slab of input error 127 (survey 38).
+        $null = Invoke-Step 'Set-HkzFoundationSpec sizes' { Set-HkzFoundationSpec -AboveGroundHeight 400 -SlabThickness 250 -CoverAboveGround 50 -CoverInGround 70 }
         $null = Invoke-Step 'Invoke-HkzAutoInput 梁伏図' { Invoke-HkzAutoInput 梁伏図 }
         # Input errors are left (耐力壁 and others, docs/survey-results.md 13): the command must say so.
         $null = Invoke-Step 'Invoke-HkzAllowableStressCalc reports input errors' {
