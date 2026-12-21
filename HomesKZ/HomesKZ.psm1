@@ -3731,6 +3731,7 @@ function Invoke-HkzRoofAutoInput([int]$ProcessId, [int]$TimeoutSeconds) {
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
         $asked = $false
         $quiet = $null
+        $unread = 0   # turns with an unknown message: its text can come a moment after its window
         while ($true) {
             if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "［自動生成］ of 屋根 did not finish within $TimeoutSeconds s") }
             Start-Sleep -Milliseconds 300
@@ -3752,9 +3753,12 @@ function Invoke-HkzRoofAutoInput([int]$ProcessId, [int]$TimeoutSeconds) {
                     $quiet = $null
                     continue
                 }
+                $quiet = $null
+                if (++$unread -lt 7) { continue }   # 2 s
                 Close-HkzMessage $msg[0]
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
+            $unread = 0
             # Done once HomesKZ2 answers again after the question with no message
             # for 1.5 s, or, without the question (not seen in survey 39), once
             # 「屋根(自動生成)」 has closed and the same holds.
@@ -3776,12 +3780,20 @@ function Invoke-HkzRoofAutoInput([int]$ProcessId, [int]$TimeoutSeconds) {
         while ([DateTime]::UtcNow -lt $until -and [HomesKZ.Native]::IsWindow($edit.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($edit.Hwnd)) { Start-Sleep -Milliseconds 100 }
         if ([HomesKZ.Native]::IsWindow($edit.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($edit.Hwnd)) { throw (New-HkzError "「屋根(手入力・編集)」 did not close") }
     } catch {
-        # Before ［自動生成］, nothing was changed: the windows are cancelled and closed.
-        if (-not $pressed) {
-            if ($auto) { Stop-HkzInputDialog $auto }
-            if ([HomesKZ.Native]::IsWindow($edit.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($edit.Hwnd)) { try { $null = Invoke-HkzButton $edit '閉じる' } catch { Write-Verbose "could not close '$($edit.Title)': $_" } }
+        $err = $_
+        $shown = { param($w) $w -and [HomesKZ.Native]::IsWindow($w.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($w.Hwnd) }
+        # Before ［自動生成］, nothing was changed: 「屋根(自動生成)」 is cancelled.
+        if (-not $pressed -and $auto) { Stop-HkzInputDialog $auto }
+        # 「屋根(手入力・編集)」 is closed when nothing else is shown over it;
+        # otherwise the error says that it is left open.
+        if (& $shown $edit) {
+            if (-not (& $shown $auto) -and @(Get-HkzMessage $procId).Count -eq 0) {
+                try { $null = Invoke-HkzButton $edit '閉じる' } catch { Write-Verbose "could not close '$($edit.Title)': $_" }
+                Start-Sleep -Milliseconds 500
+            }
+            if (& $shown $edit) { throw (New-HkzError "$($err.Exception.Message) (「屋根(手入力・編集)」 is left open: close it on the screen before the next command)") }
         }
-        throw
+        throw $err
     }
     [pscustomobject]@{ Target = '屋根'; Title = (Get-HkzMainWindow $procId).Title }
 }
@@ -5711,12 +5723,14 @@ function Add-HkzHorizontalBrace {
             & $press '火打構面'
             # Its guide (OK), then the input of the points.
             $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+            $unread = 0   # turns with another message: its text can come a moment after its window
             while ($true) {
                 if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "no guide of 火打構面 within $TimeoutSeconds s after ［火打構面］") }
                 Start-Sleep -Milliseconds 300
                 $msg = @(Get-HkzMessage $procId | Where-Object { $before -notcontains $_.Hwnd })
-                if ($msg.Count -eq 0) { continue }
+                if ($msg.Count -eq 0) { $unread = 0; continue }
                 if (Test-HkzTextHas $msg[0].Text '火打構面の範囲として') { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $msg[0].Hwnd; Title = $msg[0].Title }) 'OK'; break }
+                if (++$unread -lt 7) { continue }   # 2 s
                 Close-HkzMessage $msg[0]
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
@@ -5729,9 +5743,11 @@ function Add-HkzHorizontalBrace {
             $diff = Compare-HkzPlanImage $imgBefore (Get-HkzPlanImage $view)
         } finally {
             # On this screen, ［壁材種］ opens no window while it is the kind chosen
-            # (survey 40): ［柱］ first, which Exit-HkzCadInput then ends.
+            # (survey 40): ［柱］ first, which Exit-HkzCadInput then ends. Its failure
+            # is a warning: it must not hide the error or the result above.
             try { & $press '柱' } catch { Write-Verbose "could not press ［柱］: $_" }
-            Exit-HkzCadInput (Get-HkzMainWindow $procId) $TimeoutSeconds
+            try { Exit-HkzCadInput (Get-HkzMainWindow $procId) $TimeoutSeconds }
+            catch { Write-Warning "could not end the input of the CAD screen (press ［CAD］ on the screen): $($_.Exception.Message)" }
         }
         Write-Verbose "pixels changed: $diff"
         if ($diff -eq 0) { throw (New-HkzError "the drawing (display 水平構面) did not change after the corners of 火打構面 were clicked: no area was entered") }
