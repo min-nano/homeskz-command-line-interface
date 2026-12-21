@@ -3767,6 +3767,9 @@ function Invoke-HkzAllowableStressCalc {
         # table (Ver.5.20, docs/survey-results.md 38): 0 then.
         $counts = Find-HkzRetry {
             $hasCaution = @(Get-HkzChild $check.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -ceq '【注意】' }).Count -gt 0
+            # Taken as none only in the small window (294 high; with 【注意】 410 or
+            # more), not while its label may still be on its way.
+            if (-not $hasCaution -and [HomesKZ.Native]::Rect($check.Hwnd)[3] -ge 350) { throw (New-HkzError "expected 1 label '【注意】' in '$($check.Title)', found 0") }
             @((Read-HkzCountRightOf $check '【不備】'), $(if ($hasCaution) { Read-HkzCountRightOf $check '【注意】' } else { 0 }))
         }
         $errors = $counts[0]; $cautions = $counts[1]
