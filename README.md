@@ -89,6 +89,7 @@ Get-Help Import-HkzIfc -Full
 | [docs/roadmap.md](docs/roadmap.md) | 未実装・未確認の項目 |
 | [docs/survey.md](docs/survey.md) | 実機で画面の手順を調べる方法 |
 | [docs/review.md](docs/review.md) | PR の自動レビュー（Claude。`review.yml`）の動作と初回の設定 |
+| [docs/outsider-review.md](docs/outsider-review.md) | 外部の利用者から見た分かりやすさの定期確認（結果は `外部ユーザー視点` のラベルの issue） |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 開発への参加方法 |
 
 ## ライセンス

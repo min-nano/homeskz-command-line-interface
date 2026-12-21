@@ -47,6 +47,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e-vm.ps1 -Project 
 - PowerShell のファイルと `Native.cs` は UTF-8（BOM 付き）で保存します。Windows PowerShell 5.1 は BOM の無いファイルを ANSI として読み、日本語のメニュー名などが化けるためです（`.editorconfig`）。
 - PowerShell 7 の構文（`??`・三項演算子・`ConvertFrom-Json -AsHashtable` など）は使いません（5.1 で動かないため）。
 - コミットメッセージ・pull request は日本語・英語のどちらでも構いません。
+- `外部ユーザー視点` のラベルの issue は、外部の利用者から見た分かりやすさの定期確認（[docs/outsider-review.md](docs/outsider-review.md)）が立てたものです。対応しない場合は、理由を書いて閉じてください（次回以降の確認で再び提案されないため）。
 - pull request は下書きで作成し、案がまとまってからレビュー準備完了の状態に変更してください。レビュー準備完了の pull request は Claude が自動でレビューします（[docs/review.md](docs/review.md)）。
 
 ## ライセンス
