@@ -1387,8 +1387,13 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
     }
     try {
         $grids = @(Select-HkzCheckGrid @(Get-HkzChild $Check.Hwnd))
-        if ($grids.Count -lt 2) { throw (New-HkzError "expected 2 tables in '$($Check.Title)', found $($grids.Count)") }
-        foreach ($t in @(@{ Name = 'Errors'; Grid = $grids[0]; Count = $Errors; Head = '不備' }, @{ Name = 'Cautions'; Grid = $grids[1]; Count = $Cautions; Head = '注意' })) {
+        # No caution: the window has the table of 【不備】 alone (docs/survey-results.md 38).
+        $want = if ($Cautions -le 0) { 1 } else { 2 }
+        if ($grids.Count -lt $want) { throw (New-HkzError "expected $want tables in '$($Check.Title)', found $($grids.Count)") }
+        if ($Cautions -le 0 -and $grids.Count -ge 2) { Write-Warning "入力不備チェック has a second table although no caution was counted: only 【不備】 was read" }
+        $tables = @(@{ Name = 'Errors'; Grid = $grids[0]; Count = $Errors; Head = '不備' })
+        if ($Cautions -gt 0) { $tables += @{ Name = 'Cautions'; Grid = $grids[1]; Count = $Cautions; Head = '注意' } }
+        foreach ($t in $tables) {
             # Each table on its own: one that fails does not drop the other.
             try {
                 $items = @(Read-HkzCheckTable $t.Grid.Hwnd $t.Count)
@@ -3759,7 +3764,23 @@ function Invoke-HkzAllowableStressCalc {
         $procId = $main.ProcessId
         $null = Invoke-HkzPress (Get-HkzButtonLoose $main '計算実行').Hwnd
         $check = Wait-HkzWindow -Title '入力不備チェック' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
-        $counts = Find-HkzRetry { @((Read-HkzCountRightOf $check '【不備】'), (Read-HkzCountRightOf $check '【注意】')) }
+        # With no caution, the window (769 x 294) has no 【注意】 at all, nor its
+        # table (Ver.5.20, docs/survey-results.md 38): 0 then.
+        $counts = Find-HkzRetry {
+            $noCaution = {
+                $kids = @(Get-HkzChild $check.Hwnd)
+                $r = [HomesKZ.Native]::Rect($check.Hwnd)
+                # The window without 【注意】 is 769 x 294, with it 769 x 410 or
+                # more (Ver.5.20, 100 %): its shape, which scaling keeps.
+                $low = $r[2] -gt 0 -and ($r[3] / $r[2]) -lt 0.45
+                $low -and (@($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -ceq '【注意】' }).Count -eq 0) -and (@(Select-HkzCheckGrid $kids).Count -eq 1)
+            }
+            # Taken as none only when the window has the low shape, one table
+            # and no label 【注意】, twice 0.3 s apart (not while it is made).
+            $none = $false
+            if (& $noCaution) { Start-Sleep -Milliseconds 300; $none = & $noCaution }
+            @((Read-HkzCountRightOf $check '【不備】'), $(if ($none) { 0 } else { Read-HkzCountRightOf $check '【注意】' }))
+        }
         $errors = $counts[0]; $cautions = $counts[1]
         Write-Verbose "不備 $errors, 注意 $cautions"
         $items = Read-HkzCheckItemList $check $errors $cautions
@@ -5804,8 +5825,11 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
             foreach ($o in @($script:FramingPlans | Where-Object { $_ -cne $Plan })) {
                 try { $null = Get-HkzButtonLoose $main $o } catch { continue }   # not in this project
                 & $press $o
-                # The first press may still bring the plan: taken then.
-                if (-not (& $wait $o $TimeoutSeconds -Or $Plan)) { throw (New-HkzError "the plan 【$($o)伏図】 was not shown within $TimeoutSeconds s (the status bar shows '$((& $status) -join ' ')')") }
+                # The first press may still bring the plan: taken then. A plan
+                # that the data has not (平屋: 「平屋では2階小屋伏図は入力できません。」,
+                # docs/survey-results.md 38): the next one.
+                $shown = try { & $wait $o $TimeoutSeconds -Or $Plan } catch { if ($_.Exception.Message.Contains('平屋では') -and $_.Exception.Message.Contains('入力できません')) { Write-Verbose "skipped $($o): $($_.Exception.Message)"; continue }; throw }
+                if (-not $shown) { throw (New-HkzError "the plan 【$($o)伏図】 was not shown within $TimeoutSeconds s (the status bar shows '$((& $status) -join ' ')')") }
                 # The press of $o may be handled after the plan showed: wait until
                 # HomesKZ2 has handled it, then look again.
                 Start-Sleep -Milliseconds 2000
