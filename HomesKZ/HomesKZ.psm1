@@ -1091,8 +1091,8 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
 }
 
 # Cancels an input dialog, best effort (used before throwing).
-function Stop-HkzInputDialog($Dialog) {
-    try { $null = Invoke-HkzButton $Dialog 'キャンセル' } catch { Write-Verbose "could not cancel '$($Dialog.Title)': $_" }
+function Stop-HkzInputDialog($Dialog, [string]$Cancel = 'キャンセル') {
+    try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel '$($Dialog.Title)': $_" }
     # Wait (at most 5 s) until it is gone: a press on its owner meanwhile is lost.
     $until = [DateTime]::UtcNow.AddSeconds(5)
     while ([DateTime]::UtcNow -lt $until -and [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)) { Start-Sleep -Milliseconds 100 }
@@ -2956,7 +2956,7 @@ function Set-HkzClearHeight {
     if ($Storey1) { $want['1階横架材間内法寸法'] = [string]$Storey1 }
     if ($Storey2) { $want['2階横架材間内法寸法'] = [string]$Storey2 }
     if ($want.Count -eq 0) { throw (New-Object System.ArgumentException 'Give -Storey1 and/or -Storey2.') }
-    $cancel = { param($d) try { $null = Invoke-HkzButton $d 'ｷｬﾝｾﾙ' } catch { Write-Verbose "could not cancel '$($d.Title)': $_" } }   # half-width kana
+    $cancel = { param($d) Stop-HkzInputDialog $d 'ｷｬﾝｾﾙ' }   # half-width kana
     $open = {
         $main = Enter-HkzMenuScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
         Assert-HkzNotOpen $main.ProcessId '建物概要 -'
@@ -3038,7 +3038,7 @@ function Set-HkzSiteCondition {
         $zRadio = switch ($SeismicZone) { 1.0 { '1.0' } 0.9 { '0.9' } 0.8 { '0.8' } 0.7 { '0.7（沖縄県）' } default { '任意入力' } }
         if ($zRadio -ceq '任意入力') { $zText = $SeismicZone.ToString('0.00', $inv) }
     }
-    $cancel = { param($d) try { $null = Invoke-HkzButton $d 'ｷｬﾝｾﾙ' } catch { Write-Verbose "could not cancel '$($d.Title)': $_" } }   # half-width kana
+    $cancel = { param($d) Stop-HkzInputDialog $d 'ｷｬﾝｾﾙ' }   # half-width kana
     $open = {
         $main = Enter-HkzMenuScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
         Assert-HkzNotOpen $main.ProcessId '建物概要 -'
@@ -3598,8 +3598,10 @@ plan, such as 1階母屋伏図 and 1階小屋梁伏図), and ［閉じる］ of 
 they are (new data: 寄棟, 4.0 寸, eaves 600 mm for each storey), which
 REPLACES the roofs entered or edited by hand; answers OK to 「手入力・編集された
 屋根をリセットして、…自動で生成します｡」, waits until HomesKZ2 answers with no
-message for 1.5 s (cancels 「屋根(自動生成)」 if it stays), then closes
-「屋根(手入力・編集)」
+message for 1.5 s, then closes 「屋根(手入力・編集)」. If 「屋根(自動生成)」 stays
+open (not surveyed), it is left as it is and an error is thrown. Whether roofs
+were made is told by the image of the drawing before and after: if it did not
+change, an error is thrown
 (docs/survey-results.md 39). Set the same pitch in 「屋根関連設定」
 (Set-HkzRoofSetting -Pitch).
 
@@ -3698,17 +3700,23 @@ function Invoke-HkzAutoInput {
 }
 
 # ［屋根自動生成］ of the CAD input (Invoke-HkzAutoInput 屋根; docs/survey-results.md 39).
+# Whether roofs were made is told by the image of the drawing (as
+# Remove-HkzAtticStorage), before ［屋根(手入力・編集)］ and after its window closed.
 function Invoke-HkzRoofAutoInput([int]$ProcessId, [int]$TimeoutSeconds) {
     $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) 0 $TimeoutSeconds
     $procId = $main.ProcessId
+    $view = Get-HkzPlanView $main
+    $imgBefore = Get-HkzPlanImage $view
     $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $main '屋根(手入力・編集)' }).Hwnd
     $edit = Wait-HkzExactWindow '屋根(手入力・編集)' $procId $TimeoutSeconds
     $auto = $null
+    $pressed = $false   # ［自動生成］ was pressed: 「屋根(自動生成)」 is not cancelled then
     try {
         $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $edit '屋根自動生成' }).Hwnd
         $auto = Wait-HkzExactWindow '屋根(自動生成)' $procId $TimeoutSeconds
         $before = @(Get-HkzTopWindow -ProcessId $procId | ForEach-Object Hwnd)
         $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $auto '自動生成' }).Hwnd
+        $pressed = $true
         # Its question is answered OK here: Close-HkzMessage would press キャンセル,
         # and no roof would be made.
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
@@ -3739,25 +3747,36 @@ function Invoke-HkzRoofAutoInput([int]$ProcessId, [int]$TimeoutSeconds) {
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
             # Done once HomesKZ2 answers again after the question with no message
-            # for 1.5 s (whether 「屋根(自動生成)」 closes is not surveyed: it is
-            # cancelled below if it stays), or, without the question (not seen in
-            # survey 39), once 「屋根(自動生成)」 has closed and the same holds.
-            $autoGone = -not ([HomesKZ.Native]::IsWindow($auto.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($auto.Hwnd))
-            if ($asked -or $autoGone) {
-                $busy = -not [HomesKZ.Native]::Idle($main.Hwnd, 1000) -or ([HomesKZ.Native]::IsWindow($auto.Hwnd) -and -not [HomesKZ.Native]::Idle($auto.Hwnd, 1000))
+            # for 1.5 s, or, without the question (not seen in survey 39), once
+            # 「屋根(自動生成)」 has closed and the same holds.
+            $autoShown = [HomesKZ.Native]::IsWindow($auto.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($auto.Hwnd)
+            if ($asked -or -not $autoShown) {
+                $busy = -not [HomesKZ.Native]::Idle($main.Hwnd, 1000) -or ($autoShown -and -not [HomesKZ.Native]::Idle($auto.Hwnd, 1000))
                 if ($busy) { $quiet = $null }
                 elseif (-not $quiet) { $quiet = [DateTime]::UtcNow }
                 elseif (([DateTime]::UtcNow - $quiet).TotalSeconds -ge 1.5) { break }
             }
         }
-    } finally {
-        foreach ($w in @($auto, $edit)) {
-            if ($w -and [HomesKZ.Native]::IsWindow($w.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($w.Hwnd)) {
-                try { $null = Invoke-HkzButton $w $(if ($w -eq $edit) { '閉じる' } else { 'キャンセル' }) } catch { try { Close-HkzWindow $w } catch { Write-Verbose "could not close '$($w.Title)': $_" } }
-                Start-Sleep -Milliseconds 300
-            }
+        # Whether 「屋根(自動生成)」 closes by itself after ［自動生成］ is not
+        # surveyed, nor what キャンセル would do then: it is left as it is.
+        if ([HomesKZ.Native]::IsWindow($auto.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($auto.Hwnd)) {
+            throw (New-HkzError "「屋根(自動生成)」 stayed open after ［自動生成］ (not surveyed): it is left open; close it on the screen")
         }
+        $null = Invoke-HkzButton $edit '閉じる'
+        $until = [DateTime]::UtcNow.AddSeconds(5)
+        while ([DateTime]::UtcNow -lt $until -and [HomesKZ.Native]::IsWindow($edit.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($edit.Hwnd)) { Start-Sleep -Milliseconds 100 }
+        if ([HomesKZ.Native]::IsWindow($edit.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($edit.Hwnd)) { throw (New-HkzError "「屋根(手入力・編集)」 did not close") }
+    } catch {
+        # Before ［自動生成］, nothing was changed: the windows are cancelled and closed.
+        if (-not $pressed) {
+            if ($auto) { Stop-HkzInputDialog $auto }
+            if ([HomesKZ.Native]::IsWindow($edit.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($edit.Hwnd)) { try { $null = Invoke-HkzButton $edit '閉じる' } catch { Write-Verbose "could not close '$($edit.Title)': $_" } }
+        }
+        throw
     }
+    $diff = Compare-HkzPlanImage $imgBefore (Get-HkzPlanImage (Get-HkzPlanView (Get-HkzMainWindow $procId)))
+    Write-Verbose "pixels changed: $diff"
+    if ($diff -eq 0) { throw (New-HkzError 'the drawing did not change after ［自動生成］ of 屋根: no roof was made') }
     [pscustomobject]@{ Target = '屋根'; Title = (Get-HkzMainWindow $procId).Title }
 }
 
@@ -5617,13 +5636,14 @@ clicks the corners -Point in order, then the first one again, which ends the
 area (docs/survey-results.md 39). The corners must enclose a section bounded by
 horizontal members (横架材). Closes the notices that tell what was reset and
 ends the input. Whether the area was entered is told by the image of the
-drawing (PrintWindow, kept in memory only), taken after ［柱･水平面］ before
-［火打構面］ and after pressing ［柱･水平面］ again: if it did not change, an error
-is thrown. Undo-HkzEdit takes it away.
+drawing (PrintWindow, kept in memory only), taken out of the input in the same
+way before and after (［柱･水平面］, then ［壁材種］ opened and closed): if it did
+not change, an error is thrown. Undo-HkzEdit takes it away.
 
 The points are grid numbers as Get-HkzGridLine gives them, turned into places
-on the drawing as 910 mm modules: in data whose module (ﾓｼﾞｭｰﾙ幅) is not 910 mm,
-or with a partly changed module width, the places are wrong (survey 39).
+on the drawing as 910 mm modules: data whose module (ﾓｼﾞｭｰﾙ幅 of the status bar)
+is not 910 mm is refused with an ArgumentException; with a partly changed
+module width (which cannot be read) the places are wrong (survey 39).
 
 .PARAMETER Storey
 The storey as the CAD input shows it: 1 to 3.
@@ -5658,12 +5678,18 @@ function Add-HkzHorizontalBrace {
     try {
         $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
         $procId = $main.ProcessId
-        $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $main '柱･水平面' }).Hwnd
+        # The places are worked out as 910 mm modules (survey 39: IFC data can have another).
+        $module = [regex]::Match((@([HomesKZ.Native]::StatusTexts($main.Hwnd, 3000)) -join ' '), 'ﾓｼﾞｭｰﾙ幅:(\d+)mm')
+        if ($module.Success -and $module.Groups[1].Value -cne '910') { throw (New-Object System.ArgumentException "the module of this data is $($module.Groups[1].Value) mm (ﾓｼﾞｭｰﾙ幅): the points are worked out only for 910 mm") }
+        if (-not $module.Success) { Write-Warning 'cannot read ﾓｼﾞｭｰﾙ幅 from the status bar: the points are worked out as 910 mm modules' }
+        # ［柱･水平面］, then out of the input (［壁材種］ opened and closed), in the
+        # same way before and after: the images are of the same display.
+        $pillar = { $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) '柱･水平面' }).Hwnd; Exit-HkzCadInput (Get-HkzMainWindow $procId) $TimeoutSeconds }
+        & $pillar
         $diff = -1
         try {
             $before = @(Get-HkzTopWindow -ProcessId $procId | ForEach-Object Hwnd)
-            $press = Find-HkzRetry { Get-HkzButtonLoose $main '火打構面' }
-            # The image before: out of the input, after ［柱･水平面］.
+            # The image before.
             $xs = @(for ($i = 0; $i -lt $n; $i++) { $Point[2 * $i] })
             $ys = @(for ($i = 0; $i -lt $n; $i++) { $Point[2 * $i + 1] })
             $cx = ($xs | Measure-Object -Average).Average
@@ -5672,7 +5698,8 @@ function Add-HkzHorizontalBrace {
             $pts = @(for ($i = 0; $i -lt $n; $i++) { , (Get-HkzPlanSpanPoint $view $xs[$i] $ys[$i]) })
             [HomesKZ.Native]::PostMove($view.Hwnd, $pts[0][0], $pts[0][1])
             $imgBefore = Get-HkzPlanImage $view
-            $null = Invoke-HkzPress $press.Hwnd
+            $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) '柱･水平面' }).Hwnd
+            $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) '火打構面' }).Hwnd
             # Its guide (OK), then the input of the points.
             $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
             while ($true) {
@@ -5685,11 +5712,11 @@ function Add-HkzHorizontalBrace {
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
             foreach ($p in ($pts + , $pts[0])) { Send-HkzPlanStep $view $p }
-            # The image after is taken out of the input (［柱･水平面］ pressed again, as
-            # before ［火打構面］, with the mouse where it was), so that lines the
-            # input draws between the clicks do not count.
-            $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) '柱･水平面' }).Hwnd
+            # The image after, out of the input as before (lines the input draws
+            # between the clicks do not count), with the mouse where it was.
+            Exit-HkzCadInput (Get-HkzMainWindow $procId) $TimeoutSeconds
             Complete-HkzEdit $procId
+            & $pillar
             [HomesKZ.Native]::PostMove($view.Hwnd, $pts[0][0], $pts[0][1])
             $diff = Compare-HkzPlanImage $imgBefore (Get-HkzPlanImage $view)
         } finally { Exit-HkzCadInput (Get-HkzMainWindow $procId) $TimeoutSeconds }
