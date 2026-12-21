@@ -952,16 +952,21 @@ $script:InputScreens = @{
 # its button whose text starts with $Button. Returns the dialog and the main window.
 function Open-HkzInputDialog([int]$ProcessId, [string]$Screen, [string]$Button, [string]$Title, [int]$TimeoutSeconds) {
     $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens[$Screen]
-    # Pressing the button while its dialog is open makes HomesKZ2 fail and quit
-    # (「既に表示されているフォームをモーダル ダイアログ ボックスとして表示できません。」,
-    # Ver.5.20, docs/survey-results.md 39).
-    $open = @(Get-HkzTopWindow -Title $Title -ProcessId $main.ProcessId | Where-Object { [HomesKZ.Native]::IsWindowVisible($_.Hwnd) })
-    if ($open.Count -gt 0) { throw (New-HkzError "'$($open[0].Title)' is already open: close it first") }
+    Assert-HkzNotOpen $main.ProcessId $Title
     $b = @(Get-HkzButtonStarting $main $Button | Where-Object { $_.Enabled })
     if ($b.Count -ne 1) { throw (New-HkzError "expected 1 button '$Button' in '$($main.Title)', found $($b.Count)") }
     $null = Invoke-HkzPress $b[0].Hwnd
     $dialog = Wait-HkzWindow -Title $Title -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds
     return @($dialog, $main)
+}
+
+# Throws if a window whose title contains $Title is shown: pressing the button
+# of a dialog while it is open makes HomesKZ2 fail and quit (「既に表示されている
+# フォームをモーダル ダイアログ ボックスとして表示できません。」, Ver.5.20,
+# docs/survey-results.md 39).
+function Assert-HkzNotOpen([int]$ProcId, [string]$Title) {
+    $open = @(Get-HkzTopWindow -Title $Title -ProcessId $ProcId | Where-Object { [HomesKZ.Native]::IsWindowVisible($_.Hwnd) })
+    if ($open.Count -gt 0) { throw (New-HkzError "'$($open[0].Title)' is already open: close it first") }
 }
 
 # The notices that only tell that a change reset results (parts of their
@@ -2954,6 +2959,7 @@ function Set-HkzClearHeight {
     $cancel = { param($d) try { $null = Invoke-HkzButton $d 'ｷｬﾝｾﾙ' } catch { Write-Verbose "could not cancel '$($d.Title)': $_" } }   # half-width kana
     $open = {
         $main = Enter-HkzMenuScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
+        Assert-HkzNotOpen $main.ProcessId '建物概要 -'
         $null = Invoke-HkzButtonAt $main -Width 94 -Height 50 -Offset 17, 81
         Wait-HkzWindow -Title '建物概要 -' -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds
     }
@@ -3035,6 +3041,7 @@ function Set-HkzSiteCondition {
     $cancel = { param($d) try { $null = Invoke-HkzButton $d 'ｷｬﾝｾﾙ' } catch { Write-Verbose "could not cancel '$($d.Title)': $_" } }   # half-width kana
     $open = {
         $main = Enter-HkzMenuScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
+        Assert-HkzNotOpen $main.ProcessId '建物概要 -'
         $null = Invoke-HkzButtonAt $main -Width 94 -Height 50 -Offset 17, 81
         Wait-HkzWindow -Title '建物概要 -' -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds
     }
@@ -3720,13 +3727,23 @@ function Invoke-HkzRoofAutoInput([int]$ProcessId, [int]$TimeoutSeconds) {
                     $quiet = $null
                     continue
                 }
+                # A notice that results were reset (OK only) is answered.
+                $t = $msg[0].Text
+                if (@($script:ResetNotices + $script:EditNotices | Where-Object { $_ -and (Test-HkzTextHas $t $_) }).Count -gt 0) {
+                    $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $msg[0].Hwnd; Title = $msg[0].Title }) 'OK'
+                    $before += $msg[0].Hwnd
+                    $quiet = $null
+                    continue
+                }
                 Close-HkzMessage $msg[0]
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
             # Done once HomesKZ2 answers again after the question with no message
             # for 1.5 s (whether 「屋根(自動生成)」 closes is not surveyed: it is
-            # cancelled below if it stays).
-            if ($asked) {
+            # cancelled below if it stays), or, without the question (not seen in
+            # survey 39), once 「屋根(自動生成)」 has closed and the same holds.
+            $autoGone = -not ([HomesKZ.Native]::IsWindow($auto.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($auto.Hwnd))
+            if ($asked -or $autoGone) {
                 $busy = -not [HomesKZ.Native]::Idle($main.Hwnd, 1000) -or ([HomesKZ.Native]::IsWindow($auto.Hwnd) -and -not [HomesKZ.Native]::Idle($auto.Hwnd, 1000))
                 if ($busy) { $quiet = $null }
                 elseif (-not $quiet) { $quiet = [DateTime]::UtcNow }
