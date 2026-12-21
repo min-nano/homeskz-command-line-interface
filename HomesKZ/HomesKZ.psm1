@@ -965,7 +965,9 @@ function Open-HkzInputDialog([int]$ProcessId, [string]$Screen, [string]$Button, 
 # フォームをモーダル ダイアログ ボックスとして表示できません。」, Ver.5.20,
 # docs/survey-results.md 39).
 function Assert-HkzNotOpen([int]$ProcId, [string]$Title) {
-    $open = @(Get-HkzTopWindow -Title $Title -ProcessId $ProcId | Where-Object { [HomesKZ.Native]::IsWindowVisible($_.Hwnd) })
+    # The main window's title has the name of the data, which may contain $Title.
+    $main = (Get-HkzMainWindow $ProcId).Hwnd
+    $open = @(Get-HkzTopWindow -Title $Title -ProcessId $ProcId | Where-Object { $_.Hwnd -ne $main -and [HomesKZ.Native]::IsWindowVisible($_.Hwnd) })
     if ($open.Count -gt 0) { throw (New-HkzError "'$($open[0].Title)' is already open: close it first") }
 }
 
@@ -3349,7 +3351,14 @@ function Set-HkzRoofSetting {
         } catch { Stop-HkzInputDialog $dialog; throw }
         Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
         $out = [ordered]@{ RoofingSpec = $RoofingSpec; UpliftCapacity = $UpliftCapacity }
-        if ($PSBoundParameters.ContainsKey('Pitch')) { $out.Pitch = $Pitch }
+        if ($PSBoundParameters.ContainsKey('Pitch')) {
+            # Read back the pitch HomesKZ2 kept (it may show 4 as 「4.0」).
+            $dialog = (Open-HkzInputDialog $ProcessId '計算' '屋根関連設定' '屋根関連設定' $TimeoutSeconds)[0]
+            try { $kept = [HomesKZ.Native]::Text((Get-HkzEditOnLine $dialog (Get-HkzLabelLoose $dialog '屋根勾配'))) } finally { Stop-HkzInputDialog $dialog }
+            $v = 0.0
+            if (-not [double]::TryParse($kept, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v) -or [Math]::Abs($v - $Pitch) -gt 0.005) { throw (New-HkzError "「屋根勾配」 of 「屋根関連設定」 shows '$kept', not $Pitch") }
+            $out.Pitch = $v
+        }
         [pscustomobject]$out
     } finally { Exit-HkzLock $lock }
 }
