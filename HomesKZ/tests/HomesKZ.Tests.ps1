@@ -83,6 +83,10 @@ Describe 'calculations' {
         @{ cmd = 'Invoke-HkzCalc'; calc = '耐震等級' }
         @{ cmd = 'Export-HkzReport'; calc = '接合部' }
         @{ cmd = 'Export-HkzReport'; calc = '耐震等級' }
+        @{ cmd = 'Invoke-HkzCalc'; calc = '性能表示壁量計算' }
+        @{ cmd = 'Invoke-HkzCalc'; calc = '床倍率' }
+        @{ cmd = 'Export-HkzReport'; calc = '性能表示偏心率・四分割法' }
+        @{ cmd = 'Export-HkzReport'; calc = '性能表示接合部' }
     ) {
         $params = @{ Calculation = $calc; ProcessId = 1 }
         if ($cmd -eq 'Export-HkzReport') { $params.Path = Join-Path $TestDrive "$calc.pdf" }
@@ -98,6 +102,16 @@ Describe 'calculations' {
         $calcs['接合部'].Via | Should -Be '壁量計算'
         $calcs['耐震等級'].Judge | Should -Be '耐震等級チェック'
         $calcs['耐震等級'].Print | Should -Not -BeNullOrEmpty
+    }
+
+    It 'tells the screens of the two tabs apart by the tab (#7)' {
+        $calcs = & $script:Module { $script:Calculations }
+        foreach ($k in $calcs.Keys) { $calcs[$k].Tab | Should -BeIn @('建築基準法', '住宅性能表示') }
+        # The same buttons on both tabs: only the tab tells them.
+        $calcs['性能表示偏心率'].Button | Should -Be $calcs['偏心率'].Button
+        $calcs['性能表示偏心率'].Tab | Should -Not -Be $calcs['偏心率'].Tab
+        $calcs['性能表示接合部'].Tab | Should -Be '住宅性能表示'
+        $calcs['床倍率'].Table | Should -Be '床倍率判定表'
     }
 
     It 'rejects an unknown calculation' {
@@ -625,6 +639,61 @@ Describe 'messages' {
         }
         & $script:Module { Clear-HkzStaleMessage 1 }
         @($script:Pressed) | Should -Be @('7 OK')
+    }
+
+    It 'throws an unexpected message while waiting, without waiting for the timeout (#12)' {
+        Mock -ModuleName HomesKZ Get-HkzTopWindow { }
+        Mock -ModuleName HomesKZ Get-HkzMessage { New-Message 12 '性能表示の判定画面が未確認です。' }
+        Mock -ModuleName HomesKZ Close-HkzMessage { [void]$script:Pressed.Add("$($Message.Hwnd) closed") }
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        { & $script:Module { Wait-HkzWindow -Title '印刷選択' -TimeoutSeconds 30 } } | Should -Throw '*HomesKZ2 says: 性能表示の判定画面が未確認です。*'
+        $watch.Elapsed.TotalSeconds | Should -BeLessThan 10
+        @($script:Pressed) | Should -Be @('12 closed')
+    }
+
+    It 'closes the window waited for when it comes after the message was closed (#12)' {
+        $script:Closed = [System.Collections.ArrayList]::new()
+        Mock -ModuleName HomesKZ Get-HkzTopWindow { if ($script:Pressed.Count -gt 0) { [pscustomobject]@{ Hwnd = [IntPtr]30; Title = '印刷選択'; ProcessId = 1 } } }
+        Mock -ModuleName HomesKZ Get-HkzMessage { if ($script:Pressed.Count -eq 0) { New-Message 13 '認定番号は表記されません。' } }
+        Mock -ModuleName HomesKZ Close-HkzMessage { [void]$script:Pressed.Add("$($Message.Hwnd) closed") }
+        Mock -ModuleName HomesKZ Close-HkzWindow { [void]$script:Closed.Add($Window.Title) }
+        { & $script:Module { Wait-HkzWindow -Title '印刷選択' -TimeoutSeconds 30 } } | Should -Throw '*認定番号は表記されません。*'
+        @($script:Closed) | Should -Be @('印刷選択')
+    }
+
+    It 'does not close the window waited for after a question was cancelled (#12)' {
+        $script:Closed = [System.Collections.ArrayList]::new()
+        Mock -ModuleName HomesKZ Get-HkzChild {
+            [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.BUTTON.app.0'; Enabled = $true; Text = 'OK' }
+            [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.BUTTON.app.0'; Enabled = $true; Text = 'キャンセル' }
+        }
+        Mock -ModuleName HomesKZ Get-HkzTopWindow { if ($script:Pressed.Count -gt 0) { [pscustomobject]@{ Hwnd = [IntPtr]31; Title = '印刷選択'; ProcessId = 1 } } }
+        Mock -ModuleName HomesKZ Get-HkzMessage { if ($script:Pressed.Count -eq 0) { New-Message 17 'このまま帳票を出力してよろしいですか？' } }
+        Mock -ModuleName HomesKZ Close-HkzMessage { [void]$script:Pressed.Add("$($Message.Hwnd) closed") }
+        Mock -ModuleName HomesKZ Close-HkzWindow { [void]$script:Closed.Add($Window.Title) }
+        { & $script:Module { Wait-HkzWindow -Title '印刷選択' -TimeoutSeconds 30 } } | Should -Throw '*よろしいですか*'
+        @($script:Pressed) | Should -Be @('17 closed')
+        @($script:Closed).Count | Should -Be 0
+    }
+
+    It 'leaves a message to the timeout with -AllowMessage' {
+        Mock -ModuleName HomesKZ Get-HkzTopWindow { }
+        Mock -ModuleName HomesKZ Get-HkzMessage { New-Message 14 '許容応力度計算が未計算です。' }
+        { & $script:Module { Wait-HkzWindow -Title '印刷選択' -TimeoutSeconds 3 -AllowMessage } } | Should -Throw '*no HomesKZ2 window with title*'
+        @($script:Pressed).Count | Should -Be 0
+    }
+
+    It 'throws when the start screen finds no license (#13)' {
+        Mock -ModuleName HomesKZ Get-HkzChild { [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.STATIC.app.0'; Enabled = $true; Text = "選択可能なライセンスが`r`n見つかりませんでした。" } }
+        { & $script:Module { Test-HkzLicense ([pscustomobject]@{ Hwnd = [IntPtr]15; Title = 'ホームズ君「構造EX」 へようこそ' }) } } | Should -Throw '*found no license*'
+        Mock -ModuleName HomesKZ Get-HkzChild { [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.STATIC.app.0'; Enabled = $true; Text = 'Ver.5.20' } }
+        { & $script:Module { Test-HkzLicense ([pscustomobject]@{ Hwnd = [IntPtr]15; Title = 'ホームズ君「構造EX」 へようこそ' }) } } | Should -Not -Throw
+    }
+
+    It 'stops on a line-broken text of -StopOn (#13)' {
+        Mock -ModuleName HomesKZ Get-HkzTopWindow { [pscustomobject]@{ Hwnd = [IntPtr]16; Title = 'ホームズ君「構造EX」 へようこそ'; ProcessId = 1 } }
+        Mock -ModuleName HomesKZ Get-HkzChild { [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.STATIC.app.0'; Enabled = $true; Text = "選択可能なライセンスが`r`n見つかりませんでした。" } }
+        { & $script:Module { Wait-HkzWindow -Label 'データを開きました。' -TimeoutSeconds 30 -StopOn @($script:NoLicenseText) } } | Should -Throw '*ライセンス*'
     }
 }
 
