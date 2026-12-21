@@ -1390,6 +1390,7 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
         # No caution: the window has the table of 【不備】 alone (docs/survey-results.md 38).
         $want = if ($Cautions -le 0) { 1 } else { 2 }
         if ($grids.Count -lt $want) { throw (New-HkzError "expected $want tables in '$($Check.Title)', found $($grids.Count)") }
+        if ($Cautions -le 0 -and $grids.Count -ge 2) { Write-Warning "入力不備チェック has a second table although no caution was counted: only 【不備】 was read" }
         $tables = @(@{ Name = 'Errors'; Grid = $grids[0]; Count = $Errors; Head = '不備' })
         if ($Cautions -gt 0) { $tables += @{ Name = 'Cautions'; Grid = $grids[1]; Count = $Cautions; Head = '注意' } }
         foreach ($t in $tables) {
