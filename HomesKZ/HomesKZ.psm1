@@ -1092,7 +1092,13 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
 
 # Cancels an input dialog, best effort (used before throwing).
 function Stop-HkzInputDialog($Dialog, [string]$Cancel = 'キャンセル') {
-    try { $null = Invoke-HkzButton $Dialog $Cancel } catch { Write-Verbose "could not cancel '$($Dialog.Title)': $_" }
+    # Some dialogs have it in half-width kana (「建物概要」: ｷｬﾝｾﾙ): the other is tried too.
+    $other = if ($Cancel -ceq 'キャンセル') { 'ｷｬﾝｾﾙ' } elseif ($Cancel -ceq 'ｷｬﾝｾﾙ') { 'キャンセル' } else { $null }
+    try { $null = Invoke-HkzButton $Dialog $Cancel }
+    catch {
+        if ($other) { try { $null = Invoke-HkzButton $Dialog $other } catch { Write-Verbose "could not cancel '$($Dialog.Title)': $_" } }
+        else { Write-Verbose "could not cancel '$($Dialog.Title)': $_" }
+    }
     # Wait (at most 5 s) until it is gone: a press on its owner meanwhile is lost.
     $until = [DateTime]::UtcNow.AddSeconds(5)
     while ([DateTime]::UtcNow -lt $until -and [HomesKZ.Native]::IsWindow($Dialog.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Dialog.Hwnd)) { Start-Sleep -Milliseconds 100 }
@@ -3599,9 +3605,9 @@ they are (new data: 寄棟, 4.0 寸, eaves 600 mm for each storey), which
 REPLACES the roofs entered or edited by hand; answers OK to 「手入力・編集された
 屋根をリセットして、…自動で生成します｡」, waits until HomesKZ2 answers with no
 message for 1.5 s, then closes 「屋根(手入力・編集)」. If 「屋根(自動生成)」 stays
-open (not surveyed), it is left as it is and an error is thrown. Whether roofs
-were made is told by the image of the drawing before and after: if it did not
-change, an error is thrown
+open (not surveyed), it is left as it is and an error is thrown. If the image
+of the drawing of the storey shown did not change, a warning says so (the
+same roof made again, or no roof over that storey)
 (docs/survey-results.md 39). Set the same pitch in 「屋根関連設定」
 (Set-HkzRoofSetting -Pitch).
 
@@ -3700,8 +3706,8 @@ function Invoke-HkzAutoInput {
 }
 
 # ［屋根自動生成］ of the CAD input (Invoke-HkzAutoInput 屋根; docs/survey-results.md 39).
-# Whether roofs were made is told by the image of the drawing (as
-# Remove-HkzAtticStorage), before ［屋根(手入力・編集)］ and after its window closed.
+# The image of the drawing is compared before ［屋根(手入力・編集)］ and after its
+# window closed: no change is a warning.
 function Invoke-HkzRoofAutoInput([int]$ProcessId, [int]$TimeoutSeconds) {
     $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) 0 $TimeoutSeconds
     $procId = $main.ProcessId
@@ -3774,9 +3780,11 @@ function Invoke-HkzRoofAutoInput([int]$ProcessId, [int]$TimeoutSeconds) {
         }
         throw
     }
+    # Only a warning: the storey shown may have no roof (one under a full upper
+    # storey), and the same roof made again draws the same.
     $diff = Compare-HkzPlanImage $imgBefore (Get-HkzPlanImage (Get-HkzPlanView (Get-HkzMainWindow $procId)))
     Write-Verbose "pixels changed: $diff"
-    if ($diff -eq 0) { throw (New-HkzError 'the drawing did not change after ［自動生成］ of 屋根: no roof was made') }
+    if ($diff -eq 0) { Write-Warning 'the drawing of the storey shown did not change after ［自動生成］ of 屋根 (expected if the same roof was there, or none is over this storey)' }
     [pscustomobject]@{ Target = '屋根'; Title = (Get-HkzMainWindow $procId).Title }
 }
 
