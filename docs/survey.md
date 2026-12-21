@@ -338,10 +338,10 @@ PR 52 で、画面を待つ間に答え方を知らないメッセージが出�
 
 付属の住木邸の複製と box.ifc で行う。保存しない。終わったら複製を消す。
 
-- [ ] #7: 住宅性能表示の配置で `Invoke-HkzCalc -Calculation 性能表示偏心率`・`性能表示四分割法` と、それぞれの `Export-HkzReport`（帳票のチェックの状態・ページ数）
-- [ ] #3: 「プラン選択」でプラン 3 を作って `Import-HkzIfc -IntoCurrentPlan`（box.ifc）。プラン 1・2 が変わらないか（35 と同じく `Export-HkzIfc` で比べる）。「プラン選択」の表の「選択」の列の ★ の位置を、表の窓の画像（`[HomesKZ.Native]` の画像の取得）から行ごとに読み分けられるか（★ の行と他の行で画素が違うか）
-- [ ] #26: 平屋（box.ifc を平屋で読み込んだデータ）で、［表示範囲］を［自動］にしてから `Get-HkzGridLine`・`Invoke-HkzAutoInput 梁伏図` の後の［2階床］で `Get-HkzBeam`。梁が無ければ、その旨
-- [ ] #21: 26 の残り（box.ifc を読み込み e2e と同じ入力をした後の入力不備 4 項目を `Invoke-HkzAllowableStressCalc` の例外・`CautionItems` で読み、それぞれの入力の画面と手順を調べる。入れられたら［計算実行］に進めるか）
+- [x] #7: 住宅性能表示の配置で `Invoke-HkzCalc -Calculation 性能表示偏心率`・`性能表示四分割法` と、それぞれの `Export-HkzReport`（帳票のチェックの状態・ページ数）
+- [x] #3: 「プラン選択」でプラン 3 を作って `Import-HkzIfc -IntoCurrentPlan`（box.ifc）。プラン 1・2 が変わらないか（35 と同じく `Export-HkzIfc` で比べる）。「プラン選択」の表の「選択」の列の ★ の位置を、表の窓の画像（`[HomesKZ.Native]` の画像の取得）から行ごとに読み分けられるか（★ の行と他の行で画素が違うか）
+- [x] #26: 平屋（box.ifc を平屋で読み込んだデータ）で、［表示範囲］を［自動］にしてから `Get-HkzGridLine`・`Invoke-HkzAutoInput 梁伏図` の後の［2階床］で `Get-HkzBeam`。梁が無ければ、その旨
+- [x] #21: 26 の残り（box.ifc を読み込み e2e と同じ入力をした後の入力不備 4 項目を `Invoke-HkzAllowableStressCalc` の例外・`CautionItems` で読み、それぞれの入力の画面と手順を調べる。入れられたら［計算実行］に進めるか）
 - [ ] #5・#6: 33 の残り（表示倍率 125 %）。設定 > ディスプレイ > 拡大縮小を変える操作が computer use の許可の範囲で行えない場合は、行わずにその旨を書く。行えたら、終わったら必ず 100 % に戻す
 
 ## 報告の書き方
