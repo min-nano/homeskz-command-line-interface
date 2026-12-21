@@ -3767,11 +3767,15 @@ function Invoke-HkzAllowableStressCalc {
         # With no caution, the window (769 x 294) has no 【注意】 at all, nor its
         # table (Ver.5.20, docs/survey-results.md 38): 0 then.
         $counts = Find-HkzRetry {
-            $hasCaution = @(Get-HkzChild $check.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -ceq '【注意】' }).Count -gt 0
-            # Taken as none only in the small window (294 high; with 【注意】 410 or
-            # more), not while its label may still be on its way.
-            if (-not $hasCaution -and [HomesKZ.Native]::Rect($check.Hwnd)[3] -ge 350) { throw (New-HkzError "expected 1 label '【注意】' in '$($check.Title)', found 0") }
-            @((Read-HkzCountRightOf $check '【不備】'), $(if ($hasCaution) { Read-HkzCountRightOf $check '【注意】' } else { 0 }))
+            $noCaution = {
+                $kids = @(Get-HkzChild $check.Hwnd)
+                (@($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -ceq '【注意】' }).Count -eq 0) -and (@(Select-HkzCheckGrid $kids).Count -eq 1)
+            }
+            # Taken as none only when the window has one table and no label
+            # 【注意】, twice 0.3 s apart (not while its parts are still made).
+            $none = $false
+            if (& $noCaution) { Start-Sleep -Milliseconds 300; $none = & $noCaution }
+            @((Read-HkzCountRightOf $check '【不備】'), $(if ($none) { 0 } else { Read-HkzCountRightOf $check '【注意】' }))
         }
         $errors = $counts[0]; $cautions = $counts[1]
         Write-Verbose "不備 $errors, 注意 $cautions"
@@ -5820,7 +5824,7 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
                 # The first press may still bring the plan: taken then. A plan
                 # that the data has not (平屋: 「平屋では2階小屋伏図は入力できません。」,
                 # docs/survey-results.md 38): the next one.
-                $shown = try { & $wait $o $TimeoutSeconds -Or $Plan } catch { if ($_.Exception.Message.Contains('入力できません')) { Write-Verbose "skipped $($o): $($_.Exception.Message)"; continue }; throw }
+                $shown = try { & $wait $o $TimeoutSeconds -Or $Plan } catch { if ($_.Exception.Message.Contains('平屋では') -and $_.Exception.Message.Contains('入力できません')) { Write-Verbose "skipped $($o): $($_.Exception.Message)"; continue }; throw }
                 if (-not $shown) { throw (New-HkzError "the plan 【$($o)伏図】 was not shown within $TimeoutSeconds s (the status bar shows '$((& $status) -join ' ')')") }
                 # The press of $o may be handled after the plan showed: wait until
                 # HomesKZ2 has handled it, then look again.
