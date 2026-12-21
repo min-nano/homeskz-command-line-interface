@@ -952,6 +952,11 @@ $script:InputScreens = @{
 # its button whose text starts with $Button. Returns the dialog and the main window.
 function Open-HkzInputDialog([int]$ProcessId, [string]$Screen, [string]$Button, [string]$Title, [int]$TimeoutSeconds) {
     $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens[$Screen]
+    # Pressing the button while its dialog is open makes HomesKZ2 fail and quit
+    # (「既に表示されているフォームをモーダル ダイアログ ボックスとして表示できません。」,
+    # Ver.5.20, docs/survey-results.md 39).
+    $open = @(Get-HkzTopWindow -Title $Title -ProcessId $main.ProcessId | Where-Object { [HomesKZ.Native]::IsWindowVisible($_.Hwnd) })
+    if ($open.Count -gt 0) { throw (New-HkzError "'$($open[0].Title)' is already open: close it first") }
     $b = @(Get-HkzButtonStarting $main $Button | Where-Object { $_.Enabled })
     if ($b.Count -ne 1) { throw (New-HkzError "expected 1 button '$Button' in '$($main.Title)', found $($b.Count)") }
     $null = Invoke-HkzPress $b[0].Hwnd
@@ -2976,6 +2981,119 @@ function Set-HkzClearHeight {
 
 <#
 .SYNOPSIS
+Sets the seismic zone factor, the base wind speed and the snow depth of 「建物概要」.
+
+.DESCRIPTION
+Shows the menu screen and opens 「建物概要」 (as Set-HkzClearHeight), sets what
+is given, and presses OK; at least one must be given. The dialog is opened
+again to check what was kept. The ground type, the terrain category, the
+live loads and the route of the calculation are not in 「建物概要」
+(docs/survey-results.md 39): the terrain category is set by
+Set-HkzExternalForce -TerrainCategory.
+
+.PARAMETER SeismicZone
+The seismic zone factor Z (「地震地域係数Z」): 1.0, 0.9, 0.8 and 0.7 are its radio
+buttons; another value is entered by hand (「任意入力」).
+
+.PARAMETER WindSpeed
+The base wind speed V0 in m/s (「基準風速Vo(m/sec)」): one of the items of its
+list (30, 32, ... 46).
+
+.PARAMETER SnowDepth
+The vertical snow depth in cm (「垂直積雪量」).
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 120.
+#>
+function Set-HkzSiteCondition {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [ValidateRange(0.1, 2.0)]
+        [double]$SeismicZone,
+        [ValidateRange(1, 100)]
+        [int]$WindSpeed,
+        [ValidateRange(1, 1000)]
+        [int]$SnowDepth,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 120
+    )
+    $ErrorActionPreference = 'Stop'
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $hasZ = $PSBoundParameters.ContainsKey('SeismicZone')
+    if (-not $hasZ -and -not $WindSpeed -and -not $SnowDepth) { throw (New-Object System.ArgumentException 'Give at least one of -SeismicZone, -WindSpeed and -SnowDepth.') }
+    # The radio button of Z, or 任意入力 and the text of its edit box.
+    $zRadio = $null; $zText = $null
+    if ($hasZ) {
+        $zRadio = switch ($SeismicZone) { 1.0 { '1.0' } 0.9 { '0.9' } 0.8 { '0.8' } 0.7 { '0.7（沖縄県）' } default { '任意入力' } }
+        if ($zRadio -ceq '任意入力') { $zText = $SeismicZone.ToString('0.00', $inv) }
+    }
+    $cancel = { param($d) try { $null = Invoke-HkzButton $d 'ｷｬﾝｾﾙ' } catch { Write-Verbose "could not cancel '$($d.Title)': $_" } }   # half-width kana
+    $open = {
+        $main = Enter-HkzMenuScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
+        $null = Invoke-HkzButtonAt $main -Width 94 -Height 50 -Offset 17, 81
+        Wait-HkzWindow -Title '建物概要 -' -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds
+    }
+    $field = { param($d, $label) Get-HkzEditOnLine $d (Get-HkzLabelLoose $d $label) }
+    $lock = Enter-HkzLock
+    try {
+        $dialog = & $open
+        try {
+            if ($zRadio) { Set-HkzRadio $dialog $zRadio }
+            if ($zText) { Set-HkzEditText (Get-HkzZoneBox $dialog) $zText '地震地域係数Z' }
+            # The heading as shown (compared without white space).
+            if ($WindSpeed) { $null = Select-HkzFieldItem $dialog (Get-HkzLabelLoose $dialog $script:WindSpeedLabel).Text ([string]$WindSpeed) }
+            if ($SnowDepth) { Set-HkzEditText (& $field $dialog '垂直積雪量：') ([string]$SnowDepth) '垂直積雪量' }
+        } catch { & $cancel $dialog; throw }
+        Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds 'ｷｬﾝｾﾙ'
+
+        $dialog = & $open
+        try {
+            $kept = [ordered]@{}
+            if ($zRadio) {
+                $kept.SeismicZone = if (-not (Test-HkzOn $dialog $zRadio)) { "not $zRadio" } elseif ($zText) { [HomesKZ.Native]::Text((Get-HkzZoneBox $dialog)) } else { $zRadio }
+            }
+            if ($WindSpeed) {
+                $c = [HomesKZ.Native]::FieldNear((Get-HkzLabelLoose $dialog $script:WindSpeedLabel).Hwnd, $true)
+                $items = @([HomesKZ.Native]::ComboItems($c)); $i = [HomesKZ.Native]::ComboCur($c)
+                $kept.WindSpeed = if ($i -ge 0 -and $i -lt $items.Count) { $items[$i] } else { '' }
+            }
+            if ($SnowDepth) { $kept.SnowDepth = [HomesKZ.Native]::Text((& $field $dialog '垂直積雪量：')) }
+        } finally { & $cancel $dialog }
+        $num = { param($t, $want) $v = 0.0; [double]::TryParse($t, [System.Globalization.NumberStyles]::Float, $inv, [ref]$v) -and [Math]::Abs($v - $want) -le 0.005 }
+        $bad = @()
+        if ($zRadio) {
+            $okZ = if ($zText) { & $num $kept.SeismicZone $SeismicZone } else { $kept.SeismicZone -ceq $zRadio }
+            if (-not $okZ) { $bad += "地震地域係数Z shows '$($kept.SeismicZone)'" }
+        }
+        if ($WindSpeed -and $kept.WindSpeed -cne [string]$WindSpeed) { $bad += "基準風速 shows '$($kept.WindSpeed)'" }
+        if ($SnowDepth -and -not (& $num $kept.SnowDepth $SnowDepth)) { $bad += "垂直積雪量 shows '$($kept.SnowDepth)'" }
+        if ($bad.Count -gt 0) { throw (New-HkzError ("「建物概要」 did not keep the values: {0}" -f ($bad -join '; '))) }
+        $out = [ordered]@{}
+        if ($hasZ) { $out.SeismicZone = $SeismicZone }
+        if ($WindSpeed) { $out.WindSpeed = $WindSpeed }
+        if ($SnowDepth) { $out.SnowDepth = $SnowDepth }
+        [pscustomobject]$out
+    } finally { Exit-HkzLock $lock }
+}
+
+# The heading of the base wind speed in 「建物概要」 (Ver.5.20, docs/survey-results.md 39).
+$script:WindSpeedLabel = '基準風速Vo(m/sec)：'
+
+# The edit box of 「任意入力」 of 「地震地域係数Z」 in 「建物概要」: the one on the line
+# of the radio button 「任意入力」, to its right (Ver.5.20: 33 x 19).
+function Get-HkzZoneBox($Dialog) {
+    $r = @(Get-HkzChild $Dialog.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq '任意入力' })
+    if ($r.Count -ne 1) { throw (New-HkzError "expected 1 radio button '任意入力' in '$($Dialog.Title)', found $($r.Count)") }
+    return (Get-HkzEditOnLine $Dialog $r[0])
+}
+
+<#
+.SYNOPSIS
 Sets the dead loads (固定荷重) of 「荷重設定」 by their load patterns (許容応力度計算).
 
 .DESCRIPTION
@@ -3050,16 +3168,24 @@ function Set-HkzLoadSetting {
 
 <#
 .SYNOPSIS
-Sets 「建物の最高高さと軒高さの平均」 of 「外力設定」 (許容応力度計算).
+Sets 「建物の最高高さと軒高さの平均」 and/or 「地表面粗度区分」 of 「外力設定」 (許容応力度計算).
 
 .DESCRIPTION
 Shows the input screen 荷重外力 of 許容応力度計算 and opens ［外力設定］, gives
-the height to 「建物の最高高さと軒高さの平均」 and presses OK. Then opens
-「外力設定」 again to read the value HomesKZ2 kept (the other values shown in
-the window change only after OK), and closes it with キャンセル.
+the height to 「建物の最高高さと軒高さの平均」 and/or chooses the terrain
+category, and presses OK. Then opens 「外力設定」 again to read what HomesKZ2
+kept (the other values shown in the window change only after OK), and closes
+it with キャンセル. At least one of -AverageHeight and -TerrainCategory must be given.
+
+The four radio buttons of 「地表面粗度区分」 have no text: they are, from the
+left, Ⅰ to Ⅳ (the columns of the table under them; Ver.5.20,
+docs/survey-results.md 39). New data has Ⅲ.
 
 .PARAMETER AverageHeight
 The average of the highest height and the eaves height of the building, in m (> 0).
+
+.PARAMETER TerrainCategory
+The terrain category (地表面粗度区分): 1 to 4 for Ⅰ to Ⅳ.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -3071,31 +3197,76 @@ function Set-HkzExternalForce {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
-        [Parameter(Mandatory = $true)]
         [ValidateRange(0.01, 1000)]
         [double]$AverageHeight,
+        [ValidateRange(1, 4)]
+        [int]$TerrainCategory,
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
         [int]$TimeoutSeconds = 120
     )
     $ErrorActionPreference = 'Stop'
+    $hasHeight = $PSBoundParameters.ContainsKey('AverageHeight')
+    if (-not $hasHeight -and -not $TerrainCategory) { throw (New-Object System.ArgumentException 'Give -AverageHeight and/or -TerrainCategory.') }
     $label = '建物の最高高さと軒高さの平均'
     $text = $AverageHeight.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+    $open = { (Open-HkzInputDialog $ProcessId '荷重外力' '外力設定' '外力設定' $TimeoutSeconds)[0] }
     $lock = Enter-HkzLock
     try {
-        $dialog = (Open-HkzInputDialog $ProcessId '荷重外力' '外力設定' '外力設定' $TimeoutSeconds)[0]
-        try { Set-HkzFieldText $dialog $label $text } catch { Stop-HkzInputDialog $dialog; throw }
+        $dialog = & $open
+        try {
+            if ($hasHeight) { Set-HkzFieldText $dialog $label $text }
+            if ($TerrainCategory) {
+                $r = (Get-HkzTerrainRadio $dialog)[$TerrainCategory - 1]
+                $null = Invoke-HkzPress $r
+                Start-Sleep -Milliseconds 200
+                if (-not (Test-HkzAccOn $r)) { throw (New-HkzError "the radio button $TerrainCategory of 「地表面粗度区分」 is not on after it was pressed") }
+            }
+        } catch { Stop-HkzInputDialog $dialog; throw }
         Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
         # Read back what HomesKZ2 kept (it shows 「3.50」 for 3.5).
-        $dialog = (Open-HkzInputDialog $ProcessId '荷重外力' '外力設定' '外力設定' $TimeoutSeconds)[0]
-        $kept = [HomesKZ.Native]::Text([HomesKZ.Native]::FieldNear((Get-HkzLabel $dialog $label), $false))
-        Stop-HkzInputDialog $dialog
-        $value = 0.0
-        if (-not [double]::TryParse($kept, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$value) -or [Math]::Abs($value - $AverageHeight) -gt 0.005) {
-            throw (New-HkzError "'$label' shows '$kept', not $text")
+        $dialog = & $open
+        try {
+            $kept = if ($hasHeight) { [HomesKZ.Native]::Text([HomesKZ.Native]::FieldNear((Get-HkzLabel $dialog $label), $false)) } else { $null }
+            $on = if ($TerrainCategory) { @(Get-HkzTerrainRadio $dialog | ForEach-Object { Test-HkzAccOn $_ }) } else { @() }
+        } finally { Stop-HkzInputDialog $dialog }
+        $out = [ordered]@{}
+        if ($hasHeight) {
+            $value = 0.0
+            if (-not [double]::TryParse($kept, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$value) -or [Math]::Abs($value - $AverageHeight) -gt 0.005) {
+                throw (New-HkzError "'$label' shows '$kept', not $text")
+            }
+            $out.AverageHeight = $value
         }
-        [pscustomobject]@{ AverageHeight = $value }
+        if ($TerrainCategory) {
+            $which = @(for ($i = 0; $i -lt $on.Count; $i++) { if ($on[$i]) { $i + 1 } })
+            if ($which.Count -ne 1 -or $which[0] -ne $TerrainCategory) { throw (New-HkzError "「地表面粗度区分」 has $(if ($which.Count) { $which -join ', ' } else { 'none' }) on, not $TerrainCategory") }
+            $out.TerrainCategory = $TerrainCategory
+        }
+        [pscustomobject]$out
     } finally { Exit-HkzLock $lock }
+}
+
+# The four radio buttons of 「地表面粗度区分」 in 「外力設定」, from the left (Ⅰ to Ⅳ):
+# radio buttons (MSAA role 45) without text on the line of the heading, to its
+# right (Ver.5.20: 13 x 13, docs/survey-results.md 39).
+function Get-HkzTerrainRadio($Dialog) {
+    $l = Get-HkzLabelLoose $Dialog '地表面粗度区分'
+    $lr = $l.Rect
+    $r = @(Get-HkzChild $Dialog.Hwnd | Where-Object {
+            $_.Visible -and -not $_.Text -and $_.Rect[0] -gt $lr[0] + $lr[2] -and
+            [Math]::Abs(($_.Rect[1] + $_.Rect[3] / 2) - ($lr[1] + $lr[3] / 2)) -le [Math]::Max($lr[3], $_.Rect[3]) / 2 -and
+            [HomesKZ.Native]::AccRole($_.Hwnd) -eq 45
+        } | Sort-Object { $_.Rect[0] })
+    if ($r.Count -ne 4) { throw (New-HkzError "expected 4 radio buttons of 「地表面粗度区分」 in '$($Dialog.Title)', found $($r.Count)") }
+    return @($r | ForEach-Object { $_.Hwnd })
+}
+
+# Whether the check box or radio button $Hwnd is on (MSAA).
+function Test-HkzAccOn([IntPtr]$Hwnd) {
+    $state = [HomesKZ.Native]::AccState($Hwnd)
+    if ($state -lt 0) { throw (New-HkzError 'cannot read whether a button is on (MSAA)') }
+    return (($state -band 0x10) -ne 0)
 }
 
 <#
@@ -3105,7 +3276,8 @@ Sets the roofing material (屋根葺き材) of 「屋根関連設定」 (許容�
 .DESCRIPTION
 Shows the screen 許容応力度計算 and opens ［屋根関連設定］. In 「１．屋根葺き材の
 設定」, gives the specification (仕様) and the short-term allowable uplift load
-(短期許容引き上げ荷重) that are given, and presses OK. Setting the dialog with OK
+(短期許容引き上げ荷重) that are given, and the roof pitch of the dimensions for
+the checks (「屋根勾配」), and presses OK. Setting the dialog with OK
 also counts as 「屋根関連設定」 done.
 
 .PARAMETER RoofingSpec
@@ -3113,6 +3285,13 @@ The specification of the roofing material (仕様), such as its product name.
 
 .PARAMETER UpliftCapacity
 The short-term allowable uplift load of the roofing material, in N/㎡ (> 0).
+
+.PARAMETER Pitch
+The roof pitch (寸, such as 4 for 4寸) of 「①②③の検定に使用する寸法」 (「屋根勾配」).
+It must be that of the roof of the CAD input (Invoke-HkzAutoInput 屋根), or
+許容応力度計算 has the input error 「屋根関連設定で設定された屋根勾配とCAD入力された屋根の
+勾配が一致しません。」. HomesKZ2 refuses OK while the specification and the uplift
+load are empty: give them too in new data.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -3127,6 +3306,8 @@ function Set-HkzRoofSetting {
         [string]$RoofingSpec,
         [ValidateRange(1, 1000000)]
         [double]$UpliftCapacity,
+        [ValidateRange(0, 20)]
+        [double]$Pitch,
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
         [int]$TimeoutSeconds = 120
@@ -3135,6 +3316,8 @@ function Set-HkzRoofSetting {
     $fields = [ordered]@{}
     if ($PSBoundParameters.ContainsKey('RoofingSpec')) { $fields['仕様：'] = $RoofingSpec }
     if ($PSBoundParameters.ContainsKey('UpliftCapacity')) { $fields['短期許容引き上げ荷重：'] = $UpliftCapacity.ToString([System.Globalization.CultureInfo]::InvariantCulture) }
+    if ($PSBoundParameters.ContainsKey('Pitch')) { $fields['屋根勾配'] = $Pitch.ToString([System.Globalization.CultureInfo]::InvariantCulture) }
+    if ($fields.Count -eq 0) { throw (New-Object System.ArgumentException 'Give at least one of -RoofingSpec, -UpliftCapacity and -Pitch.') }
     $lock = Enter-HkzLock
     try {
         $dialog = (Open-HkzInputDialog $ProcessId '計算' '屋根関連設定' '屋根関連設定' $TimeoutSeconds)[0]
@@ -3149,7 +3332,9 @@ function Set-HkzRoofSetting {
             }
         } catch { Stop-HkzInputDialog $dialog; throw }
         Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
-        [pscustomobject]@{ RoofingSpec = $RoofingSpec; UpliftCapacity = $UpliftCapacity }
+        $out = [ordered]@{ RoofingSpec = $RoofingSpec; UpliftCapacity = $UpliftCapacity }
+        if ($PSBoundParameters.ContainsKey('Pitch')) { $out.Pitch = $Pitch }
+        [pscustomobject]$out
     } finally { Exit-HkzLock $lock }
 }
 
@@ -3164,6 +3349,10 @@ Shows the input screen 基礎伏図 of 許容応力度計算 and opens ［基礎
 sets what is given, and presses OK. Parameters that are not given are left as
 they are; at least one must be given. These are the values for the whole
 building (each foundation can differ by 「基礎個別設定」, not handled here).
+
+HomesKZ2 refuses OK while none of the ties is on (as in data read from an
+IFC): -ShearRebarTie must then be given, or an ArgumentException is thrown
+before anything is changed.
 
 HomesKZ2 then notes, for 緊結あり (フックあり), the width of the foundation beam
 that the shear reinforcement needs, and 「梁せい計算の結果がリセットされました。」;
@@ -3193,21 +3382,26 @@ Its pitch (mm).
 The width of the foundation beam b (mm, 「基礎梁幅 b」).
 
 .PARAMETER AboveGroundHeight
-The height of the foundation beam above the ground Dg (mm, 「地上高さ Dg」). The
-caution of 許容応力度計算 asks 400 or more.
+The height of the foundation beam above the ground Dg (mm, 「地上高さ Dg」; the
+height of the upstand). The caution of 許容応力度計算 asks 400 or more.
 
 .PARAMETER SlabThickness
 The thickness of the slab d (mm, 「底盤厚 d」). A べた基礎 whose slab is 1/30 of
 the short side of a section or thinner cannot be checked (input error 127).
 
+.PARAMETER SlabAboveGround
+The height of the slab above the ground dh (mm, 「底盤地上高さ dh」).
+
 .PARAMETER EmbedmentDepth
-The depth of embedment Df (mm, 「根入れ深さ Df」).
+The depth of embedment of the outer foundation Df (mm, 「根入れ深さ Df (外周部)」).
 
 .PARAMETER CoverAboveGround
-The cover above the ground dt (mm, 「かぶり厚さ dt」; the caution asks 50 or more).
+The cover of the upstand dt (mm, 「かぶり厚さ dt (立上がり部分)」; the caution asks
+50 or more).
 
 .PARAMETER CoverInGround
-The cover in the ground fdt (mm, 「かぶり厚さ fdt」; the caution asks 70 or more).
+The cover of the part on the ground fdt (mm, 「かぶり厚さ fdt (接地部分)」; the
+caution asks 70 or more).
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -3238,6 +3432,8 @@ function Set-HkzFoundationSpec {
         [ValidateRange(1, 10000)]
         [int]$SlabThickness,
         [ValidateRange(1, 10000)]
+        [int]$SlabAboveGround,
+        [ValidateRange(1, 10000)]
         [int]$EmbedmentDepth,
         [ValidateRange(1, 1000)]
         [int]$CoverAboveGround,
@@ -3252,13 +3448,18 @@ function Set-HkzFoundationSpec {
     $sizes = @($script:FoundationSizeLabels.Keys | Where-Object { $bound.ContainsKey($_) })
     $given = @('ShearRebarTie', 'BearingCapacity', 'SlabRebarShort', 'SlabRebarShortPitch', 'SlabRebarLong', 'SlabRebarLongPitch') + $sizes | Where-Object { $bound.ContainsKey($_) }
     if (@($given).Count -eq 0) { throw (New-Object System.ArgumentException 'Give at least one setting.') }
-    $radio = if ($ShearRebarTie) { @{ 'フックあり' = '緊結あり (フックあり)'; 'ユニット鉄筋等' = '緊結あり (ユニット鉄筋等)'; '設計者判断' = '緊結あり (設計者判断)'; 'フックなし' = '緊結なし (フックなし)' }[$ShearRebarTie] } else { $null }
+    $radio = if ($ShearRebarTie) { $script:TieRadios[[array]::IndexOf(@('フックあり', 'ユニット鉄筋等', '設計者判断', 'フックなし'), $ShearRebarTie)] } else { $null }
     $qa = if ($PSBoundParameters.ContainsKey('BearingCapacity')) { $BearingCapacity.ToString([System.Globalization.CultureInfo]::InvariantCulture) } else { $null }
     $open = { (Open-HkzInputDialog $ProcessId '基礎伏図' '基礎 仕様設定' '基礎 仕様設定' $TimeoutSeconds)[0] }
     $lock = Enter-HkzLock
     try {
         $dialog = & $open
         try {
+            # OK is refused while none of the ties is on (「［基礎梁のせん断補強筋と主筋の緊結］が\n
+            # 未設定です。…」, as in data read from an IFC: docs/survey-results.md 39).
+            if (-not $radio -and @($script:TieRadios | Where-Object { Test-HkzOn $dialog $_ }).Count -eq 0) {
+                throw (New-Object System.ArgumentException '「基礎梁のせん断補強筋と主筋の緊結」 is not set in this data, and HomesKZ2 refuses OK without it: give -ShearRebarTie too')
+            }
             if ($radio) { Set-HkzRadio $dialog $radio }
             if ($null -ne $qa) { Set-HkzFieldText $dialog $script:QaLabel $qa }
             if ($SlabRebarShort) { $null = Select-HkzFieldItem $dialog '短辺' $SlabRebarShort }
@@ -3308,17 +3509,21 @@ function Set-HkzFoundationSpec {
 # The heading of qa in 「基礎 仕様設定」 (Ver.5.20).
 $script:QaLabel = 'qa ＝'
 
+# The radio buttons of 「基礎梁のせん断補強筋と主筋の緊結」 in 「基礎 仕様設定」, in the
+# order of the values of -ShearRebarTie (Ver.5.20).
+$script:TieRadios = @('緊結あり (フックあり)', '緊結あり (ユニット鉄筋等)', '緊結あり (設計者判断)', '緊結なし (フックなし)')
+
 # The headings of the sizes (mm) in 「基礎 仕様設定」 by the parameter of
-# Set-HkzFoundationSpec (survey 13 and 38, Ver.5.20; compared without spaces). The
-# two covers are told apart by their symbols: dt above the ground (地上部分), fdt
-# in the ground (接地部分, the footing).
+# Set-HkzFoundationSpec (Ver.5.20, docs/survey-results.md 39; compared without
+# white space, as some are on two lines).
 $script:FoundationSizeLabels = [ordered]@{
     BeamWidth         = '基礎梁幅 b'
     AboveGroundHeight = '地上高さ Dg'
     SlabThickness     = '底盤厚 d'
-    EmbedmentDepth    = '根入れ深さ Df'
-    CoverAboveGround  = 'かぶり厚さ dt'
-    CoverInGround     = 'かぶり厚さ fdt'
+    SlabAboveGround   = '底盤地上高さdh'
+    EmbedmentDepth    = '根入れ深さDf(外周部)'
+    CoverAboveGround  = 'かぶり厚さdt(立上がり部分)'
+    CoverInGround     = 'かぶり厚さfdt(接地部分)'
 }
 
 # The edit box of the size $Key (a key of $script:FoundationSizeLabels) in 「基礎 仕様設定」:
@@ -3361,7 +3566,7 @@ function Get-HkzSlabPitchBox($Dialog) {
 
 <#
 .SYNOPSIS
-Runs ［全自動］ of 構造区画, 基礎伏図 or the beams (梁伏図, 許容応力度計算), with the conditions as they are.
+Runs ［全自動］ of 構造区画, 基礎伏図 or the beams (梁伏図, 許容応力度計算), or ［屋根自動生成］ of the CAD input, with the conditions as they are.
 
 .DESCRIPTION
 構造区画: shows the input screen 構造区画設定 and presses ［全自動］, which
@@ -3381,8 +3586,16 @@ conditions as they are), OK to each 「「…伏図」を自動入力しまし�
 plan, such as 1階母屋伏図 and 1階小屋梁伏図), and ［閉じる］ of the check result
 (「伏図配置チェック結果－…」). Run it after 構造区画.
 
+屋根: shows the CAD input screen, presses ［屋根(手入力・編集)］ and in its window
+［屋根自動生成］, and in 「屋根(自動生成)」 ［自動生成］ with the conditions as
+they are (new data: 寄棟, 4.0 寸, eaves 600 mm for each storey), which
+REPLACES the roofs entered or edited by hand; answers OK to 「手入力・編集された
+屋根をリセットして、…自動で生成します｡」, then closes 「屋根(手入力・編集)」
+(docs/survey-results.md 39). Set the same pitch in 「屋根関連設定」
+(Set-HkzRoofSetting -Pitch).
+
 .PARAMETER Target
-構造区画, 基礎伏図 or 梁伏図.
+構造区画, 基礎伏図, 梁伏図 or 屋根.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -3395,7 +3608,7 @@ function Invoke-HkzAutoInput {
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true, Position = 0)]
-        [ValidateSet('構造区画', '基礎伏図', '梁伏図')]
+        [ValidateSet('構造区画', '基礎伏図', '梁伏図', '屋根')]
         [string]$Target,
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
@@ -3404,6 +3617,7 @@ function Invoke-HkzAutoInput {
     $ErrorActionPreference = 'Stop'
     $lock = Enter-HkzLock
     try {
+        if ($Target -eq '屋根') { return (Invoke-HkzRoofAutoInput $ProcessId $TimeoutSeconds) }
         $screen = if ($Target -eq '梁伏図') { '床伏図' } else { $Target }
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens[$screen]
         $procId = $main.ProcessId
@@ -3472,6 +3686,54 @@ function Invoke-HkzAutoInput {
         if ($msg.Count -gt 0) { Close-HkzMessage $msg[0]; throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)") }
         [pscustomobject]@{ Target = $Target; Title = (Get-HkzMainWindow $procId).Title }
     } finally { Exit-HkzLock $lock }
+}
+
+# ［屋根自動生成］ of the CAD input (Invoke-HkzAutoInput 屋根; docs/survey-results.md 39).
+function Invoke-HkzRoofAutoInput([int]$ProcessId, [int]$TimeoutSeconds) {
+    $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) 0 $TimeoutSeconds
+    $procId = $main.ProcessId
+    $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $main '屋根(手入力・編集)' }).Hwnd
+    $edit = Wait-HkzExactWindow '屋根(手入力・編集)' $procId $TimeoutSeconds
+    $auto = $null
+    try {
+        $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $edit '屋根自動生成' }).Hwnd
+        $auto = Wait-HkzExactWindow '屋根(自動生成)' $procId $TimeoutSeconds
+        $before = @(Get-HkzTopWindow -ProcessId $procId | ForEach-Object Hwnd)
+        $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $auto '自動生成' }).Hwnd
+        # Its question is answered OK here: Close-HkzMessage would press キャンセル,
+        # and no roof would be made.
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        $asked = $false
+        $quiet = $null
+        while ($true) {
+            if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "［自動生成］ of 屋根 did not finish within $TimeoutSeconds s") }
+            Start-Sleep -Milliseconds 300
+            $msg = @(Get-HkzMessage $procId | Where-Object { $before -notcontains $_.Hwnd })
+            if ($msg.Count -gt 0) {
+                if (-not $asked -and (Test-HkzTextHas $msg[0].Text '手入力・編集された屋根をリセットして')) {
+                    $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $msg[0].Hwnd; Title = $msg[0].Title }) 'OK'
+                    $asked = $true
+                    $quiet = $null
+                    continue
+                }
+                Close-HkzMessage $msg[0]
+                throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
+            }
+            # Done once 「屋根(自動生成)」 has closed after the question, with no
+            # message for 1 s.
+            if ($asked -and -not ([HomesKZ.Native]::IsWindow($auto.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($auto.Hwnd))) {
+                if (-not $quiet) { $quiet = [DateTime]::UtcNow } elseif (([DateTime]::UtcNow - $quiet).TotalSeconds -ge 1) { break }
+            }
+        }
+    } finally {
+        foreach ($w in @($auto, $edit)) {
+            if ($w -and [HomesKZ.Native]::IsWindow($w.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($w.Hwnd)) {
+                try { $null = Invoke-HkzButton $w $(if ($w -eq $edit) { '閉じる' } else { 'キャンセル' }) } catch { try { Close-HkzWindow $w } catch { Write-Verbose "could not close '$($w.Title)': $_" } }
+                Start-Sleep -Milliseconds 300
+            }
+        }
+    }
+    [pscustomobject]@{ Target = '屋根'; Title = (Get-HkzMainWindow $procId).Title }
 }
 
 <#
@@ -3824,21 +4086,22 @@ function Invoke-HkzAllowableStressCalc {
         $procId = $main.ProcessId
         $null = Invoke-HkzPress (Get-HkzButtonLoose $main '計算実行').Hwnd
         $check = Wait-HkzWindow -Title '入力不備チェック' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
-        # With no caution, the window (769 x 294) has no 【注意】 at all, nor its
-        # table (Ver.5.20, docs/survey-results.md 38): 0 then.
+        # With no caution, the window has no 【注意】 at all, nor its text or
+        # table (Ver.5.20, docs/survey-results.md 38 and 39; its height grows with
+        # the errors: 769 x 294 for 4, 769 x 402 for 8): 0 then.
         $counts = Find-HkzRetry {
+            # The size of the window when it has one table and none of the labels
+            # of 【注意】; $null otherwise.
             $noCaution = {
                 $kids = @(Get-HkzChild $check.Hwnd)
-                $r = [HomesKZ.Native]::Rect($check.Hwnd)
-                # The window without 【注意】 is 769 x 294, with it 769 x 410 or
-                # more (Ver.5.20, 100 %): its shape, which scaling keeps.
-                $low = $r[2] -gt 0 -and ($r[3] / $r[2]) -lt 0.45
-                $low -and (@($kids | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -ceq '【注意】' }).Count -eq 0) -and (@(Select-HkzCheckGrid $kids).Count -eq 1)
+                $labels = @($kids | Where-Object { (Test-HkzLabel $_) -and ($_.Text.Trim() -ceq '【注意】' -or $_.Text.Contains('以下の注意項目があります')) })
+                if ($labels.Count -eq 0 -and @(Select-HkzCheckGrid $kids).Count -eq 1) { (@([HomesKZ.Native]::Rect($check.Hwnd)) -join ',') } else { $null }
             }
-            # Taken as none only when the window has the low shape, one table
-            # and no label 【注意】, twice 0.3 s apart (not while it is made).
+            # Taken as none only when it is so twice 0.5 s apart with the window
+            # of the same size (not while it is made).
             $none = $false
-            if (& $noCaution) { Start-Sleep -Milliseconds 300; $none = & $noCaution }
+            $first = & $noCaution
+            if ($first) { Start-Sleep -Milliseconds 500; $none = ((& $noCaution) -ceq $first) }
             @((Read-HkzCountRightOf $check '【不備】'), $(if ($none) { 0 } else { Read-HkzCountRightOf $check '【注意】' }))
         }
         $errors = $counts[0]; $cautions = $counts[1]
@@ -5310,6 +5573,90 @@ function Remove-HkzAtticStorage {
     } finally { Exit-HkzLock $lock }
 }
 
+<#
+.SYNOPSIS
+Adds a horizontal angle-braced area (火打構面) on the CAD input drawing.
+
+.DESCRIPTION
+Shows the storey on the CAD input screen, presses ［柱･水平面］ and ［火打構面］,
+answers OK to 「横架材で囲まれた区画を火打構面の範囲として入力してください。」, and
+clicks the corners -Point in order, then the first one again, which ends the
+area (docs/survey-results.md 39). The corners must enclose a section bounded by
+horizontal members (横架材). Closes the notices that tell what was reset and
+ends the input. Whether the area was entered is told by the image of the
+drawing (PrintWindow, kept in memory only): if it did not change, an error is
+thrown. Undo-HkzEdit takes it away.
+
+The points are grid numbers as Get-HkzGridLine gives them, turned into places
+on the drawing as 910 mm modules: in data whose module (ﾓｼﾞｭｰﾙ幅) is not 910 mm,
+or with a partly changed module width, the places are wrong (survey 39).
+
+.PARAMETER Storey
+The storey as the CAD input shows it: 1 to 3.
+
+.PARAMETER Point
+The corners as grid numbers: x1, y1, x2, y2, ... (3 corners or more), in
+order around the area. All must fit in the drawing shown at once.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 60.
+#>
+function Add-HkzHorizontalBrace {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 3)]
+        [int]$Storey,
+        [Parameter(Mandatory = $true)]
+        [double[]]$Point,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    if ($Point.Count % 2 -ne 0 -or $Point.Count -lt 6) { throw (New-Object System.ArgumentException 'Give -Point as x1, y1, x2, y2, ... with 3 corners or more.') }
+    $n = $Point.Count / 2
+    $lock = Enter-HkzLock
+    try {
+        $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
+        $procId = $main.ProcessId
+        $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $main '柱･水平面' }).Hwnd
+        $diff = -1
+        try {
+            $before = @(Get-HkzTopWindow -ProcessId $procId | ForEach-Object Hwnd)
+            $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $main '火打構面' }).Hwnd
+            # Its guide (OK), then the input of the points.
+            $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+            while ($true) {
+                if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "no guide of 火打構面 within $TimeoutSeconds s after ［火打構面］") }
+                Start-Sleep -Milliseconds 300
+                $msg = @(Get-HkzMessage $procId | Where-Object { $before -notcontains $_.Hwnd })
+                if ($msg.Count -eq 0) { continue }
+                if (Test-HkzTextHas $msg[0].Text '火打構面の範囲として') { $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $msg[0].Hwnd; Title = $msg[0].Title }) 'OK'; break }
+                Close-HkzMessage $msg[0]
+                throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
+            }
+            $xs = @(for ($i = 0; $i -lt $n; $i++) { $Point[2 * $i] })
+            $ys = @(for ($i = 0; $i -lt $n; $i++) { $Point[2 * $i + 1] })
+            $cx = ($xs | Measure-Object -Average).Average
+            $cy = ($ys | Measure-Object -Average).Average
+            $view = Show-HkzPlanPoint (Get-HkzMainWindow $procId) $cx $cy $TimeoutSeconds $Point
+            $pts = @(for ($i = 0; $i -lt $n; $i++) { , (Get-HkzPlanSpanPoint $view $xs[$i] $ys[$i]) })
+            [HomesKZ.Native]::PostMove($view.Hwnd, $pts[0][0], $pts[0][1])
+            $imgBefore = Get-HkzPlanImage $view
+            foreach ($p in ($pts + , $pts[0])) { Send-HkzPlanStep $view $p }
+            $diff = Compare-HkzPlanImage $imgBefore (Get-HkzPlanImage $view)
+        } finally { Exit-HkzCadInput (Get-HkzMainWindow $procId) $TimeoutSeconds }
+        Write-Verbose "pixels changed: $diff"
+        if ($diff -eq 0) { throw (New-HkzError "the drawing did not change after the corners of 火打構面 were clicked (they may not enclose a section bounded by horizontal members)") }
+        [pscustomobject]@{ Storey = $Storey; Point = $Point; Added = $true }
+    } finally { Exit-HkzLock $lock }
+}
+
 # ---------------------------------------------------------------- walls, openings, dimensions (#24)
 
 # The size of the table of 「壁材種」 (Ver.5.20, 100 %): 216 x 273; its rows are
@@ -6567,5 +6914,5 @@ function Get-HkzIfcBeam {
     }
 }
 
-Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Set-HkzBeamLevel, Get-HkzIfcBeam, Get-HkzColumn, Set-HkzColumnBuckling, Add-HkzColumn, Remove-HkzAtticStorage, Add-HkzBoardWall, Move-HkzOpening, Resize-HkzOpening, Add-HkzDimensionPoint
+Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Set-HkzBeamLevel, Get-HkzIfcBeam, Get-HkzColumn, Set-HkzColumnBuckling, Add-HkzColumn, Remove-HkzAtticStorage, Add-HkzBoardWall, Move-HkzOpening, Resize-HkzOpening, Add-HkzDimensionPoint, Set-HkzSiteCondition, Add-HkzHorizontalBrace
 
