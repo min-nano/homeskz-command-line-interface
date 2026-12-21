@@ -3304,7 +3304,10 @@ The roof pitch (寸, such as 4 for 4寸) of 「①②③の検定に使用する
 It must be that of the roof of the CAD input (Invoke-HkzAutoInput 屋根), or
 許容応力度計算 has the input error 「屋根関連設定で設定された屋根勾配とCAD入力された屋根の
 勾配が一致しません。」. HomesKZ2 refuses OK while the specification and the uplift
-load are empty: give them too in new data.
+load are empty: give them too in new data. Once the CAD input has roofs,
+HomesKZ2 refuses OK until 「屋根面ピーク風力係数」 is set (「屋根面ピーク風力係数で
+未設定の項目があります。…」, thrown; survey 40): set this before
+Invoke-HkzAutoInput 屋根.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -3605,9 +3608,11 @@ they are (new data: 寄棟, 4.0 寸, eaves 600 mm for each storey), which
 REPLACES the roofs entered or edited by hand; answers OK to 「手入力・編集された
 屋根をリセットして、…自動で生成します｡」, waits until HomesKZ2 answers with no
 message for 1.5 s, then closes 「屋根(手入力・編集)」. If 「屋根(自動生成)」 stays
-open (not surveyed), it is left as it is and an error is thrown. If the image
-of the drawing of the storey shown did not change, a warning says so (the
-same roof made again, or no roof over that storey)
+open (not surveyed), it is left as it is and an error is thrown. The roofs
+made cannot be read (the plan does not change: docs/survey-results.md 40).
+Run Set-HkzRoofSetting first: with roofs, HomesKZ2 refuses OK of 「屋根関連設定」
+until the peak wind pressure coefficients of the roof (屋根面ピーク風力係数) are
+set, which the command does not do
 (docs/survey-results.md 39). Set the same pitch in 「屋根関連設定」
 (Set-HkzRoofSetting -Pitch).
 
@@ -3706,13 +3711,11 @@ function Invoke-HkzAutoInput {
 }
 
 # ［屋根自動生成］ of the CAD input (Invoke-HkzAutoInput 屋根; docs/survey-results.md 39).
-# The image of the drawing is compared before ［屋根(手入力・編集)］ and after its
-# window closed: no change is a warning.
+# The plan of the CAD input does not change with the roofs (survey 40): the result
+# is not read.
 function Invoke-HkzRoofAutoInput([int]$ProcessId, [int]$TimeoutSeconds) {
     $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) 0 $TimeoutSeconds
     $procId = $main.ProcessId
-    $view = Get-HkzPlanView $main
-    $imgBefore = Get-HkzPlanImage $view
     $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $main '屋根(手入力・編集)' }).Hwnd
     $edit = Wait-HkzExactWindow '屋根(手入力・編集)' $procId $TimeoutSeconds
     $auto = $null
@@ -3780,11 +3783,6 @@ function Invoke-HkzRoofAutoInput([int]$ProcessId, [int]$TimeoutSeconds) {
         }
         throw
     }
-    # Only a warning: the storey shown may have no roof (one under a full upper
-    # storey), and the same roof made again draws the same.
-    $diff = Compare-HkzPlanImage $imgBefore (Get-HkzPlanImage (Get-HkzPlanView (Get-HkzMainWindow $procId)))
-    Write-Verbose "pixels changed: $diff"
-    if ($diff -eq 0) { Write-Warning 'the drawing of the storey shown did not change after ［自動生成］ of 屋根 (expected if the same roof was there, or none is over this storey)' }
     [pscustomobject]@{ Target = '屋根'; Title = (Get-HkzMainWindow $procId).Title }
 }
 
@@ -5638,15 +5636,18 @@ function Remove-HkzAtticStorage {
 Adds a horizontal angle-braced area (火打構面) on the CAD input drawing.
 
 .DESCRIPTION
-Shows the storey on the CAD input screen, presses ［柱･水平面］ and ［火打構面］,
-answers OK to 「横架材で囲まれた区画を火打構面の範囲として入力してください。」, and
-clicks the corners -Point in order, then the first one again, which ends the
-area (docs/survey-results.md 39). The corners must enclose a section bounded by
-horizontal members (横架材). Closes the notices that tell what was reset and
-ends the input. Whether the area was entered is told by the image of the
-drawing (PrintWindow, kept in memory only), taken out of the input in the same
-way before and after (［柱･水平面］, then ［壁材種］ opened and closed): if it did
-not change, an error is thrown. Undo-HkzEdit takes it away.
+Shows the storey on the CAD input screen, presses ［柱･水平面］, the display
+［水平構面］ and ［火打構面］, answers OK to 「横架材で囲まれた区画を火打構面の範囲として
+入力してください。」, and clicks the corners -Point in order, then the first one
+again, which ends the area (docs/survey-results.md 39). HomesKZ2 takes corners
+that do not enclose a section bounded by horizontal members (横架材) too, and
+then reports 「火打構面に含まれていない火打が存在します。」 in the input check of
+許容応力度計算 (survey 40); an area over one already entered is refused
+(「火打ち構面を重複して入力することはできません。」, thrown). Closes the notices that
+tell what was reset and ends the input (［柱］, then ［壁材種］ opened and closed).
+Whether the area was entered is told by the image of the drawing in the display
+［水平構面］ (PrintWindow, kept in memory only), before ［火打構面］ and after ［水平構面］
+again: if it did not change, an error is thrown. Undo-HkzEdit takes it away.
 
 The points are grid numbers as Get-HkzGridLine gives them, turned into places
 on the drawing as 910 mm modules: data whose module (ﾓｼﾞｭｰﾙ幅 of the status bar)
@@ -5690,14 +5691,15 @@ function Add-HkzHorizontalBrace {
         $module = [regex]::Match((@([HomesKZ.Native]::StatusTexts($main.Hwnd, 3000)) -join ' '), 'ﾓｼﾞｭｰﾙ幅:(\d+)mm')
         if ($module.Success -and $module.Groups[1].Value -cne '910') { throw (New-Object System.ArgumentException "the module of this data is $($module.Groups[1].Value) mm (ﾓｼﾞｭｰﾙ幅): the points are worked out only for 910 mm") }
         if (-not $module.Success) { Write-Warning 'cannot read ﾓｼﾞｭｰﾙ幅 from the status bar: the points are worked out as 910 mm modules' }
-        # ［柱･水平面］, then out of the input (［壁材種］ opened and closed), in the
-        # same way before and after: the images are of the same display.
-        $pillar = { $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) '柱･水平面' }).Hwnd; Exit-HkzCadInput (Get-HkzMainWindow $procId) $TimeoutSeconds }
-        & $pillar
+        $press = { param($text) $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) $text }).Hwnd }
         $diff = -1
         try {
+            & $press '柱･水平面'
+            # The display ［水平構面］ draws the areas of 火打構面 (light blue); that of
+            # ［柱･水平面］ at first (柱/接合部) does not (docs/survey-results.md 40).
+            & $press '水平構面'
+            Complete-HkzEdit $procId
             $before = @(Get-HkzTopWindow -ProcessId $procId | ForEach-Object Hwnd)
-            # The image before.
             $xs = @(for ($i = 0; $i -lt $n; $i++) { $Point[2 * $i] })
             $ys = @(for ($i = 0; $i -lt $n; $i++) { $Point[2 * $i + 1] })
             $cx = ($xs | Measure-Object -Average).Average
@@ -5706,8 +5708,7 @@ function Add-HkzHorizontalBrace {
             $pts = @(for ($i = 0; $i -lt $n; $i++) { , (Get-HkzPlanSpanPoint $view $xs[$i] $ys[$i]) })
             [HomesKZ.Native]::PostMove($view.Hwnd, $pts[0][0], $pts[0][1])
             $imgBefore = Get-HkzPlanImage $view
-            $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) '柱･水平面' }).Hwnd
-            $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) '火打構面' }).Hwnd
+            & $press '火打構面'
             # Its guide (OK), then the input of the points.
             $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
             while ($true) {
@@ -5720,16 +5721,20 @@ function Add-HkzHorizontalBrace {
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
             foreach ($p in ($pts + , $pts[0])) { Send-HkzPlanStep $view $p }
-            # The image after, out of the input as before (lines the input draws
-            # between the clicks do not count), with the mouse where it was.
-            Exit-HkzCadInput (Get-HkzMainWindow $procId) $TimeoutSeconds
+            # The image after, in the display ［水平構面］ again (which also ends the
+            # input), with the mouse where it was.
+            & $press '水平構面'
             Complete-HkzEdit $procId
-            & $pillar
             [HomesKZ.Native]::PostMove($view.Hwnd, $pts[0][0], $pts[0][1])
             $diff = Compare-HkzPlanImage $imgBefore (Get-HkzPlanImage $view)
-        } finally { Exit-HkzCadInput (Get-HkzMainWindow $procId) $TimeoutSeconds }
+        } finally {
+            # On this screen, ［壁材種］ opens no window while it is the kind chosen
+            # (survey 40): ［柱］ first, which Exit-HkzCadInput then ends.
+            try { & $press '柱' } catch { Write-Verbose "could not press ［柱］: $_" }
+            Exit-HkzCadInput (Get-HkzMainWindow $procId) $TimeoutSeconds
+        }
         Write-Verbose "pixels changed: $diff"
-        if ($diff -eq 0) { throw (New-HkzError "the drawing did not change after the corners of 火打構面 were clicked (they may not enclose a section bounded by horizontal members)") }
+        if ($diff -eq 0) { throw (New-HkzError "the drawing (display 水平構面) did not change after the corners of 火打構面 were clicked: no area was entered") }
         [pscustomobject]@{ Storey = $Storey; Point = $Point; Added = $true }
     } finally { Exit-HkzLock $lock }
 }

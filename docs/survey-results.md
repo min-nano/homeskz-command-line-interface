@@ -1974,3 +1974,28 @@ Ver.5.20（HomesKZ2.exe 5.2.0.0）、表示倍率 100 %、USB のライセンス
 - #66: 線荷重・点荷重の入力、［特殊形状］
 - #68: 吹抜け
 - ［計算実行］（不備 1・9・68 が残った）
+
+# 調査 40（2026-12-22、Ver.5.20。PR 73 の確認）
+
+PR 73（c9da196）のモジュールで、`scripts/e2e-vm.ps1` と火打構面などを確かめた。表示倍率 100 %。
+
+## e2e: 69 手順のうち 67 合格
+
+- 失敗 1: `Export-HkzReport 耐震等級`（既知。基礎の入力の不備）
+- 失敗 2: `Set-HkzRoofSetting -RoofingSpec e2e -UpliftCapacity 2000 -Pitch 4` を `Invoke-HkzAutoInput 屋根` の後に行うと「HomesKZ2 says: 屋根面ピーク風力係数で未設定の項目があります。全ての項目を設定して下さい。」。勾配を付けず仕様と引き上げ荷重だけでも同じ。**ＣＡＤの屋根があると、「屋根面ピーク風力係数」（けらば先端・けらば頂部などのコンボ）を選ばないと「屋根関連設定」の OK が通らない**
+- 順序を逆（`Set-HkzRoofSetting -Pitch 4` → `Invoke-HkzAutoInput 屋根`）にすると両方とも合格し、不備 10（屋根勾配の不一致）は出ない。代わりに不備 9「屋根面ピーク風力係数の設定が行われていません。」が残る
+- `Set-HkzExternalForce -TerrainCategory`（2 → 3）・`Set-HkzSiteCondition -SeismicZone 0.9 -WindSpeed 34 -SnowDepth 40`・`-SeismicZone 1.2`（任意入力）・`Set-HkzFoundationSpec` の寸法（400・250・50・300・50・70）: 合格
+- 寸法の後、不備 127（底盤厚）と基礎の注意 98・99・100 は消えた。この回は不備 32「片端または両端が梁、柱に受けられていない梁」と注意 120「荷重を負担していない梁」が出た（屋根の自動生成の後）
+- `Invoke-HkzAutoInput 屋根` は合格したが、表示中の階の図は変わらなかった（ＣＡＤ入力の平面図に屋根は描かれないと考えられる）。屋根ができたことは不備 9 が出ることで分かる
+- `Set-HkzFoundationSpec -AboveGroundHeight 400`（`-ShearRebarTie` なし、IFC のデータ）: 緊結の ArgumentException で、窓は閉じた
+
+## 火打構面（`Add-HkzHorizontalBrace`）
+
+910 mm のモジュールの IFC（調査 39 の 910 ×5・4550 / 910 ×3・4550）で、表示範囲［自動］、構造区画・梁伏図の自動入力の後。
+
+- 外周の 4 隅（`-Point 10,10,20,10,20,18,10,18`）: 「no window '壁材種' within 60 s」で失敗（146 秒）。**火打構面は入り、不備 5 は消えた**。続けてもう一度実行すると「HomesKZ2 says: 火打ち構面を重複して入力することはできません。」
+- **［柱･水平面］の画面では、［壁材種］が選ばれた状態のとき、［壁材種］を押しても窓が開かない**。この状態が残ると `Get-HkzGridLine` も「no window '壁材種'」になった。［CAD］で元に戻る。先に［柱］を押すと［壁材種］の窓が開いた
+- ［柱］を先に押すようにした複製でも、「the drawing did not change…」になった。**［柱･水平面］の最初の表示（柱/接合部）では火打構面が描かれない**。表示を［水平構面］にすると水色の区画が見えた
+- 梁で囲まれていない 4 点（11,11,12,11,12,12,11,12）も**入力された**（不備 5 が消え、不備 6「火打構面に含まれていない火打が存在します。（1階）」が出た）。`Undo-HkzEdit` で取り消せた
+- grid910.ifc（モジュール 3640 mm）: 「the module of this data is 3640 mm (ﾓｼﾞｭｰﾙ幅): the points are worked out only for 910 mm」の ArgumentException（2.2 秒）
+
