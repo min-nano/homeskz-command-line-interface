@@ -3590,7 +3590,9 @@ plan, such as 1階母屋伏図 and 1階小屋梁伏図), and ［閉じる］ of 
 ［屋根自動生成］, and in 「屋根(自動生成)」 ［自動生成］ with the conditions as
 they are (new data: 寄棟, 4.0 寸, eaves 600 mm for each storey), which
 REPLACES the roofs entered or edited by hand; answers OK to 「手入力・編集された
-屋根をリセットして、…自動で生成します｡」, then closes 「屋根(手入力・編集)」
+屋根をリセットして、…自動で生成します｡」, waits until HomesKZ2 answers with no
+message for 1.5 s (cancels 「屋根(自動生成)」 if it stays), then closes
+「屋根(手入力・編集)」
 (docs/survey-results.md 39). Set the same pitch in 「屋根関連設定」
 (Set-HkzRoofSetting -Pitch).
 
@@ -3712,6 +3714,8 @@ function Invoke-HkzRoofAutoInput([int]$ProcessId, [int]$TimeoutSeconds) {
             if ($msg.Count -gt 0) {
                 if (-not $asked -and (Test-HkzTextHas $msg[0].Text '手入力・編集された屋根をリセットして')) {
                     $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $msg[0].Hwnd; Title = $msg[0].Title }) 'OK'
+                    # It may still be listed a moment while it closes.
+                    $before += $msg[0].Hwnd
                     $asked = $true
                     $quiet = $null
                     continue
@@ -3719,10 +3723,14 @@ function Invoke-HkzRoofAutoInput([int]$ProcessId, [int]$TimeoutSeconds) {
                 Close-HkzMessage $msg[0]
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
-            # Done once 「屋根(自動生成)」 has closed after the question, with no
-            # message for 1 s.
-            if ($asked -and -not ([HomesKZ.Native]::IsWindow($auto.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($auto.Hwnd))) {
-                if (-not $quiet) { $quiet = [DateTime]::UtcNow } elseif (([DateTime]::UtcNow - $quiet).TotalSeconds -ge 1) { break }
+            # Done once HomesKZ2 answers again after the question with no message
+            # for 1.5 s (whether 「屋根(自動生成)」 closes is not surveyed: it is
+            # cancelled below if it stays).
+            if ($asked) {
+                $busy = -not [HomesKZ.Native]::Idle($main.Hwnd, 1000) -or ([HomesKZ.Native]::IsWindow($auto.Hwnd) -and -not [HomesKZ.Native]::Idle($auto.Hwnd, 1000))
+                if ($busy) { $quiet = $null }
+                elseif (-not $quiet) { $quiet = [DateTime]::UtcNow }
+                elseif (([DateTime]::UtcNow - $quiet).TotalSeconds -ge 1.5) { break }
             }
         }
     } finally {
@@ -4095,7 +4103,15 @@ function Invoke-HkzAllowableStressCalc {
             $noCaution = {
                 $kids = @(Get-HkzChild $check.Hwnd)
                 $labels = @($kids | Where-Object { (Test-HkzLabel $_) -and ($_.Text.Trim() -ceq '【注意】' -or $_.Text.Contains('以下の注意項目があります')) })
-                if ($labels.Count -eq 0 -and @(Select-HkzCheckGrid $kids).Count -eq 1) { (@([HomesKZ.Native]::Rect($check.Hwnd)) -join ',') } else { $null }
+                $grids = @(Select-HkzCheckGrid $kids)
+                $r = [HomesKZ.Native]::Rect($check.Hwnd)
+                # Without 【注意】 the window is the table and about 161 px more
+                # (769 x 294 with a table 712 x 133, 769 x 402 with 712 x 241); with
+                # it, the part of 【注意】 (about 250 px more) is there too, even
+                # while it is made. Compared with the width of the table, which
+                # scaling keeps.
+                $rest = if ($grids.Count -eq 1 -and $grids[0].Rect[2] -gt 0) { ($r[3] - $grids[0].Rect[3]) / $grids[0].Rect[2] } else { 1 }
+                if ($labels.Count -eq 0 -and $grids.Count -eq 1 -and $rest -lt 0.29) { (@($r) -join ',') } else { $null }
             }
             # Taken as none only when it is so twice 0.5 s apart with the window
             # of the same size (not while it is made).
@@ -5584,8 +5600,9 @@ clicks the corners -Point in order, then the first one again, which ends the
 area (docs/survey-results.md 39). The corners must enclose a section bounded by
 horizontal members (横架材). Closes the notices that tell what was reset and
 ends the input. Whether the area was entered is told by the image of the
-drawing (PrintWindow, kept in memory only): if it did not change, an error is
-thrown. Undo-HkzEdit takes it away.
+drawing (PrintWindow, kept in memory only), taken after ［柱･水平面］ before
+［火打構面］ and after pressing ［柱･水平面］ again: if it did not change, an error
+is thrown. Undo-HkzEdit takes it away.
 
 The points are grid numbers as Get-HkzGridLine gives them, turned into places
 on the drawing as 910 mm modules: in data whose module (ﾓｼﾞｭｰﾙ幅) is not 910 mm,
@@ -5628,7 +5645,17 @@ function Add-HkzHorizontalBrace {
         $diff = -1
         try {
             $before = @(Get-HkzTopWindow -ProcessId $procId | ForEach-Object Hwnd)
-            $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $main '火打構面' }).Hwnd
+            $press = Find-HkzRetry { Get-HkzButtonLoose $main '火打構面' }
+            # The image before: out of the input, after ［柱･水平面］.
+            $xs = @(for ($i = 0; $i -lt $n; $i++) { $Point[2 * $i] })
+            $ys = @(for ($i = 0; $i -lt $n; $i++) { $Point[2 * $i + 1] })
+            $cx = ($xs | Measure-Object -Average).Average
+            $cy = ($ys | Measure-Object -Average).Average
+            $view = Show-HkzPlanPoint (Get-HkzMainWindow $procId) $cx $cy $TimeoutSeconds $Point
+            $pts = @(for ($i = 0; $i -lt $n; $i++) { , (Get-HkzPlanSpanPoint $view $xs[$i] $ys[$i]) })
+            [HomesKZ.Native]::PostMove($view.Hwnd, $pts[0][0], $pts[0][1])
+            $imgBefore = Get-HkzPlanImage $view
+            $null = Invoke-HkzPress $press.Hwnd
             # Its guide (OK), then the input of the points.
             $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
             while ($true) {
@@ -5640,15 +5667,13 @@ function Add-HkzHorizontalBrace {
                 Close-HkzMessage $msg[0]
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
-            $xs = @(for ($i = 0; $i -lt $n; $i++) { $Point[2 * $i] })
-            $ys = @(for ($i = 0; $i -lt $n; $i++) { $Point[2 * $i + 1] })
-            $cx = ($xs | Measure-Object -Average).Average
-            $cy = ($ys | Measure-Object -Average).Average
-            $view = Show-HkzPlanPoint (Get-HkzMainWindow $procId) $cx $cy $TimeoutSeconds $Point
-            $pts = @(for ($i = 0; $i -lt $n; $i++) { , (Get-HkzPlanSpanPoint $view $xs[$i] $ys[$i]) })
-            [HomesKZ.Native]::PostMove($view.Hwnd, $pts[0][0], $pts[0][1])
-            $imgBefore = Get-HkzPlanImage $view
             foreach ($p in ($pts + , $pts[0])) { Send-HkzPlanStep $view $p }
+            # The image after is taken out of the input (［柱･水平面］ pressed again, as
+            # before ［火打構面］, with the mouse where it was), so that lines the
+            # input draws between the clicks do not count.
+            $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) '柱･水平面' }).Hwnd
+            Complete-HkzEdit $procId
+            [HomesKZ.Native]::PostMove($view.Hwnd, $pts[0][0], $pts[0][1])
             $diff = Compare-HkzPlanImage $imgBefore (Get-HkzPlanImage $view)
         } finally { Exit-HkzCadInput (Get-HkzMainWindow $procId) $TimeoutSeconds }
         Write-Verbose "pixels changed: $diff"
