@@ -1823,8 +1823,24 @@ $script:CadScreen = @{ Name = 'CAD入力'; Button = 'CAD'; Image = @(104, 50, 27
 
 # Shows the CAD input screen with no kind of input going on, and the storey
 # $Storey (1 to 3; 0: as it is). Returns the main window.
-function Enter-HkzCadScreen($Main, [int]$Storey, [int]$TimeoutSeconds) {
+# The screen of ［柱･水平面］ (it has ［火打構面］; Add-HkzHorizontalBrace leaves it)
+# has the buttons of the CAD screen too, but its drawing opens no context menu
+# and the edits of walls are refused there (docs/survey-results.md 42): unless
+# $KeepScreen, ［CAD］ goes back to the CAD screen. That screen has its own undo
+# list, so $KeepScreen for the commands that read only (Get-HkzGridLine): an
+# Undo-HkzEdit after them still undoes the 火打構面.
+function Enter-HkzCadScreen($Main, [int]$Storey, [int]$TimeoutSeconds, [switch]$KeepScreen) {
     $Main = Enter-HkzCalcScreen $Main $TimeoutSeconds $script:CadScreen
+    $onPlane = { @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Visible -and $_.Text -and ($_.Text -replace '\s', '') -ceq '火打構面' }).Count -gt 0 }
+    if (-not $KeepScreen -and (& $onPlane)) {
+        $null = Invoke-HkzButton $Main 'CAD'
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        while (& $onPlane) {
+            if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the screen of ［柱･水平面］ is still shown $TimeoutSeconds s after ［CAD］") }
+            Start-Sleep -Milliseconds 300
+        }
+        Complete-HkzEdit $Main.ProcessId 500
+    }
     Exit-HkzCadInput $Main $TimeoutSeconds
     if ($Storey) { Select-HkzStorey $Main $Storey }
     return $Main
@@ -4853,7 +4869,7 @@ function Get-HkzGridLine {
     $ErrorActionPreference = 'Stop'
     $lock = Enter-HkzLock
     try {
-        $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) 0 $TimeoutSeconds
+        $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) 0 $TimeoutSeconds -KeepScreen
         $procId = $main.ProcessId
         $failed = $false
         $w = $null
@@ -5721,7 +5737,7 @@ function Add-HkzHorizontalBrace {
     $n = $Point.Count / 2
     $lock = Enter-HkzLock
     try {
-        $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
+        $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds -KeepScreen
         $procId = $main.ProcessId
         # The places are worked out as 910 mm modules (survey 39: IFC data can have another).
         $module = [regex]::Match((@([HomesKZ.Native]::StatusTexts($main.Hwnd, 3000)) -join ' '), 'ﾓｼﾞｭｰﾙ幅:(\d+)mm')
