@@ -180,11 +180,13 @@ foreach ($f in $floors) {
     $n = 0
     foreach ($x in $xs) { foreach ($y in $ys) { $n++; Add-Element $fl 'IFCCOLUMN' "Column $fl $n" (New-Placement $pl $x $y 0) (New-BoxShape 105 105 $height -Centred) } }
     if ($Extra) {
-        # A floor slab, and beams along the grid lines at the top.
+        # A floor slab, and beams along the grid lines at the top: those of the
+        # top storey in RF (HomesKZ2 puts a beam in the plan of the storey that contains it).
+        $in = if ($f.Name -ceq $floors[-1].Name) { 'RF' } else { $fl }
         Add-Element $fl 'IFCSLAB' "Floor $fl" (New-Placement $pl 0 ($depth / 2) -28) (New-BoxShape $width $depth 28) '$,.FLOOR.'
         $n = 0
-        foreach ($y in $ys) { $n++; Add-Element $fl 'IFCBEAM' "Beam $fl X$n" (New-Placement $pl 0 $y ($height - 240)) (New-BeamShape $width 120 240) }
-        foreach ($x in $xs) { $n++; Add-Element $fl 'IFCBEAM' "Beam $fl Y$n" (New-Placement $pl $x 0 ($height - 240) 'N') (New-BeamShape $depth 120 240) }
+        foreach ($y in $ys) { $n++; Add-Element $in 'IFCBEAM' "Beam $fl X$n" (New-Placement $pl 0 $y ($height - 240)) (New-BeamShape $width 120 240) }
+        foreach ($x in $xs) { $n++; Add-Element $in 'IFCBEAM' "Beam $fl Y$n" (New-Placement $pl $x 0 ($height - 240) 'N') (New-BeamShape $depth 120 240) }
     }
 }
 

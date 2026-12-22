@@ -440,11 +440,13 @@ function Get-HkzDropDownList([int]$ProcessId) {
 # a few notches at a time, going over the rows shown after each turn. A notch
 # moves 1 or 2 rows, so a turn moves fewer rows than are shown and no row is
 # skipped; the rows seen twice are set again (no change). The end is where the
-# rows shown stop changing for two turns, or after $MaxRows notches (an upper
+# rows shown stop changing for two turns (what they show is the same, none was
+# changed, and the image of the table did not move: a long run of equal rows
+# looks the same after a turn), or after $MaxRows notches (an upper
 # bound of the number of rows, which the caller knows from the file). Returns
 # the number of rows that show $Item: those shown at first, and those changed
-# to it after scrolling (a row that already showed it below the first view is
-# not counted).
+# to it after scrolling (of rows that already showed it below the first view,
+# at least those shown at once are counted).
 #
 # With $Unread, also chooses it in the rows that offer it and are 「読み込まない」
 # (never a row that offers $Item), and adds the number of those rows to
@@ -480,19 +482,26 @@ function Set-HkzTableChoice($Window, [string]$Group, [string]$Item, [int]$MaxRow
     $step = [Math]::Max(1, [int][Math]::Floor(($first.Rows - 1) / 2))
     # Count each row once: those that showed the item at first, then those changed
     # to it (a row seen again already shows it).
-    $set = $first.Set; $last = $null; $same = 0; $moved = 0
+    $set = $first.Set; $seen = $first.Set; $last = $null; $same = 0; $moved = 0; $shifted = $false
     while ($true) {
         $r = Read-HkzTableRow $ctx
         $set += $r.Changed
         $Count.Unread += $r.Unread
-        if ($null -ne $last -and $r.Print -ceq $last) { $same++ } else { $same = 0 }
+        $seen = [Math]::Max($seen, $r.Set)
+        if ($null -ne $last -and $r.Print -ceq $last -and $r.Changed + $r.Unread -eq 0 -and -not $shifted) { $same++ } else { $same = 0 }
         $last = $r.Print
         if ($same -ge 2 -or $moved -ge $MaxRows) { break }
+        Close-HkzTableList $ctx
+        $before = Get-HkzStableImage $table.Hwnd
         & $wheel $step -120
+        $after = Get-HkzStableImage $table.Hwnd
+        # Some pixels can differ without a move (the caret of the cell's editor).
+        $shifted = $null -ne $before -and $null -ne $after -and [HomesKZ.Native]::ImageDiff($before, $after) -gt 100
         $moved += $step
     }
     Write-Verbose "scrolled $moved notches over '$Group'"
-    return $set
+    # Rows below the first view that showed the item already are not among those changed.
+    return [Math]::Max($set, $seen)
 }
 
 # Closes the drop-down list of a cell of a table, if one is open.
@@ -564,15 +573,17 @@ function Read-HkzTableRow($Ctx) {
         $stepY = $rowHeight
     }
     Close-HkzTableList $Ctx
-    # Rows that end at the very bottom may go on below (whether the table
-    # scrolls cannot be told for sure: its scroll bar is drawn by HomesKZ2).
+    # Rows that end near the bottom may go on below (whether the table scrolls
+    # cannot be told for sure: its scroll bar is drawn by HomesKZ2). The last
+    # rows shown can be headings of storeys, which have no editor: up to 7
+    # (the storeys of a 3-storey building) are allowed for.
     [pscustomobject]@{
         Set       = $set
         Changed   = $changed
         Unread    = $unread
         Rows      = $rows
         Print     = ($print -join "`n")
-        MayScroll = ($lastTop -ge 0 -and ($table.Rect[1] + $table.Rect[3]) - $lastBottom -lt $rowHeight)
+        MayScroll = ($lastTop -ge 0 -and ($table.Rect[1] + $table.Rect[3]) - $lastBottom -lt 8 * $rowHeight)
     }
 }
 
@@ -699,6 +710,7 @@ function Clear-HkzStaleMessage([int]$ProcessId) {
 # box inside the file name combo box, typed with WM_CHAR. WM_SETTEXT shows the
 # text, but the newer save dialog does not use it.
 function Set-HkzFileName($Window, [string]$Path) {
+    $Path = $Path.Replace('/', '\')   # the file dialogs do not take 「/」 (they stay open)
     $edits = @(Get-HkzChild $Window.Hwnd | Where-Object { $_.Visible -and $_.Class -ceq 'Edit' -and [HomesKZ.Native]::Cls($_.Parent) -like 'ComboBox*' })
     if ($edits.Count -eq 0) { throw (New-HkzError "no file name box in '$($Window.Title)'") }
     [HomesKZ.Native]::SetText($edits[0].Hwnd, '')
@@ -2170,9 +2182,13 @@ the entity table, scrolling it when it has more rows than it shows. Then presses
 closes 「建物概要」 and 「IFCファイルを読み込みました。」. The IFC is read into new
 data (「データを新規作成してプラン1に読み込む」), or with -IntoCurrentPlan into the
 plan chosen in the open data. Returns the path, the number of storeys, the
-number of beams read (-Beams) and the title of the main window.
+number of IfcBeam in the file (with -Beams, else 0) and the title of the main window.
 
-The IFC needs an IfcGrid and a storey for each height, each higher than the
+HomesKZ2 remembers the storeys of the elements of the IFC read last until it is
+closed: to read a changed IFC of the same building, close and start HomesKZ2
+first (docs/survey-results.md 46).
+
+The IFC needs one IfcGrid and a storey for each height, each higher than the
 one below (docs/tools.md).
 
 .PARAMETER Path
@@ -2204,11 +2220,14 @@ Read the IfcBeam elements as 「梁・桁」 (without it they are not read). Hom
 is given a copy of the file, in a temporary folder, in which IfcSlab,
 IfcCovering and IfcMember (which are not read either way) are
 IfcBuildingElementProxy: the entity table does not tell which rows are beams
-otherwise. Throws, before anything is read, if the number of rows set is not
-that of the IfcBeam in the file. The shape of a beam must be its section
-(width x depth) extruded along it. HomesKZ2 puts the beams of the top roof in
-the plan of the floor below, raised, not in the roof plan (小屋伏図): add those
-with Add-HkzBeam (docs/survey-results.md 45).
+otherwise. Throws, before anything is read, if more rows were set than the
+file has IfcBeam; warns if fewer were (beams with a type are 梁・桁 at first,
+those of one type in one row).
+The shape of a beam must be its section (width x depth) extruded along it.
+The plan (伏図) a beam goes to is that of the storey that contains it
+(IfcRelContainedInSpatialStructure): the beams of the top roof must be in the
+storey given for 「…階小屋梁天端」, else they are put in the plan of the floor
+below, raised.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -2252,6 +2271,9 @@ function Import-HkzIfc {
     $unused = @($names | Where-Object { $used -cnotcontains $_ })
     if ($unused.Count -gt 0) { Write-Warning "the IFC is read as $count storey(s); its storeys $($unused -join ', ') are not used for any height (see -Storeys and -Levels)" }
     Write-Verbose "storeys: $count"
+    # HomesKZ2 takes one only (「通り芯として読み込めるエンティティは１つだけです。」).
+    $gridCount = @(Select-String -LiteralPath $Path -Pattern '=\s*IFCGRID\s*\(' -AllMatches | ForEach-Object Matches).Count
+    if ($gridCount -gt 1) { throw (New-Object System.ArgumentException "the IFC has $gridCount IfcGrid: HomesKZ2 reads one only") }
     # An upper bound of the rows of the entity table (one per element and per
     # storey): every product has a placement.
     $placements = @(Select-String -LiteralPath $Path -Pattern '=\s*IFCLOCALPLACEMENT\(' -AllMatches).Count
@@ -2320,7 +2342,12 @@ function Import-HkzIfc {
         $grids = Set-HkzTableChoice $set 'エンティティごとの読込先設定' '通り芯' -MaxRows $placements -Unread $(if ($Beams) { '梁・桁' } else { '' }) -Count $counts
         if ($grids -lt 1) { throw (New-HkzError 'no IfcGrid row in the entity table') }
         Write-Verbose "IfcGrid rows set to 通り芯: $grids"
-        if ($Beams -and $counts.Unread -ne $beamCount) { throw (New-HkzError "set $($counts.Unread) rows of the entity table to 梁・桁, but the IFC has $beamCount IfcBeam: nothing was read") }
+        if ($Beams) {
+            if ($counts.Unread -gt $beamCount) { throw (New-HkzError "set $($counts.Unread) rows of the entity table to 梁・桁, but the IFC has $beamCount IfcBeam: nothing was read") }
+            # Beams with a type, or a name such as 「木梁:小屋梁:…」, are 梁・桁 at first,
+            # those of one type in one row (docs/survey-results.md 46).
+            if ($counts.Unread -lt $beamCount) { Write-Warning "set $($counts.Unread) rows of the entity table to 梁・桁, for $beamCount IfcBeam: the others should be rows that HomesKZ2 set to 梁・桁 itself (beams with a type share a row). Check the beams read (Export-HkzIfc, Get-HkzIfcBeam)" }
+        }
         $null = Invoke-HkzButton $set 'OK'
         } catch { $err = $_; & $cancelSet; throw $err }
 
@@ -2350,7 +2377,7 @@ function Import-HkzIfc {
         [pscustomobject]@{
             Path    = $Path
             Storeys = $count
-            Beams   = $beamCount
+            Beams   = $beamCount   # IfcBeam in the file
             Title   = (Get-HkzMainWindow $procId).Title
         }
     } finally {

@@ -609,6 +609,15 @@ Describe 'Import-HkzIfc -Beams' {
         { Import-HkzIfc (Join-Path $PSScriptRoot 'fixtures\box.ifc') -Beams -ProcessId 1 } | Should -Throw '*no IfcBeam*'
     }
 
+    It 'rejects a file with two grids before it looks for HomesKZ2' {
+        $f = Join-Path $TestDrive 'grids.ifc'
+        $text = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures\box.ifc'))
+        $grid = [regex]::Match($text, '(?m)^#\d+=IFCGRID\(.*$').Value.TrimEnd("`r")
+        $grid | Should -Not -BeNullOrEmpty
+        [System.IO.File]::WriteAllText($f, $text.Replace($grid, "$grid`n" + ($grid -replace '^#\d+', '#999999')))
+        { Import-HkzIfc $f -ProcessId 1 } | Should -Throw '*2 IfcGrid*'
+    }
+
     It 'gives HomesKZ2 a copy whose rows left unread are the beams only' {
         $path = Join-Path $PSScriptRoot 'fixtures\many3.ifc'
         $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $path "$TestDrive"
