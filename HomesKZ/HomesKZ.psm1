@@ -971,9 +971,10 @@ $script:InputScreens = @{
     '計算'     = @{ Name = '許容応力度計算'; Button = $null; Image = @(110, 0, 686, 398); Has = @('屋根関連設定', '計算実行'); HasNot = @() }
 }
 # The framing plans of 許容応力度計算 (Invoke-HkzAutoInput 梁伏図): the same buttons
-# (［梁・桁　自動入力］), told by the plan in the status bar.
+# (［梁・桁　自動入力］), told by the plan in the status bar; the tab ［3階小屋］
+# tells them from 伏図 梁せい算定.
 foreach ($p in @(@('3階小屋', 333), @('3階床', 399), @('2階床', 465))) {
-    $script:InputScreens["$($p[0])伏図"] = @{ Name = "$($p[0])伏図"; Button = $null; Image = @(110, 61, 567, $p[1]); Has = @('全自動', '梁・桁'); HasNot = @(); Status = "【$($p[0])伏図】" }
+    $script:InputScreens["$($p[0])伏図"] = @{ Name = "$($p[0])伏図"; Button = $null; Image = @(110, 61, 567, $p[1]); Has = @('全自動', '梁・桁', '3階小屋'); HasNot = @(); Status = "【$($p[0])伏図】" }
 }
 
 # Opens the dialog $Title of the input screen $Screen ($script:InputScreens) with
@@ -1180,7 +1181,9 @@ function Test-HkzOn($Window, [string]$Name) {
 # the image button 110 x 49 at 429,365 of the menu screen; it has ［梁せい計算］ and
 # ［伏図・計算書 印刷］. (The image button 「梁せい計算」 of the menu screen also starts
 # the calculation, so it is not used.)
-$script:BeamScreen = @{ Name = '伏図 梁せい算定'; Button = $null; Image = @(110, 49, 429, 365); Has = @('梁せい計算', '伏図・計算書'); HasNot = @() }
+# The framing plans of 許容応力度計算 have the same buttons, and the tab ［3階小屋］
+# that these have not (docs/survey-results.md 44).
+$script:BeamScreen = @{ Name = '伏図 梁せい算定'; Button = $null; Image = @(110, 49, 429, 365); Has = @('梁せい計算', '伏図・計算書'); HasNot = @('3階小屋') }
 
 # The text of a window: its labels, joined, with white space (line feeds too) as one blank.
 function Get-HkzWindowText($Window) {
@@ -5663,7 +5666,8 @@ The storey: 1 to 3.
 
 .PARAMETER GridX
 The place across, as a grid number (Get-HkzGridLine), such as a crossing of
-grid lines. HomesKZ2 does not snap the click: give the exact grid number.
+grid lines, or a half such as 41.5: HomesKZ2 puts the column at the nearest half
+grid (docs/survey-results.md 44).
 
 .PARAMETER GridY
 The place down, as a grid number.
@@ -5701,6 +5705,9 @@ function Add-HkzColumn {
             $byImage = $true
             $false
         }
+        # HomesKZ2 moves a point off the grid to the nearest half (survey 44), which
+        # the image cannot tell from the place asked for.
+        if ($byImage -and (($GridX * 2) % 1 -ne 0 -or ($GridY * 2) % 1 -ne 0)) { throw (New-Object System.ArgumentException "give a grid number or a half (such as 41.5) in a 3-storey building: ($GridX, $GridY)") }
         if ($near) {
             throw (New-Object System.ArgumentException "a column is at or near grid ($GridX, $GridY) of storey $Storey (［柱］ there could remove it)")
         }
@@ -5735,7 +5742,12 @@ function Add-HkzColumn {
                 throw (New-Object System.ArgumentException "the drawing at grid ($GridX, $GridY) of storey $Storey did not get darker after ［柱］: a column that was there was probably removed (undone)")
             }
         } elseif (-not (Test-HkzColumnAt $main.ProcessId $Storey $GridX $GridY $TimeoutSeconds)) {
-            throw (New-HkzError "no column at grid ($GridX, $GridY) of storey $Storey after ［柱］ (the click did not take?)")
+            throw (New-HkzError "no column at grid ($GridX, $GridY) of storey $Storey after ［柱］ (the click did not take, or HomesKZ2 put the column at the nearest half grid: look at the drawing)")
+        }
+        # Back from 柱の小径 to the CAD input, whose undo list has the column (Undo-HkzEdit).
+        if (-not $byImage) {
+            try { $null = Enter-HkzCalcScreen (Get-HkzMainWindow $main.ProcessId) $TimeoutSeconds $script:CadScreen }
+            catch { Write-Warning "the column was added, but the CAD input screen was not shown again: $($_.Exception.Message)" }
         }
         [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Added = $true }
     } finally { Exit-HkzLock $lock }

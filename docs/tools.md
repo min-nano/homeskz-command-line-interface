@@ -33,7 +33,7 @@
 | `Add-HkzDimensionPoint` | `-Storey`、`-GridX`・`-GridY`: 寸法線の端点・分割点、`-Distance`: mm、`-Direction`: `上`・`下`（「上に」「下に」）など、`-ProcessId`、`-TimeoutSeconds` | 指定の値 |
 | `Add-HkzHorizontalBrace` | `-Storey`、`-Point`: 火打構面の角の点（x1, y1, x2, y2, …。3 点以上、順に。#68）、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`Point`・`Added` |
 | `Add-HkzAdditionalLoad` | `-Storey`: 1〜3、`-Kind`: `Line`（線荷重 N/m）・`Point`（点荷重 N）、`-Load`: 追加荷重（0 以外、±10,000,000 まで、小数 3 桁まで）、`-Member`: 荷重を受ける部材 1〜3（①〜③）、`-SeismicLayer`: 地震力に算入する層 `A`・`B`・`C`（Ａ〜Ｃ）、`-Point`: x1, y1, x2, y2（線）・x, y（点）、`-ProcessId`、`-TimeoutSeconds`。塔屋の重さなど（#66） | 指定の値と `MemberText`・`SeismicLayerText`（選んだラジオの文。階によって指す部材・層が変わる）・`Added` |
-| `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`・`屋根`（#67）、`-Plan`: `梁伏図` の伏図 `2階床`（既定）・`3階床`・`3階小屋`（伏図ごとに 1 回。3 階建てでは 3 つとも要る。#65）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
+| `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`・`屋根`（#67）、`-Plan`: `梁伏図` の伏図 `2階床`（既定）・`3階床`・`3階小屋`（伏図ごとに 1 回。3 階建てでは 3 つとも、2 階建てでは 2階床 と 3階床（2 階の小屋）が要る。#65）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
 | `Invoke-HkzBeamCalc` | `-ResetManualDepth`（手入力の梁せいをリセット。省略すると残す）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Total`・`NG`・`OverRatio`（検定結果一覧の件数。一覧が無いデータでは空）・`ManualDepth`・`Title` |
 | `Export-HkzBeamReport` | `-Path`: .pdf の絶対パス、`-Report`: `計算書`（既定）・`計算結果一覧表`、`-All`（計算書を「すべて印刷」で）、`-Force`（計算書では前回の分割の `<名前>_N.pdf` も消す）、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length`・`Paths`（書かれた全てのファイル。計算書が分割されたときは `<名前>_2.pdf` などが続く） |
 | `Invoke-HkzAllowableStressCalc` | `-CautionsChecked`（「設計者にて注意項目を確認済」をオンにする）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Errors`・`Cautions`（入力不備チェックの件数）・`CautionItems`（注意の項目: `Number`・`Text`・`Place`）・`Total`・`NG`・`OverRatio`・`Title` |
