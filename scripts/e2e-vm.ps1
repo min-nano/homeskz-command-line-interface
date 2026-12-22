@@ -31,6 +31,12 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
    8. Import-HkzIfc box2.ifc -Storeys 2, box3.ifc -Storeys 3, many3.ifc -Storeys 3
       (its entity table scrolls), each discarding the data before
    9. Close-HkzProject -DiscardChanges
+  10. With -Project3 (a copy of a 3-storey project): Open-HkzProject, every
+      calculation and report but 梁せい計算 (HomesKZ2 has none for 3 storeys), the
+      calculation of 許容応力度計算 and its report, Export-HkzIfc and Get-HkzIfcBeam,
+      Set-HkzClearHeight -Storey3; then box3.ifc without -Storeys, with
+      Set-HkzLoadSetting and Invoke-HkzAutoInput 梁伏図 of 2階床, 3階床 and 3階小屋;
+      Close-HkzProject -DiscardChanges
 
 HomesKZ2 must not be running when it starts. Prints one line per step and
 exits 1 if a step failed. Do not commit the PDF and IFC it writes (CONTRIBUTING.md).
@@ -53,7 +59,9 @@ param(
     [string]$Beam,
     # The paper of 柱小径 (#8): -PlanScale 1/100, then 自動. HomesKZ2 keeps the paper
     # of a PDF for every project (C:\HomesKZ\Def2): only when the plan scale is 自動 there.
-    [switch]$PaperAuto
+    [switch]$PaperAuto,
+    # A copy of a 3-storey project, for the steps of 3 storeys (10 above).
+    [string]$Project3
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -226,4 +234,42 @@ if ($opened) {
 if (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue) {
     $null = Invoke-Step 'Close-HkzProject' { Close-HkzProject -DiscardChanges }
 }
+if ($Project3 -and -not (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue)) {
+    $opened = Invoke-Step 'Open-HkzProject (3 storeys)' { Open-HkzProject -Path $Project3 }
+    if ($opened) {
+        foreach ($c in @('壁量計算', '偏心率', '四分割法', '柱小径', '接合部', '性能表示壁量計算', '性能表示偏心率・四分割法', '床倍率', '性能表示接合部', '耐震等級')) {
+            $null = Invoke-Step "3 storeys: Invoke-HkzCalc $c" { Invoke-HkzCalc -Calculation $c }
+            $null = Invoke-Step "3 storeys: Export-HkzReport $c" { Export-HkzReport -Calculation $c -Path (Join-Path $OutDir "s3-$c.pdf") -Force -TimeoutSeconds 600 }
+        }
+        $null = Invoke-Step '3 storeys: Export-HkzPermitReport' { Export-HkzPermitReport -Path (Join-Path $OutDir 's3-permit.pdf') -Force }
+        $null = Invoke-Step '3 storeys: Invoke-HkzAllowableStressCalc' { Invoke-HkzAllowableStressCalc -TimeoutSeconds 900 }
+        $null = Invoke-Step '3 storeys: Export-HkzAllowableStressReport' { Export-HkzAllowableStressReport -Path (Join-Path $OutDir 's3-stress.pdf') -Force -TimeoutSeconds 2400 }
+        $null = Invoke-Step '3 storeys: Export-HkzIfc' { Export-HkzIfc -Path (Join-Path $OutDir 's3.ifc') -Force }
+        $null = Invoke-Step '3 storeys: Get-HkzIfcBeam' {
+            $tops = @(Get-HkzIfcBeam -Path (Join-Path $OutDir 's3.ifc') | Group-Object Top | Sort-Object { [double]$_.Name })
+            if ($tops.Count -lt 3) { throw "beams at $($tops.Count) levels only" }
+            ($tops | ForEach-Object { "$($_.Name): $($_.Count)" }) -join ', '
+        }
+        $null = Invoke-Step '3 storeys: Set-HkzClearHeight -Storey3' { Set-HkzClearHeight -Storey3 2700 }
+        $box3 = Invoke-Step '3 storeys: Import-HkzIfc without -Storeys' {
+            $r = Import-HkzIfc -Path (Join-Path $root 'HomesKZ\tests\fixtures\box3.ifc') -DiscardChanges
+            if ($r.Storeys -ne 3) { throw "read as $($r.Storeys) storeys" }
+            $r
+        }
+        if ($box3) {
+            $null = Invoke-Step '3 storeys: Set-HkzLoadSetting' { Set-HkzLoadSetting -DeadLoadPattern @{ '屋根' = '屋根（瓦）' } }
+            $null = Invoke-Step '3 storeys: Invoke-HkzAutoInput 構造区画' { Invoke-HkzAutoInput 構造区画 }
+            foreach ($plan in '2階床', '3階床', '3階小屋') { $null = Invoke-Step "3 storeys: Invoke-HkzAutoInput 梁伏図 $plan" { Invoke-HkzAutoInput 梁伏図 -Plan $plan } }
+            $null = Invoke-Step '3 storeys: the beams of every plan' {
+                $ifc = Join-Path $OutDir 's3-box.ifc'
+                $null = Export-HkzIfc -Path $ifc -AllowUncalculated -Force
+                $tops = @(Get-HkzIfcBeam -Path $ifc | Group-Object Top | Sort-Object { [double]$_.Name })
+                $text = ($tops | ForEach-Object { "$($_.Name): $($_.Count)" }) -join ', '
+                foreach ($t in 3200, 5950, 8700) { if (@($tops | Where-Object { [Math]::Abs([double]$_.Name - $t) -lt 1 }).Count -eq 0) { throw "no beam with its top at $t mm (tops: $text)" } }
+                $text
+            }
+        }
+        $null = Invoke-Step 'Close-HkzProject (3 storeys)' { Close-HkzProject -DiscardChanges }
+    }
+} elseif ($Project3) { $script:failed++; Write-Information -InformationAction Continue 'FAIL  3 storeys: HomesKZ2 is still running' }
 if ($script:failed) { exit 1 }

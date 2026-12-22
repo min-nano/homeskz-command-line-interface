@@ -378,6 +378,33 @@ PR 52 で、画面を待つ間に答え方を知らないメッセージが出�
 
 - [x] 火打構面の後に、画面を切り替えずに壁の編集のコマンド。`-Kind line`（小文字）。2 階建てで `Add-HkzAdditionalLoad` が NotImplementedException になるか（結果は survey-results.md の調査 43）
 
+### 44. 3 階建ての入出力（#65・#66）
+
+付属の 3 階建てのサンプルの複製と、`HomesKZ/tests/fixtures/box3.ifc`、モジュール 910 mm の 3 階建ての IFC（`scripts/New-HkzTestIfc.ps1 -Path C:\hkz-work\m910-3.ifc -Storeys 3 -SpanX 910,910,910,910,910,4550 -SpanY 910,910,910,4550` で作る。リポジトリに入れない）で行う。保存しない。既定値（`C:\HomesKZ\Def2`）は先に複製を取り、終わったら戻す。
+
+まず通しで確認する:
+
+- [ ] `scripts/e2e-vm.ps1 -Project <2 階建ての複製> -Project3 <3 階建てのサンプルの複製>` の全ての行（合否・秒・文）。失敗したら、出たメッセージの文とボタン、その時の画面
+
+梁（#65。いちばん大事）:
+
+- [ ] メニューの画面の「許容応力度計算（オプション）」の列の 3階小屋伏図（110×61 @567,333）・3階床伏図（@567,399）・2階床伏図（@567,465）・1階床伏図（@567,531）を押したときの、ステータスバーの 1 番目の文（「【3階床伏図】」の形か）と、［全自動］［梁・桁　自動入力］の有無。3 階建てと 2 階建てのデータで
+- [ ] box3.ifc を読み込み、構造区画の後、`Invoke-HkzAutoInput 梁伏図 -Plan 2階床`・`3階床`・`3階小屋` を順に。伏図ごとの「「…伏図」を自動入力しました。」の文と、`Export-HkzIfc -AllowUncalculated`・`Get-HkzIfcBeam` の天端ごとの本数（3200・5950・8700 に梁があるか）。順を変えても、前の伏図の梁が消えないか
+- [ ] その後の `Invoke-HkzAllowableStressCalc` の入力不備から、「梁・桁が入力されていない」「耐力壁の直上直下に梁が無い」が消えるか
+- [ ] 許容応力度計算の側の伏図に［梁せい計算］があるか。あれば、窓「梁せい計算」の［樹種・断面寸法（個別）］と、右のパネルの［横架材　編集］の［配置高］が、`Get-HkzBeam`・`Set-HkzBeamLevel` と同じ手順で使えるか（右のパネルのラジオの名前、初めの選択も）。無ければ、3 階建てで梁幅・梁せいを読む・変える窓
+
+荷重（#66）:
+
+- [ ] 荷重外力の画面に入るときの「○階に階段が入力されていません。…」のボタンの名前、2 階・3 階の両方が無いときに 1 つか 2 つか、［OK］の後に画面が開くか（コマンドは警告を出して［OK］を押し、進む）。`Set-HkzLoadSetting`・`Set-HkzExternalForce` がその後に通るか
+- [ ] 荷重外力の［荷重割増］の線荷重・点荷重で、「荷重を受ける部材」①〜③ と「荷重を地震力に算入する層」Ａ〜Ｃ の文。2 階建て・3 階建てのそれぞれで、階のラジオ 1階・2階・3階 ごとに
+- [ ] m910-3.ifc で `Add-HkzAdditionalLoad` を `-Storey 3 -Kind Point -Load 3000 -Member 1 -SeismicLayer A -Point 12,12`、`-Storey 2 -Kind Line -Load 5000 -Member 1 -SeismicLayer A -Point 10,10,14,10` で。結果の `MemberText`・`SeismicLayerText` と図の表示（階が合っているか）、`Undo-HkzEdit`
+
+その他:
+
+- [ ] 「建物概要」の 3 階の内法寸法の見出し（「3階横架材間内法寸法」か）と、`Set-HkzClearHeight -Storey3 2700`。2 階建てのデータでの `-Storey3`（欄が無効か、例外の文）
+- [ ] 図の編集を 3 階で（m910-3.ifc、表示範囲［自動］にしてから）: `Add-HkzBoardWall -Storey 3 -FromX 10 -FromY 10 -ToX 12 -ToY 10 -Face 下 -Row 1` → `Remove-HkzBearingWall` → `Undo-HkzEdit` 2 回、`Add-HkzColumn -Storey 3`、`Get-HkzColumn -Storey 3`、`Add-HkzHorizontalBrace -Storey 2`・`-Storey 3`
+- [ ] 屋根（`Invoke-HkzAutoInput 屋根`）・`基礎伏図` が 3 階建てで通るか
+
 ## 報告の書き方
 
 issue ごとに、次を文章で書きます。
