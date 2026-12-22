@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Add-HkzAdditionalLoad', 'Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Add-HkzHorizontalBrace', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBearingWall', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Set-HkzSiteCondition', 'Undo-HkzEdit')
+            Should -Be @('Add-HkzAdditionalLoad', 'Add-HkzBeam', 'Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Add-HkzHorizontalBrace', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBeam', 'Remove-HkzBearingWall', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Set-HkzSiteCondition', 'Undo-HkzEdit')
     }
 
     It 'has a valid manifest' {
@@ -1042,6 +1042,28 @@ Describe 'drawings (#24)' {
     }
 }
 
+Describe 'Add-HkzBeam and Remove-HkzBeam (#79)' {
+    It 'rejects the points <x1>,<y1> - <x2>,<y2>' -ForEach @(
+        @{ x1 = 41.25; y1 = 28; x2 = 43; y2 = 28 }
+        @{ x1 = 41; y1 = 28; x2 = 41; y2 = 28 }
+    ) {
+        { Add-HkzBeam -Plan 2階床 -FromX $x1 -FromY $y1 -ToX $x2 -ToY $y2 -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'takes half grid points, then looks for HomesKZ2' {
+        { Add-HkzBeam -Plan 2階床 -FromX 41.5 -FromY 28 -ToX 41.5 -ToY 30.5 -ProcessId 1 } | Should -Throw '*no main window*'
+        { Remove-HkzBeam -Plan 3階小屋 -GridX 41.5 -GridY 28 -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'looks for the beam <x1>,<y1> - <x2>,<y2> at <at>' -ForEach @(
+        @{ x1 = 45; y1 = 36; x2 = 45; y2 = 37; at = @(45, 36.25) }
+        @{ x1 = 45; y1 = 36; x2 = 41; y2 = 36; at = @(44.75, 36) }
+        @{ x1 = 1; y1 = 1; x2 = 1.5; y2 = 1; at = @(1.25, 1) }
+    ) {
+        & $script:Module { param($a, $b, $c, $d) Get-HkzBeamCheckPoint $a $b $c $d } $x1 $y1 $x2 $y2 | Should -Be $at
+    }
+}
+
 Describe 'Get-HkzIfcBeam' {
     BeforeAll { $script:Beams = @(Get-HkzIfcBeam (Join-Path $PSScriptRoot 'fixtures\beams.ifc')) }
 
@@ -1083,6 +1105,14 @@ Describe 'Get-HkzIfcBeam' {
         $m = @(Get-HkzIfcBeam $f)
         $m.Count | Should -Be 2
         $m[0].Length | Should -Be ($script:Beams[0].Length * 1000)
+    }
+
+    It 'reads the beams of scripts/New-HkzTestIfc.ps1 (a section along the beam)' {
+        $b = @(Get-HkzIfcBeam (Join-Path $PSScriptRoot 'fixtures\many3.ifc'))
+        $b.Count | Should -Be 27
+        @($b | ForEach-Object Width | Sort-Object -Unique) | Should -Be 120
+        @($b | ForEach-Object Depth | Sort-Object -Unique) | Should -Be 240
+        @($b | ForEach-Object Top | Sort-Object -Unique) | Should -Be @(3200, 5950, 8700)
     }
 
     It 'rejects a file that is not IFC' {

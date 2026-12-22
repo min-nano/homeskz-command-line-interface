@@ -21,6 +21,8 @@
 | `Set-HkzBrace` | `-Storey`、`-GridX`・`-GridY`: 筋かいの上の点、`-Type`: `シングル`・`ダブル`、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Type` |
 | `Undo-HkzEdit` | `-ProcessId`、`-TimeoutSeconds`（既定 60） | `Undone`・`Title` |
 | `Get-HkzBeam` | `-Plan`: `2階小屋`・`2階床`・`1階床`（2 階建て）、`3階小屋`・`3階床`・`2階床`（3 階建て。許容応力度計算の側の伏図を使う）、`-GridX`・`-GridY`: 梁の上の、端と他の梁から離れた点（グリッド番号）、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `Plan`・`GridX`・`GridY`・`Part`（部位）・`Width`（梁幅 mm）・`AutoDepth`（自動算定値。梁せい計算の前は空）・`EditDepth`（編集値）・`Depth`（使う方）・`DepthSource`（`自動算定値`・`編集値`）・`Species`（樹種名）・`Material`・`Grade`・`Note` |
+| `Add-HkzBeam` | `-Plan`: `2階小屋`・`2階床`（平屋・2 階建て）、`3階小屋`・`3階床`・`2階床`（3 階建て）、`-FromX`・`-FromY`・`-ToX`・`-ToY`: 始点と終点（グリッド番号。整数か半分）、`-Offset`: 天端の高さ（基準高さから mm。下は負、既定 0）、`-End`: 端部の勝ち負け `両端負け`（既定）・`両端勝ち`・`始点勝ち`・`終点勝ち`、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `Plan`・`FromX`・`FromY`・`ToX`・`ToY`・`Offset`・`End`・`Part`（部位）・`Width` |
+| `Remove-HkzBeam` | `-Plan`（`Add-HkzBeam` と同じ）、`-GridX`・`-GridY`: 梁の上の、端と他の梁から離れた点、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `Plan`・`GridX`・`GridY`・`Part`・`Width`（消した梁） |
 | `Get-HkzIfcBeam` | `-Path`: `Export-HkzIfc` で出した .ifc（HomesKZ2 は使わない） | 梁ごとに `Name`（例 `木梁:軒桁:1_1_0`）・`Part`（部位）・`Id`・`StartX`・`StartY`・`EndX`・`EndY`（中心線の両端のグリッド番号）・`Length`・`Width`・`Depth`・`Top`・`Bottom`（mm。IFC の原点からの高さ） |
 | `Set-HkzBeamLevel` | `-Plan`、`-GridX`・`-GridY`、`-Offset`: 基準高さからの mm（負は下、正は上、0 で基準高さ）、`-ProcessId`、`-TimeoutSeconds` | `Plan`・`GridX`・`GridY`・`Part`・`Offset` |
 | `Get-HkzColumn` | `-Storey`: 1〜3、`-GridX`・`-GridY`: 柱の中心（グリッド番号）、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `Storey`・`GridX`・`GridY`・`Width`・`Depth`（mm）・`Species`・`Material`・`Grade`・`AutoBuckling`（座屈長さの自動設定値 mm）・`ManualBuckling`（手入力値の欄）・`Buckling`（使う方）・`BucklingSource`（`自動設定値`・`手入力値`） |
@@ -72,11 +74,11 @@ HomesKZ2 は、建築基準法・住宅性能表示の計算と「確認申請�
 Import-HkzIfc C:\work\house3.ifc -DiscardChanges      # 階の名前から 3 階建てと判定
 Set-HkzLoadSetting -DeadLoadPattern @{ '屋根' = '屋根（瓦）' }   # ほかの部位も。階段が無い階は警告
 Invoke-HkzAutoInput 構造区画
-Invoke-HkzAutoInput 梁伏図 -Plan 2階床
-Invoke-HkzAutoInput 梁伏図 -Plan 3階床
-Invoke-HkzAutoInput 梁伏図 -Plan 3階小屋
+Add-HkzBeam -Plan 2階床 -FromX 10 -FromY 10 -ToX 14 -ToY 10   # 梁を 1 本ずつ。3階床・3階小屋も
 Invoke-HkzAllowableStressCalc                       # 残りの入力不備を例外で返す
 ```
+
+梁の架け方は設計で決めるものなので、［全自動］（`Invoke-HkzAutoInput 梁伏図`）ではなく、`Add-HkzBeam` か `Import-HkzIfc -Beams` で入れます。
 
 ## 占有
 
@@ -122,6 +124,13 @@ HomesKZ2 は 1 つの画面しか持たないため、2 つのコマンドが同
 | 1 | 土台天端=FD、1階床=1F、1階小屋梁天端=RF |
 | 2 | 土台天端=FD、1階床=1F、2階床梁天端=2B、2階床=2F、2階小屋梁天端=RF |
 | 3 | 土台天端=FD、1階床=1F、2階床梁天端=2B、2階床=2F、3階床梁天端=3B、3階床=3F、3階小屋梁天端=RF |
+
+`-Beams` を付けると、IFC の `IfcBeam` を「梁・桁」として読み込みます（#79。付けなければ読み込みません）。
+
+- 「IFC読込設定」の表は行の種類を示しません。初めに「読み込まない」になっている行は `IfcBeam`・`IfcSlab`・`IfcCovering`・`IfcMember` だけなので、後の 3 つ（どちらにしても読まれない）を表に出ない `IfcBuildingElementProxy` に変えた複製を一時フォルダに作って HomesKZ2 に渡し、「読み込まない」の行を「梁・桁」にします。元のファイルは変えません。変えた行の数が `IfcBeam` の数と違えば、［キャンセル］して例外にします。
+- 梁の形は、断面（幅 × 梁せい）の長方形を材軸の方向に押し出したものにします。長さ × 幅の長方形を上へ押し出した形だと、HomesKZ2 は長方形を断面と読みます（警告は出ない）。
+- 梁せいは編集値（手入力）として入ります。部位は HomesKZ2 が決めます。
+- **最上階の小屋の梁は、小屋伏図ではなく、下の階の伏図に高さを変えた梁として入ります**（2 階建て・3 階建て。原因は分かっていません。調査 45）。その梁は `Add-HkzBeam` で入れてください。
 
 IFC に求められること:
 
@@ -305,6 +314,10 @@ CAD 入力の図は HomesKZ2 が独自に描画しており、部材を名前や
 - 天端の高さを変えると梁せい計算などの結果がリセットされ、`Undo-HkzEdit` で図は戻っても計算の結果は戻りません（自動算定値は「未計算」になる）。
 - ［1階床］では［梁せい計算］が無効なので、`Get-HkzBeam`・`Set-HkzBeamLevel` は「button '梁せい計算' is disabled」で止まります（何も変えない。調査 36）。1 階床の梁は土台と大引だけでした。
 - 天端の高さ（配置高）は画面では読めません（図の (-100) は画像だけ）。図の数は基準からの差で、変えていない梁には出ません。`Set-HkzBeamLevel -Offset -100` の後の図の (-100) と、`Get-HkzIfcBeam` の Top の差は一致しました（調査 36）。`Get-HkzBeam` は返しません。`Export-HkzIfc` で出した IFC を `Get-HkzIfcBeam` で読むと、梁ごとの天端の高さが分かります（下記）。
+- `Add-HkzBeam`: 右のパネルの［梁・桁］→ 窓「梁・桁」で端部の勝ち負けと配置高さを入れ、始点・終点をクリック → リセットの知らせに OK → 窓を閉じて入力を抜ける → 始点から 1/4 グリッドの点を `Get-HkzBeam` と同じ手順で読み、梁が入ったことを確かめます。梁幅・梁せい・樹種を選ぶ欄は無く、部位は HomesKZ2 が受ける・受けられる関係から決めます（周りの梁の部位も変わることがある）。
+  - グリッド番号の整数か半分の点だけを受け付けます。HomesKZ2 は「グリッド分割」（1/2 など）から外れた点を、何も言わずに最も近い点に寄せるためです
+  - 同じ高さの梁に重なると「同じ高さの梁・桁同士が重なるような入力はできません。」の例外です。ほかの梁を横切ると、その位置で分かれて入ります（`Undo-HkzEdit` 1 回で全部消える）。端を受ける柱や梁が無くても、HomesKZ2 は何も言わずに入れます
+- `Remove-HkzBeam`: 梁があることを確かめ、［梁・桁］の行の［削除］→ 梁をクリック（確認なし）→［梁・桁］を押して窓を閉じ、削除を抜けます。横切って分かれた梁はクリックした側だけ、継手のある通しの梁は全長が消えます
 - `Set-HkzBeamLevel`: まず `Get-HkzBeam` と同じ手順で梁があることを確かめます。右のパネルで選ばれている「…伏図」（1階母屋伏図・2階床/1階小屋梁伏図）の下の［横架材　編集］を押し、窓「横架材　編集」で［配置高］を選び（開いた直後は［勝ち負け］が選ばれていて、そのままクリックすると勝ち負けが変わる）、「上に」・「下に」と mm を入れて梁をクリックし、リセットの知らせに OK、窓を `WM_CLOSE` で閉じて入力を抜けます。結果は読み戻せないので、戻すには `Undo-HkzEdit` を使います。
 - 梁を選べるのは、1/100 で梁の線から 7 px ほどまでです。梁の端や、ほかの梁と交わるところは避けます。
 

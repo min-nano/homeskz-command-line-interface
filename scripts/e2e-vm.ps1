@@ -10,7 +10,8 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
       Get-HkzGridLine; with -Brace, Set-HkzBrace ダブル there and Undo-HkzEdit; with
       -Wall, Remove-HkzBearingWall there and Undo-HkzEdit (the drawing is as before); with
       -Beam, Get-HkzBeam there, Set-HkzBeamLevel -100 and +100, each undone, and
-      Get-HkzBeam again (the same)
+      Get-HkzBeam again (the same); with -NewBeam, Add-HkzBeam there, Remove-HkzBeam, and
+      Undo-HkzEdit of both
    2. Set-HkzClearHeight -Storey1 2800, Invoke-HkzCalc, Export-HkzReport (壁量計算) into -OutDir
    3. Invoke-HkzCalc, Export-HkzReport -Calculation 偏心率, 四分割法 and both, then 柱小径
       (with -PaperAuto, also -PlanScale 1/100 and then 自動)
@@ -57,6 +58,8 @@ param(
     [string]$Wall,
     # A beam of the project: 'plan,gridX,gridY' such as '2階床,41.5,28' (plan 2階小屋, 2階床 or 1階床).
     [string]$Beam,
+    # Where a beam can be added: 'plan,fromX,fromY,toX,toY' such as '2階床,45,36,45,37' (no beam there).
+    [string]$NewBeam,
     # The paper of 柱小径 (#8): -PlanScale 1/100, then 自動. HomesKZ2 keeps the paper
     # of a PDF for every project (C:\HomesKZ\Def2): only when the plan scale is 自動 there.
     [switch]$PaperAuto,
@@ -122,6 +125,17 @@ if ($opened) {
             if ($script:beamBefore -and ((& $same $b) -cne (& $same $script:beamBefore))) { throw "the beam reads otherwise: $(& $same $b)" }
             $b
         }
+    }
+    if ($NewBeam) {
+        $p = $NewBeam -split ','
+        $n = @($p[1..4] | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) })
+        $added = Invoke-Step 'Add-HkzBeam' { Add-HkzBeam -Plan $p[0] -FromX $n[0] -FromY $n[1] -ToX $n[2] -ToY $n[3] }
+        if ($added) {
+            # A quarter of the beam from its start: not where another crosses its middle.
+            $gone = Invoke-Step 'Remove-HkzBeam' { Remove-HkzBeam -Plan $p[0] -GridX ($n[0] + ($n[2] - $n[0]) / 4) -GridY ($n[1] + ($n[3] - $n[1]) / 4) }
+            if ($gone) { $null = Invoke-Step 'Undo-HkzEdit (beam removed)' { Undo-HkzEdit } }
+            $null = Invoke-Step 'Undo-HkzEdit (beam added)' { Undo-HkzEdit }
+        } else { & $undoAfterFailure }
     }
     $null = Invoke-Step 'Set-HkzClearHeight' { Set-HkzClearHeight -Storey1 2800 }
     $null = Invoke-Step 'Invoke-HkzCalc' { Invoke-HkzCalc }

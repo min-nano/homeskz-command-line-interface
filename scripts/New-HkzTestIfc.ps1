@@ -132,6 +132,18 @@ function New-BoxShape([double]$Length, [double]$Thickness, [double]$Height, [swi
     return (Add-Entity "IFCPRODUCTDEFINITIONSHAPE(`$,`$,($($reps -join ',')))")
 }
 
+# A horizontal beam along the x axis: its section (Width x Depth, on the bottom
+# at z = 0) extruded over $Length. HomesKZ2 takes the profile as the section.
+$dy = $dirs['N']
+function New-BeamShape([double]$Length, [double]$Width, [double]$Depth) {
+    $prof = Add-Entity ("IFCRECTANGLEPROFILEDEF(.AREA.,`$,$(Add-Entity "IFCAXIS2PLACEMENT2D($origin2,`$)"),{0},{1})" -f (Format-Number $Width), (Format-Number $Depth))
+    $c = Add-Entity (Format-Point @(0, 0, ($Depth / 2)))
+    $pos = Add-Entity "IFCAXIS2PLACEMENT3D($c,$dx,$dy)"
+    $solid = Add-Entity ("IFCEXTRUDEDAREASOLID($prof,$pos,$dz,{0})" -f (Format-Number $Length))
+    $rep = Add-Entity "IFCSHAPEREPRESENTATION($body,'Body','SweptSolid',($solid))"
+    return (Add-Entity "IFCPRODUCTDEFINITIONSHAPE(`$,`$,($rep))")
+}
+
 $storeyRefs = [ordered]@{}
 $storeyPl = @{}
 foreach ($k in $levels.Keys) {
@@ -171,8 +183,8 @@ foreach ($f in $floors) {
         # A floor slab, and beams along the grid lines at the top.
         Add-Element $fl 'IFCSLAB' "Floor $fl" (New-Placement $pl 0 ($depth / 2) -28) (New-BoxShape $width $depth 28) '$,.FLOOR.'
         $n = 0
-        foreach ($y in $ys) { $n++; Add-Element $fl 'IFCBEAM' "Beam $fl X$n" (New-Placement $pl 0 $y ($height - 240)) (New-BoxShape $width 120 240) }
-        foreach ($x in $xs) { $n++; Add-Element $fl 'IFCBEAM' "Beam $fl Y$n" (New-Placement $pl $x 0 ($height - 240) 'N') (New-BoxShape $depth 120 240) }
+        foreach ($y in $ys) { $n++; Add-Element $fl 'IFCBEAM' "Beam $fl X$n" (New-Placement $pl 0 $y ($height - 240)) (New-BeamShape $width 120 240) }
+        foreach ($x in $xs) { $n++; Add-Element $fl 'IFCBEAM' "Beam $fl Y$n" (New-Placement $pl $x 0 ($height - 240) 'N') (New-BeamShape $depth 120 240) }
     }
 }
 
