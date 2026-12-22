@@ -1834,18 +1834,22 @@ function Enter-HkzCadScreen($Main, [int]$Storey, [int]$TimeoutSeconds) {
 # goes on until another is chosen): Esc and right clicks do not end it, closing
 # the window 「壁材種」 does (docs/survey-results.md 18). So opens it with
 # ［壁材種］ and closes it (WM_CLOSE).
-# On the screen of ［柱･水平面］, ［壁材種］ stays on (MSAA state checked) after its
-# window is closed, and pressing it again opens no window; ［柱］ first turns it
-# off (docs/survey-results.md 41).
 function Exit-HkzCadInput($Main, [int]$TimeoutSeconds) {
+    Close-HkzWindow (Open-HkzWallKind $Main $TimeoutSeconds)
+}
+
+# Presses ［壁材種］ of the CAD input screen and returns its window. On the screen
+# of ［柱･水平面］, ［壁材種］ stays on (MSAA state checked) after its window is
+# closed, and pressing it then opens no window: ［柱］ first turns it off
+# (docs/survey-results.md 41).
+function Open-HkzWallKind($Main, [int]$TimeoutSeconds) {
     $kind = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq '壁材種' })
     if ($kind.Count -eq 1 -and ($s = [HomesKZ.Native]::AccState($kind[0].Hwnd)) -ge 0 -and ($s -band 0x10) -ne 0) {
         $null = Invoke-HkzButton $Main '柱'
         Start-Sleep -Milliseconds 500
     }
     $null = Invoke-HkzButton $Main '壁材種'
-    $w = Wait-HkzExactWindow '壁材種' $Main.ProcessId $TimeoutSeconds
-    Close-HkzWindow $w
+    return (Wait-HkzExactWindow '壁材種' $Main.ProcessId $TimeoutSeconds)
 }
 
 # Chooses the storey $Storey with the radio buttons 「1階 」 「2階 」 「3階 」
@@ -5864,7 +5868,11 @@ function Add-HkzAdditionalLoad {
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens['荷重外力']
         $procId = $main.ProcessId
-        Select-HkzStorey $main $Storey
+        # The storey radio buttons 「1階 」…: on the input screens of 許容応力度計算
+        # they are there, those of storeys the building lacks disabled (survey
+        # 39); if 1階 is not found, the drawing is taken as it is (平屋).
+        $radios = @(Get-HkzChild $main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.Trim() -ceq '1階' })
+        if ($radios.Count -gt 0 -or $Storey -ne 1) { Select-HkzStorey $main $Storey }
         $module = [regex]::Match((@([HomesKZ.Native]::StatusTexts($main.Hwnd, 3000)) -join ' '), 'ﾓｼﾞｭｰﾙ幅:(\d+)mm')
         if ($module.Success -and $module.Groups[1].Value -cne '910') { throw (New-Object System.ArgumentException "the module of this data is $($module.Groups[1].Value) mm (ﾓｼﾞｭｰﾙ幅): the points are worked out only for 910 mm") }
         if (-not $module.Success) { Write-Verbose 'cannot read ﾓｼﾞｭｰﾙ幅 from the status bar: the points are worked out as 910 mm modules' }
@@ -6045,8 +6053,7 @@ function Add-HkzBoardWall {
         # point first, where it rests after the check by the right-click.
         [HomesKZ.Native]::PostMove($view.Hwnd, $side[0], $side[1])
         $base = Get-HkzPlanImage $view
-        $null = Invoke-HkzButton $main '壁材種'
-        $w = Wait-HkzExactWindow '壁材種' $procId $TimeoutSeconds
+        $w = Open-HkzWallKind $main $TimeoutSeconds
         try {
             foreach ($r in @('部分入力', '耐力壁')) { if (-not (Test-HkzOn $w $r)) { Set-HkzRadio $w $r } }
             $t = $script:WallTable
