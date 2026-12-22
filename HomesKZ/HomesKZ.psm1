@@ -3264,6 +3264,11 @@ function Set-HkzExternalForce {
         $dialog = & $open
         try {
             if ($hasHeight) { Set-HkzFieldText $dialog $label $text }
+            else {
+                # HomesKZ2 refuses OK while the height is empty (new data, survey 41).
+                $now = [HomesKZ.Native]::Text([HomesKZ.Native]::FieldNear((Get-HkzLabel $dialog $label), $false))
+                if (-not "$now".Trim()) { throw (New-Object System.ArgumentException "'$label' is empty in this data: give -AverageHeight too") }
+            }
             if ($TerrainCategory) {
                 $r = (Get-HkzTerrainRadio $dialog)[$TerrainCategory - 1]
                 $null = Invoke-HkzPress $r
