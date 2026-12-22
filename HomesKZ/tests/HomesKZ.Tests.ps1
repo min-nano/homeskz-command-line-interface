@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBearingWall', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
+            Should -Be @('Add-HkzAdditionalLoad', 'Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Add-HkzHorizontalBrace', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBearingWall', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Set-HkzSiteCondition', 'Undo-HkzEdit')
     }
 
     It 'has a valid manifest' {
@@ -280,6 +280,15 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzRoofSetting'; params = @{ RoofingSpec = 'test'; UpliftCapacity = 2000 } }
         @{ name = 'Set-HkzFoundationSpec'; params = @{ ShearRebarTie = 'フックあり' } }
         @{ name = 'Set-HkzFoundationSpec'; params = @{ BearingCapacity = 50; SlabRebarShort = 'D16'; SlabRebarShortPitch = 200 } }
+        @{ name = 'Set-HkzFoundationSpec'; params = @{ ShearRebarTie = 'フックあり'; AboveGroundHeight = 400; SlabThickness = 250; SlabAboveGround = 50; CoverAboveGround = 50; CoverInGround = 70; BeamWidth = 150; EmbedmentDepth = 300 } }
+        @{ name = 'Set-HkzExternalForce'; params = @{ TerrainCategory = 2 } }
+        @{ name = 'Set-HkzRoofSetting'; params = @{ Pitch = 4 } }
+        @{ name = 'Set-HkzSiteCondition'; params = @{ SeismicZone = 1.0; WindSpeed = 34; SnowDepth = 30 } }
+        @{ name = 'Set-HkzSiteCondition'; params = @{ SeismicZone = 1.2 } }
+        @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '屋根' } }
+        @{ name = 'Add-HkzHorizontalBrace'; params = @{ Storey = 1; Point = @(10, 10, 12, 10, 12, 12, 10, 12) } }
+        @{ name = 'Add-HkzAdditionalLoad'; params = @{ Storey = 1; Kind = 'Line'; Load = 5000; Member = 3; SeismicLayer = 'A'; Point = @(10, 10, 12, 10) } }
+        @{ name = 'Add-HkzAdditionalLoad'; params = @{ Storey = 1; Kind = 'Point'; Load = 3000; Member = 2; SeismicLayer = 'C'; Point = @(10, 10) } }
         @{ name = 'Set-HkzDesignerInfo'; params = @{ Line1 = '（仮称）設計事務所'; PostalCode = '000-0000' } }
         @{ name = 'Set-HkzClearHeight'; params = @{ Storey1 = 2800 } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '構造区画' } }
@@ -294,6 +303,20 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzFoundationSpec'; why = 'an unknown tie'; params = @{ ShearRebarTie = 'なし' } }
         @{ name = 'Set-HkzFoundationSpec'; why = 'no setting'; params = @{} }
         @{ name = 'Set-HkzFoundationSpec'; why = 'a bar that is not D..'; params = @{ SlabRebarLong = '13' } }
+        @{ name = 'Set-HkzFoundationSpec'; why = 'a size of 0'; params = @{ SlabThickness = 0 } }
+        @{ name = 'Set-HkzExternalForce'; why = 'no setting'; params = @{} }
+        @{ name = 'Set-HkzExternalForce'; why = 'a terrain category of 5'; params = @{ TerrainCategory = 5 } }
+        @{ name = 'Set-HkzRoofSetting'; why = 'no setting'; params = @{} }
+        @{ name = 'Set-HkzSiteCondition'; why = 'no setting'; params = @{} }
+        @{ name = 'Set-HkzSiteCondition'; why = 'a zone factor of 3'; params = @{ SeismicZone = 3 } }
+        @{ name = 'Set-HkzSiteCondition'; why = 'a zone factor with 3 decimals'; params = @{ SeismicZone = 0.125 } }
+        @{ name = 'Add-HkzAdditionalLoad'; why = 'storey 2'; params = @{ Storey = 2; Kind = 'Point'; Load = 1; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }
+        @{ name = 'Add-HkzHorizontalBrace'; why = 'two corners'; params = @{ Storey = 1; Point = @(10, 10, 12, 10) } }
+        @{ name = 'Add-HkzHorizontalBrace'; why = 'an odd count'; params = @{ Storey = 1; Point = @(10, 10, 12, 10, 12) } }
+        @{ name = 'Add-HkzAdditionalLoad'; why = 'one point for a line'; params = @{ Storey = 1; Kind = 'Line'; Load = 5000; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }
+        @{ name = 'Add-HkzAdditionalLoad'; why = 'two points for a point load'; params = @{ Storey = 1; Kind = 'Point'; Load = 5000; Member = 1; SeismicLayer = 'A'; Point = @(10, 10, 12, 10) } }
+        @{ name = 'Add-HkzAdditionalLoad'; why = 'a load of 0'; params = @{ Storey = 1; Kind = 'Point'; Load = 0; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }
+        @{ name = 'Add-HkzAdditionalLoad'; why = 'a member 4'; params = @{ Storey = 1; Kind = 'Point'; Load = 1; Member = 4; SeismicLayer = 'A'; Point = @(10, 10) } }
         @{ name = 'Set-HkzDesignerInfo'; why = 'a line feed'; params = @{ Line1 = "a`nb" } }
         @{ name = 'Set-HkzClearHeight'; why = 'no storey'; params = @{} }
         @{ name = 'Set-HkzDesignerInfo'; why = 'both -ShowInFooter and -HideInFooter'; params = @{ ShowInFooter = $true; HideInFooter = $true } }

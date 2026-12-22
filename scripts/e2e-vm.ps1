@@ -24,8 +24,9 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
    6. Import-HkzIfc box.ifc (a self-made IFC2x3 of HomesKZ/tests/fixtures)
    7. Close-HkzProject without -DiscardChanges must refuse (the IFC data is not saved)
       then the inputs of 許容応力度計算: Set-HkzLoadSetting, Set-HkzExternalForce,
-      Set-HkzRoofSetting, Invoke-HkzAutoInput 構造区画 and 基礎伏図, Set-HkzFoundationSpec
-      (with qa and the slab),
+      Set-HkzExternalForce -TerrainCategory, Set-HkzSiteCondition, Set-HkzRoofSetting (with the
+      pitch), Invoke-HkzAutoInput 屋根, Invoke-HkzAutoInput 構造区画 and 基礎伏図, Set-HkzFoundationSpec
+      (with qa and the slab, then the sizes),
       Invoke-HkzAutoInput 梁伏図; Invoke-HkzAllowableStressCalc must report the input errors left
    8. Import-HkzIfc box2.ifc -Storeys 2, box3.ifc -Storeys 3, many3.ifc -Storeys 3
       (its entity table scrolls), each discarding the data before
@@ -190,10 +191,19 @@ if ($opened) {
             }
         }
         $null = Invoke-Step 'Set-HkzExternalForce' { Set-HkzExternalForce -AverageHeight 3.5 }
-        $null = Invoke-Step 'Set-HkzRoofSetting' { Set-HkzRoofSetting -RoofingSpec 'e2e' -UpliftCapacity 2000 }
+        # The terrain category (#64): Ⅱ, then back to Ⅲ (that of new data).
+        $null = Invoke-Step 'Set-HkzExternalForce -TerrainCategory' { Set-HkzExternalForce -TerrainCategory 2; Set-HkzExternalForce -TerrainCategory 3 }
+        $null = Invoke-Step 'Set-HkzSiteCondition' { Set-HkzSiteCondition -SeismicZone 0.9 -WindSpeed 34 -SnowDepth 40 }
+        $null = Invoke-Step 'Set-HkzSiteCondition -SeismicZone (任意入力)' { Set-HkzSiteCondition -SeismicZone 1.2 }
+        # The same pitch in 屋根関連設定 as the roof of the CAD input (#67, survey 39: 寄棟 4.0 寸 in
+        # new data), before the roof: with it, 屋根関連設定 needs 屋根面ピーク風力係数 (survey 40).
+        $null = Invoke-Step 'Set-HkzRoofSetting' { Set-HkzRoofSetting -RoofingSpec 'e2e' -UpliftCapacity 2000 -Pitch 4 }
+        $null = Invoke-Step 'Invoke-HkzAutoInput 屋根' { Invoke-HkzAutoInput 屋根 }
         $null = Invoke-Step 'Invoke-HkzAutoInput 構造区画' { Invoke-HkzAutoInput 構造区画 }
         $null = Invoke-Step 'Invoke-HkzAutoInput 基礎伏図' { Invoke-HkzAutoInput 基礎伏図 }
         $null = Invoke-Step 'Set-HkzFoundationSpec' { Set-HkzFoundationSpec -ShearRebarTie フックあり -BearingCapacity 50 -SlabRebarShort D16 -SlabRebarShortPitch 200 -SlabRebarLong D13 -SlabRebarLongPitch 150 }
+        # The sizes (#71): the cautions of 基礎梁の地上高さ and the covers, and the slab of input error 127 (survey 38).
+        $null = Invoke-Step 'Set-HkzFoundationSpec sizes' { Set-HkzFoundationSpec -AboveGroundHeight 400 -SlabThickness 250 -SlabAboveGround 50 -EmbedmentDepth 300 -CoverAboveGround 50 -CoverInGround 70 }
         $null = Invoke-Step 'Invoke-HkzAutoInput 梁伏図' { Invoke-HkzAutoInput 梁伏図 }
         # Input errors are left (耐力壁 and others, docs/survey-results.md 13): the command must say so.
         $null = Invoke-Step 'Invoke-HkzAllowableStressCalc reports input errors' {
