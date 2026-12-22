@@ -83,7 +83,15 @@ function Test-HkzDesktop([object]$Interactive = $null, [object]$Session = $null)
 function Get-HkzMainWindow([int]$ProcessId) {
     # Not a message box (#32770) with the same title (Ver.5.20: 「壁量計算や柱の
     # 小径判定のための条件が未設定です。…」 is titled 「ホームズ君「構造EX」 Ver5.20」).
-    $m = @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title.StartsWith('ホームズ君「構造EX」 Ver', [StringComparison]::Ordinal) -and -not (Test-HkzDialogClass $_.Hwnd) })
+    $find = { @(Get-HkzTopWindow -ProcessId $ProcessId | Where-Object { $_.Title.StartsWith('ホームズ君「構造EX」 Ver', [StringComparison]::Ordinal) -and -not (Test-HkzDialogClass $_.Hwnd) }) }
+    $m = @(& $find)
+    # HomesKZ2 makes its main window anew on some changes of screen: for a moment
+    # one process has two (docs/survey-results.md 44). Counted again, up to 5 s;
+    # those of two processes stay and are an error.
+    for ($i = 0; $i -lt 20 -and $m.Count -gt 1 -and @($m | ForEach-Object ProcessId | Sort-Object -Unique).Count -eq 1; $i++) {
+        Start-Sleep -Milliseconds 250
+        $m = @(& $find)
+    }
     if ($m.Count -eq 0) {
         $why = Test-HkzDesktop
         $more = if ($why) { "; $why, so it cannot see the windows of HomesKZ2: run it on the desktop of the signed-in user" } else { '' }

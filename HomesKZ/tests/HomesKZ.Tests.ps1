@@ -661,6 +661,23 @@ Describe 'messages' {
         @(& $script:Module { Get-HkzMessage 1 } | ForEach-Object { [int]$_.Hwnd }) | Should -Be @(6)
     }
 
+    It 'waits while one HomesKZ2 has two main windows, not for two HomesKZ2' {
+        $script:asked = 0
+        Mock -ModuleName HomesKZ Start-Sleep { }
+        Mock -ModuleName HomesKZ Test-HkzDialogClass { $false }
+        Mock -ModuleName HomesKZ Get-HkzTopWindow {
+            $script:asked++
+            $t = 'ホームズ君「構造EX」 Ver5.20 - [a]'
+            [pscustomobject]@{ Hwnd = [IntPtr]5; Title = $t; ProcessId = 7 }
+            if ($script:asked -lt 3) { [pscustomobject]@{ Hwnd = [IntPtr]6; Title = $t; ProcessId = 7 } }
+        }
+        [int](& $script:Module { Get-HkzMainWindow }).Hwnd | Should -Be 5
+        Mock -ModuleName HomesKZ Get-HkzTopWindow {
+            foreach ($id in 7, 8) { [pscustomobject]@{ Hwnd = [IntPtr]$id; Title = 'ホームズ君「構造EX」 Ver5.20 - [a]'; ProcessId = $id } }
+        }
+        { & $script:Module { Get-HkzMainWindow } } | Should -Throw '*2 HomesKZ2 main windows*'
+    }
+
     It 'closes and leaves out 一括印刷を完了しました left from before, unless asked for it' {
         Mock -ModuleName HomesKZ Get-HkzTopWindow {
             [pscustomobject]@{ Hwnd = [IntPtr]7; Title = 'ホームズ君「構造EX」'; ProcessId = 1 }
