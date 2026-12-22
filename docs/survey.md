@@ -363,6 +363,17 @@ PR 52 で、画面を待つ間に答え方を知らないメッセージが出�
 
 - [x] `scripts/e2e-vm.ps1`、火打構面（外周・梁で囲まれていない範囲・モジュール 3640 mm）、緊結の無いデータの `Set-HkzFoundationSpec`（結果は survey-results.md の調査 40）
 
+### 41. PR 73 の再確認と塔屋の荷重（2026-12-22。#66・#68）
+
+- [x] 火打構面（外周・重複・同じ点）、新しいデータの `-TerrainCategory` だけ、`-Pitch` の読み直し、`scripts/e2e-vm.ps1`、［荷重割増］の線荷重・点荷重（結果は survey-results.md の調査 41）
+
+### 42. PR 73 の最後の確認（2026-12-22。#66・#68）
+
+調査 39 の 910 mm のモジュールの IFC（平屋）で、表示範囲［自動］、構造区画・梁伏図の自動入力の後。保存しない。既定値（`C:\HomesKZ\Def2`）は先に複製を取り、終わったら戻す。
+
+- [ ] `Add-HkzHorizontalBrace -Storey 1 -Point 10,10,20,10,20,18,10,18` の直後に、画面を切り替えずに `Get-HkzGridLine` と同じ範囲の `Add-HkzHorizontalBrace`（重複の例外になること）、その後の `Get-HkzGridLine`。`Undo-HkzEdit` で火打構面が取り消せるか
+- [ ] `Add-HkzAdditionalLoad -Storey 1 -Kind Line -Load 5000 -Member 3 -SeismicLayer A -Point 10,10,20,10` と `-Kind Point -Load 3000 -Member 2 -SeismicLayer B -Point 15,14`。同じ位置にもう一度（例外になること）。`Undo-HkzEdit` で 1 つずつ取り消せるか。続けて `Get-HkzGridLine` が使えるか
+
 ## 報告の書き方
 
 issue ごとに、次を文章で書きます。

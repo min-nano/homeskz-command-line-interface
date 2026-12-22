@@ -1834,7 +1834,15 @@ function Enter-HkzCadScreen($Main, [int]$Storey, [int]$TimeoutSeconds) {
 # goes on until another is chosen): Esc and right clicks do not end it, closing
 # the window 「壁材種」 does (docs/survey-results.md 18). So opens it with
 # ［壁材種］ and closes it (WM_CLOSE).
+# On the screen of ［柱･水平面］, ［壁材種］ stays on (MSAA state checked) after its
+# window is closed, and pressing it again opens no window; ［柱］ first turns it
+# off (docs/survey-results.md 41).
 function Exit-HkzCadInput($Main, [int]$TimeoutSeconds) {
+    $kind = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq '壁材種' })
+    if ($kind.Count -eq 1 -and ($s = [HomesKZ.Native]::AccState($kind[0].Hwnd)) -ge 0 -and ($s -band 0x10) -ne 0) {
+        $null = Invoke-HkzButton $Main '柱'
+        Start-Sleep -Milliseconds 500
+    }
     $null = Invoke-HkzButton $Main '壁材種'
     $w = Wait-HkzExactWindow '壁材種' $Main.ProcessId $TimeoutSeconds
     Close-HkzWindow $w
@@ -5744,8 +5752,9 @@ function Add-HkzHorizontalBrace {
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
             foreach ($p in ($pts + , $pts[0])) { Send-HkzPlanStep $view $p }
-            # The image after, in the display ［水平構面］ again (which also ends the
-            # input), with the mouse where it was.
+            # The image after, in the display ［水平構面］ again (which does not end
+            # the input: ［柱］ and ［壁材種］ below do; survey 41), with the mouse
+            # where it was.
             & $press '水平構面'
             Complete-HkzEdit $procId
             [HomesKZ.Native]::PostMove($view.Hwnd, $pts[0][0], $pts[0][1])
@@ -5761,6 +5770,147 @@ function Add-HkzHorizontalBrace {
         Write-Verbose "pixels changed: $diff"
         if ($diff -eq 0) { throw (New-HkzError "the drawing (display 水平構面) did not change after the corners of 火打構面 were clicked: no area was entered") }
         [pscustomobject]@{ Storey = $Storey; Point = $Point; Added = $true }
+    } finally { Exit-HkzLock $lock }
+}
+
+# The radio buttons of 「荷重割増」 for 線荷重 and 点荷重 (Ver.5.20, 100 %, 平屋;
+# docs/survey-results.md 41): the member that takes the load starts with ① ② ③,
+# the layer whose seismic force includes it with Ａ Ｂ Ｃ.
+$script:LoadMemberMarks = @('①', '②', '③')
+$script:LoadLayerMarks = @{ A = 'Ａ'; B = 'Ｂ'; C = 'Ｃ' }
+
+<#
+.SYNOPSIS
+Adds a line load or a point load (線荷重・点荷重) on the drawing of 荷重外力, such as the weight of a penthouse (塔屋).
+
+.DESCRIPTION
+HomesKZ2 has no input of a penthouse itself: its weight is added as a load
+(#66). Shows the input screen 荷重外力 of 許容応力度計算 and the storey, opens
+［荷重割増］, presses ［線荷重追加］ or ［点荷重追加］, sets 「追加荷重」 (the one edit
+box of the window then), the member that takes it (「荷重を受ける部材」 ①②③) and the
+layer whose seismic force includes it (「荷重を地震力に算入する層」 ＡＢＣ), and
+clicks the start and the end (線荷重) or the place (点荷重) on the drawing
+(docs/survey-results.md 41). Closes 「荷重割増」 (WM_CLOSE: it has no close button).
+All three settings are set each time: the window keeps the last ones (also
+in the defaults of HomesKZ2).
+
+HomesKZ2 says nothing when a load is not entered: a load where one already is
+is ignored (the old value stays). So whether a load was added is told by the
+image of the drawing (PrintWindow, kept in memory only) before and after the
+clicks, in the window's mode, which shows the loads: if it did not change, an
+error is thrown. Undo-HkzEdit takes the load away. HomesKZ2 takes clicks off
+the members or the building too (the load is then on nothing).
+
+The points are grid numbers as Get-HkzGridLine gives them (clicks snap to grid
+lines and the points halfway between), turned into places on the drawing as
+910 mm modules, as in Add-HkzHorizontalBrace.
+
+.PARAMETER Storey
+The storey of the drawing: 1 to 3.
+
+.PARAMETER Kind
+Line (線荷重, N/m, two points) or Point (点荷重, N, one point).
+
+.PARAMETER Load
+The load: N/m for Line, N for Point. Not 0.
+
+.PARAMETER Member
+The member that takes the load: 1 to 3, the radio buttons ① ② ③ of 「荷重を受ける部材」
+(平屋: ① the beams of 1階小屋伏図, ② 土台・基礎, ③ half each).
+
+.PARAMETER SeismicLayer
+The layer whose seismic force includes the load: A, B or C, the radio buttons
+Ａ Ｂ Ｃ of 「荷重を地震力に算入する層」 (平屋: Ａ 1層, Ｂ 0層, Ｃ half each).
+
+.PARAMETER Point
+The grid numbers: x1, y1, x2, y2 (Line) or x, y (Point).
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 60.
+#>
+function Add-HkzAdditionalLoad {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 3)]
+        [int]$Storey,
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Line', 'Point')]
+        [string]$Kind,
+        [Parameter(Mandatory = $true)]
+        [double]$Load,
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 3)]
+        [int]$Member,
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('A', 'B', 'C')]
+        [string]$SeismicLayer,
+        [Parameter(Mandatory = $true)]
+        [double[]]$Point,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $want = if ($Kind -ceq 'Line') { 4 } else { 2 }
+    if ($Point.Count -ne $want) { throw (New-Object System.ArgumentException "Give -Point as $(if ($want -eq 4) { 'x1, y1, x2, y2' } else { 'x, y' }) for -Kind $Kind.") }
+    if ($Load -eq 0 -or [double]::IsNaN($Load) -or [double]::IsInfinity($Load)) { throw (New-Object System.ArgumentException '-Load must be a number other than 0.') }
+    $loadText = $Load.ToString('R', [Globalization.CultureInfo]::InvariantCulture)
+    $lock = Enter-HkzLock
+    try {
+        $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens['荷重外力']
+        $procId = $main.ProcessId
+        Select-HkzStorey $main $Storey
+        $module = [regex]::Match((@([HomesKZ.Native]::StatusTexts($main.Hwnd, 3000)) -join ' '), 'ﾓｼﾞｭｰﾙ幅:(\d+)mm')
+        if ($module.Success -and $module.Groups[1].Value -cne '910') { throw (New-Object System.ArgumentException "the module of this data is $($module.Groups[1].Value) mm (ﾓｼﾞｭｰﾙ幅): the points are worked out only for 910 mm") }
+        if (-not $module.Success) { Write-Verbose 'cannot read ﾓｼﾞｭｰﾙ幅 from the status bar: the points are worked out as 910 mm modules' }
+        Assert-HkzNotOpen $procId '荷重割増'
+        $b = @(Get-HkzButtonStarting $main '荷重割増' | Where-Object { $_.Enabled })
+        if ($b.Count -ne 1) { throw (New-HkzError "expected 1 button '荷重割増' in '$($main.Title)', found $($b.Count)") }
+        $null = Invoke-HkzPress $b[0].Hwnd
+        $dialog = Wait-HkzWindow -Title '荷重割増' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        $diff = -1
+        try {
+            $null = Invoke-HkzButton $dialog $(if ($Kind -ceq 'Line') { '線荷重追加' } else { '点荷重追加' })
+            Start-Sleep -Milliseconds 500
+            $kids = @(Get-HkzChild $dialog.Hwnd | Where-Object { $_.Visible })
+            $edit = @($kids | Where-Object { $_.Class -like '*EDIT*' })
+            if ($edit.Count -ne 1) { throw (New-HkzError "expected 1 edit box (追加荷重) in '荷重割増', found $($edit.Count)") }
+            Set-HkzEditText $edit[0].Hwnd $loadText '追加荷重'
+            foreach ($mark in @($script:LoadMemberMarks[$Member - 1], $script:LoadLayerMarks[$SeismicLayer])) {
+                $r = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.Trim().StartsWith($mark, [StringComparison]::Ordinal) })
+                if ($r.Count -ne 1) { throw (New-HkzError "expected 1 radio button '$mark…' in '荷重割増', found $($r.Count)") }
+                if (-not $r[0].Enabled) { throw (New-Object System.ArgumentException "the radio button '$($r[0].Text.Trim())' is disabled for this data") }
+                $on = { $st = [HomesKZ.Native]::AccState($r[0].Hwnd); $st -ge 0 -and ($st -band 0x10) -ne 0 }
+                if (-not (& $on)) { $null = Invoke-HkzPress $r[0].Hwnd; Start-Sleep -Milliseconds 300 }
+                if (-not (& $on)) { throw (New-HkzError "'$($r[0].Text.Trim())' is not chosen after its radio button was pressed") }
+            }
+            $now = [HomesKZ.Native]::Text($edit[0].Hwnd)
+            if ($now -cne $loadText) { throw (New-HkzError "the edit box of 追加荷重 shows '$now', not '$loadText'") }
+            $n = $Point.Count / 2
+            $cx = $(if ($n -eq 2) { ($Point[0] + $Point[2]) / 2 } else { $Point[0] })
+            $cy = $(if ($n -eq 2) { ($Point[1] + $Point[3]) / 2 } else { $Point[1] })
+            $view = Show-HkzPlanPoint (Get-HkzMainWindow $procId) $cx $cy $TimeoutSeconds $Point
+            $pts = @(for ($i = 0; $i -lt $n; $i++) { , (Get-HkzPlanSpanPoint $view $Point[2 * $i] $Point[2 * $i + 1]) })
+            [HomesKZ.Native]::PostMove($view.Hwnd, $pts[0][0], $pts[0][1])
+            $imgBefore = Get-HkzPlanImage $view
+            foreach ($p in $pts) { Send-HkzPlanStep $view $p }
+            [HomesKZ.Native]::PostMove($view.Hwnd, $pts[0][0], $pts[0][1])
+            $diff = Compare-HkzPlanImage $imgBefore (Get-HkzPlanImage $view)
+        } finally {
+            # Closing it also ends the input (survey 41). Its failure must not
+            # hide the error or the result above.
+            if ([HomesKZ.Native]::IsWindow($dialog.Hwnd)) {
+                try { Close-HkzWindow $dialog } catch { Write-Warning "could not close '荷重割増': $($_.Exception.Message)" }
+            }
+        }
+        Write-Verbose "pixels changed: $diff"
+        if ($diff -eq 0) { throw (New-HkzError 'the drawing did not change after the clicks: no load was added (HomesKZ2 ignores a load where one already is)') }
+        [pscustomobject]@{ Storey = $Storey; Kind = $Kind; Load = $Load; Member = $Member; SeismicLayer = $SeismicLayer; Point = $Point; Added = $true }
     } finally { Exit-HkzLock $lock }
 }
 
@@ -7021,5 +7171,5 @@ function Get-HkzIfcBeam {
     }
 }
 
-Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Set-HkzBeamLevel, Get-HkzIfcBeam, Get-HkzColumn, Set-HkzColumnBuckling, Add-HkzColumn, Remove-HkzAtticStorage, Add-HkzBoardWall, Move-HkzOpening, Resize-HkzOpening, Add-HkzDimensionPoint, Set-HkzSiteCondition, Add-HkzHorizontalBrace
+Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Set-HkzBeamLevel, Get-HkzIfcBeam, Get-HkzColumn, Set-HkzColumnBuckling, Add-HkzColumn, Remove-HkzAtticStorage, Add-HkzBoardWall, Move-HkzOpening, Resize-HkzOpening, Add-HkzDimensionPoint, Set-HkzSiteCondition, Add-HkzHorizontalBrace, Add-HkzAdditionalLoad
 
