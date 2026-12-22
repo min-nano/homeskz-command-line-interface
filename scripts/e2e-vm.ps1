@@ -31,9 +31,9 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
    8. Import-HkzIfc box2.ifc -Storeys 2, box3.ifc -Storeys 3, many3.ifc -Storeys 3
       (its entity table scrolls), each discarding the data before
    9. Close-HkzProject -DiscardChanges
-  10. With -Project3 (a copy of a 3-storey project): Open-HkzProject, every
-      calculation and report but 梁せい計算 (HomesKZ2 has none for 3 storeys), the
-      calculation of 許容応力度計算 and its report, Export-HkzIfc and Get-HkzIfcBeam,
+  10. With -Project3 (a copy of a 3-storey project): Open-HkzProject; the
+      calculations of 建築基準法 and 住宅性能表示 and 確認申請 must be refused (HomesKZ2 has
+      none for 3 storeys); 許容応力度計算 and its report, Export-HkzIfc and Get-HkzIfcBeam,
       Set-HkzClearHeight -Storey3; then box3.ifc without -Storeys, with
       Set-HkzLoadSetting and Invoke-HkzAutoInput 梁伏図 of 2階床, 3階床 and 3階小屋;
       Close-HkzProject -DiscardChanges
@@ -234,14 +234,22 @@ if ($opened) {
 if (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue) {
     $null = Invoke-Step 'Close-HkzProject' { Close-HkzProject -DiscardChanges }
 }
+# HomesKZ2 can still be listed for a moment after Close-HkzProject.
+if ($Project3) {
+    $until = [DateTime]::UtcNow.AddSeconds(30)
+    while ((Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 500 }
+}
 if ($Project3 -and -not (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue)) {
     $opened = Invoke-Step 'Open-HkzProject (3 storeys)' { Open-HkzProject -Path $Project3 }
     if ($opened) {
-        foreach ($c in @('壁量計算', '偏心率', '四分割法', '柱小径', '接合部', '性能表示壁量計算', '性能表示偏心率・四分割法', '床倍率', '性能表示接合部', '耐震等級')) {
-            $null = Invoke-Step "3 storeys: Invoke-HkzCalc $c" { Invoke-HkzCalc -Calculation $c }
-            $null = Invoke-Step "3 storeys: Export-HkzReport $c" { Export-HkzReport -Calculation $c -Path (Join-Path $OutDir "s3-$c.pdf") -Force -TimeoutSeconds 600 }
+        # HomesKZ2 has no 建築基準法, 住宅性能表示 nor 確認申請 for 3 storeys: it says so (docs/survey-results.md 44).
+        $refused = {
+            param([scriptblock]$Body)
+            try { $null = & $Body } catch { if ($_.Exception.Message -like '*3階建て建物では*') { return 'refused by HomesKZ2' }; throw }
+            throw 'done although HomesKZ2 has none for 3 storeys'
         }
-        $null = Invoke-Step '3 storeys: Export-HkzPermitReport' { Export-HkzPermitReport -Path (Join-Path $OutDir 's3-permit.pdf') -Force }
+        foreach ($c in '壁量計算', '性能表示壁量計算') { $null = Invoke-Step "3 storeys: Invoke-HkzCalc $c is refused" { & $refused { Invoke-HkzCalc -Calculation $c } } }
+        $null = Invoke-Step '3 storeys: Export-HkzPermitReport is refused' { & $refused { Export-HkzPermitReport -Path (Join-Path $OutDir 's3-permit.pdf') -Force } }
         $null = Invoke-Step '3 storeys: Invoke-HkzAllowableStressCalc' { Invoke-HkzAllowableStressCalc -TimeoutSeconds 900 }
         $null = Invoke-Step '3 storeys: Export-HkzAllowableStressReport' { Export-HkzAllowableStressReport -Path (Join-Path $OutDir 's3-stress.pdf') -Force -TimeoutSeconds 2400 }
         $null = Invoke-Step '3 storeys: Export-HkzIfc' { Export-HkzIfc -Path (Join-Path $OutDir 's3.ifc') -Force }

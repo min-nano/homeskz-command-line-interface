@@ -2457,13 +2457,16 @@ function Test-HkzMessagePath([string]$Text, [string]$Path) {
 # output) are deleted with the old $Path. A message (with only OK) that starts
 # with one of $Notices is closed and the wait goes on. With $Done, returns
 # also its text (Text).
-function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '', [string[]]$Also = @(), [string[]]$Notices = @()) {
+function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]$Done = '', [string[]]$Also = @(), [string[]]$Notices = @(), [hashtable]$Answer = @{}) {
+    # $Answer: other messages to answer before the save dialog (Wait-HkzWindow).
     # The notice of 1/2 of 壁量 NG data comes with the save dialog of the
     # permit reports (#12): answered while waiting for it, and after it
     # before the file name is given.
     $wall = @{ $script:WallNotice = 'OK' }   # only it (the others were not seen here)
-    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds -Answer $wall
-    $null = Close-HkzNotice $ProcId $wall 1500
+    $first = $Answer.Clone()
+    foreach ($k in $wall.Keys) { $first[$k] = $wall[$k] }
+    $save = Wait-HkzWindow -Title '名前を付けて保存' -ProcessId $ProcId -TimeoutSeconds $TimeoutSeconds -Answer $first
+    $null = Close-HkzNotice $ProcId $first 1500
     # ［キャンセル］ of the save dialog also closes the report window (Ver.5.16A).
     Remove-HkzOldOutput (@($Path) + @($Also)) $save
     Set-HkzFileName $save $Path
@@ -4390,7 +4393,8 @@ printing: ［印刷に進む］ to 「…該当箇所を確認しますか？」
 openings of foundation beams, OK to 「検定結果にＮＧがあるため、計算書にプログラム認定
 番号は表記されません。」, いいえ to 「設計者情報が未設定です。設定を行いますか？」.
 「許容応力度計算が未計算です。」 and other messages are closed and thrown. Then, in
-「計算書印刷」, ［PDF出力］ with the chapters and settings as they are, gives $Path
+「計算書印刷」, ［PDF出力］ with the chapters and settings as they are, ［閉じる］ to the
+note on drawings of isolated foundations (独立基礎) if it comes, gives $Path
 to the save dialog and waits for 「PDFファイルを出力しました。」 (about 6 minutes
 for 470 pages). Returns the path and the size of the file.
 
@@ -4455,7 +4459,10 @@ function Export-HkzAllowableStressReport {
             throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
         }
         $null = Invoke-HkzButton $dialog 'PDF出力'
-        Save-HkzPdf $Path $procId $TimeoutSeconds
+        # 「独立基礎の寸法や配筋に関する伏図・詳細図・DXFの各出力、CEDXM入出力には対応して
+        # いません。必要に応じて、別途対応してください。」 with ［閉じる］ only, before the
+        # save dialog (Ver.5.20, data with isolated foundations: docs/survey-results.md 44).
+        Save-HkzPdf $Path $procId $TimeoutSeconds -Answer @{ '独立基礎の寸法や配筋に関する' = '閉じる' }
     } finally { Exit-HkzLock $lock }
 }
 
