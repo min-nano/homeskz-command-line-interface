@@ -374,6 +374,10 @@ PR 52 で、画面を待つ間に答え方を知らないメッセージが出�
 - [x] `Add-HkzHorizontalBrace -Storey 1 -Point 10,10,20,10,20,18,10,18` の直後に、画面を切り替えずに `Get-HkzGridLine` と同じ範囲の `Add-HkzHorizontalBrace`（重複の例外になること）、その後の `Get-HkzGridLine`。`Undo-HkzEdit` で火打構面が取り消せるか。火打構面の後に画面が［柱･水平面］のまま残るなら、通常の ＣＡＤ入力の画面（壁）に戻るボタン（「元に戻す」が効いたまま）と、その状態で `Set-HkzBrace`・`Add-HkzBoardWall` が動くか（`Undo-HkzEdit` で戻す）
 - [x] `Add-HkzAdditionalLoad -Storey 1 -Kind Line -Load 5000 -Member 3 -SeismicLayer A -Point 10,10,20,10` と `-Kind Point -Load 3000 -Member 2 -SeismicLayer B -Point 15,14`。同じ位置にもう一度（例外になること）。`Undo-HkzEdit` で 1 つずつ取り消せるか。続けて `Get-HkzGridLine` が使えるか
 
+### 43. PR 73 の最終確認（2026-12-22）
+
+- [x] 火打構面の後に、画面を切り替えずに壁の編集のコマンド。`-Kind line`（小文字）。2 階建てで `Add-HkzAdditionalLoad` が NotImplementedException になるか（結果は survey-results.md の調査 43）
+
 ## 報告の書き方
 
 issue ごとに、次を文章で書きます。

@@ -2067,3 +2067,15 @@ PR 73（781ed67）のモジュールで、調査 39 の 910 mm のモジュー�
 - `-Kind Point -Load 3000 -Member 2 -SeismicLayer B -Point 15,14`: 合格（10.8 秒、443）。表示「②B +3000N」
 - 同じ線荷重をもう一度: 「the drawing did not change after the clicks: no load was added …」で例外
 - `Undo-HkzEdit` 1 回目で点荷重、2 回目で線荷重が消えた。その後の `Get-HkzGridLine`: 合格
+
+# 調査 43（2026-12-22、Ver.5.20。PR 73 の最終確認）
+
+PR 73（6df79c5）のモジュールで、調査 39 の 910 mm のモジュールの IFC（平屋）。表示範囲［自動］、構造区画・梁伏図の自動入力の後。
+
+- `Add-HkzHorizontalBrace`（外周の 4 隅）: Added（35.1 秒、変わった画素 941）。直後の `Get-HkzGridLine`: 合格（画面は［柱･水平面］のまま）。`Undo-HkzEdit` で取り消せ、不備 5 が戻った。入れ直しも Added
+- 続けて `Add-HkzBoardWall`（10,10–11,10、下、1 行目）: 合格（30.7 秒）。コマンドが［CAD］で通常の画面に戻った。`Undo-HkzEdit` で面材が消えた
+- ［柱･水平面］の画面から始めた `Remove-HkzBearingWall`（面材）: 合格。`Set-HkzBrace -Type ダブル`（2 階建ての物件の複製）: 合格、`Undo-HkzEdit` も合格。その後の `Get-HkzGridLine`: 合格。`Move-HkzOpening` は試していない
+- `Add-HkzAdditionalLoad -Kind line`（小文字）: 線荷重として入った（21.3 秒、「③A +5000N/m」）。`Undo-HkzEdit` で消えた
+- 2 階建ての物件の複製: 「Add-HkzAdditionalLoad is surveyed on single-storey (平屋) data only」の NotImplementedException（0.9 秒、データは変わらない）
+- grid910-2.ifc（`-Storeys 2`）: 荷重外力の画面に入る時に「2階に階段が入力されていません。; 入力が適切であるかご確認ください。」で例外（荷重は入らない）
+- `Import-HkzIfc` の `-Storeys` の既定は 1 で、2 階建ての IFC を付けずに読むと、警告なしで平屋のデータになる
