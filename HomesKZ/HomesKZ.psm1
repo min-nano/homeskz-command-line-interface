@@ -1841,10 +1841,13 @@ function Exit-HkzCadInput($Main, [int]$TimeoutSeconds) {
 # Presses ［壁材種］ of the CAD input screen and returns its window. On the screen
 # of ［柱･水平面］, ［壁材種］ stays on (MSAA state checked) after its window is
 # closed, and pressing it then opens no window: ［柱］ first turns it off
-# (docs/survey-results.md 41).
+# (docs/survey-results.md 41). Only there (it has ［火打構面］): elsewhere ［柱］
+# was not tried in this state.
 function Open-HkzWallKind($Main, [int]$TimeoutSeconds) {
-    $kind = @(Get-HkzChild $Main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -ceq '壁材種' })
-    if ($kind.Count -eq 1 -and ($s = [HomesKZ.Native]::AccState($kind[0].Hwnd)) -ge 0 -and ($s -band 0x10) -ne 0) {
+    $kids = @(Get-HkzChild $Main.Hwnd | Where-Object { Test-HkzButton $_ })
+    $kind = @($kids | Where-Object { $_.Text -ceq '壁材種' })
+    $plane = @($kids | Where-Object { $_.Visible -and $_.Text -and ($_.Text -replace '\s', '') -ceq '火打構面' }).Count -gt 0
+    if ($plane -and $kind.Count -eq 1 -and ($s = [HomesKZ.Native]::AccState($kind[0].Hwnd)) -ge 0 -and ($s -band 0x10) -ne 0) {
         $null = Invoke-HkzButton $Main '柱'
         Start-Sleep -Milliseconds 500
     }
@@ -5846,6 +5849,7 @@ function Add-HkzAdditionalLoad {
         [ValidateSet('Line', 'Point')]
         [string]$Kind,
         [Parameter(Mandatory = $true)]
+        [ValidateRange(-10000000, 10000000)]
         [double]$Load,
         [Parameter(Mandatory = $true)]
         [ValidateRange(1, 3)]
@@ -5862,8 +5866,9 @@ function Add-HkzAdditionalLoad {
     $ErrorActionPreference = 'Stop'
     $want = if ($Kind -ceq 'Line') { 4 } else { 2 }
     if ($Point.Count -ne $want) { throw (New-Object System.ArgumentException "Give -Point as $(if ($want -eq 4) { 'x1, y1, x2, y2' } else { 'x, y' }) for -Kind $Kind.") }
-    if ($Load -eq 0 -or [double]::IsNaN($Load) -or [double]::IsInfinity($Load)) { throw (New-Object System.ArgumentException '-Load must be a number other than 0.') }
-    $loadText = $Load.ToString('R', [Globalization.CultureInfo]::InvariantCulture)
+    # Fixed-point text (HomesKZ2 takes text it cannot read as 0, survey 41).
+    $loadText = $Load.ToString('0.###', [Globalization.CultureInfo]::InvariantCulture)
+    if ([double]::Parse($loadText, [Globalization.CultureInfo]::InvariantCulture) -eq 0) { throw (New-Object System.ArgumentException '-Load must be a number other than 0 (to 3 decimals).') }
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens['荷重外力']
@@ -5918,7 +5923,7 @@ function Add-HkzAdditionalLoad {
         }
         Write-Verbose "pixels changed: $diff"
         if ($diff -eq 0) { throw (New-HkzError 'the drawing did not change after the clicks: no load was added (HomesKZ2 ignores a load where one already is)') }
-        [pscustomobject]@{ Storey = $Storey; Kind = $Kind; Load = $Load; Member = $Member; SeismicLayer = $SeismicLayer; Point = $Point; Added = $true }
+        [pscustomobject]@{ Storey = $Storey; Kind = $Kind; Load = [double]::Parse($loadText, [Globalization.CultureInfo]::InvariantCulture); Member = $Member; SeismicLayer = $SeismicLayer; Point = $Point; Added = $true }
     } finally { Exit-HkzLock $lock }
 }
 

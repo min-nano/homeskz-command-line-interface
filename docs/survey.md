@@ -371,7 +371,7 @@ PR 52 で、画面を待つ間に答え方を知らないメッセージが出�
 
 調査 39 の 910 mm のモジュールの IFC（平屋）で、表示範囲［自動］、構造区画・梁伏図の自動入力の後。保存しない。既定値（`C:\HomesKZ\Def2`）は先に複製を取り、終わったら戻す。
 
-- [ ] `Add-HkzHorizontalBrace -Storey 1 -Point 10,10,20,10,20,18,10,18` の直後に、画面を切り替えずに `Get-HkzGridLine` と同じ範囲の `Add-HkzHorizontalBrace`（重複の例外になること）、その後の `Get-HkzGridLine`。`Undo-HkzEdit` で火打構面が取り消せるか
+- [ ] `Add-HkzHorizontalBrace -Storey 1 -Point 10,10,20,10,20,18,10,18` の直後に、画面を切り替えずに `Get-HkzGridLine` と同じ範囲の `Add-HkzHorizontalBrace`（重複の例外になること）、その後の `Get-HkzGridLine`。`Undo-HkzEdit` で火打構面が取り消せるか。火打構面の後に画面が［柱･水平面］のまま残るなら、通常の ＣＡＤ入力の画面（壁）に戻るボタン（「元に戻す」が効いたまま）と、その状態で `Set-HkzBrace`・`Add-HkzBoardWall` が動くか（`Undo-HkzEdit` で戻す）
 - [ ] `Add-HkzAdditionalLoad -Storey 1 -Kind Line -Load 5000 -Member 3 -SeismicLayer A -Point 10,10,20,10` と `-Kind Point -Load 3000 -Member 2 -SeismicLayer B -Point 15,14`。同じ位置にもう一度（例外になること）。`Undo-HkzEdit` で 1 つずつ取り消せるか。続けて `Get-HkzGridLine` が使えるか
 
 ## 報告の書き方
