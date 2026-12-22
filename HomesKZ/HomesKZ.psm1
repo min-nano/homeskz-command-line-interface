@@ -860,10 +860,18 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
     # the screen yet: the buttons alone would take one tab for the other.
     $onTab = { param($w) (-not $tabName) -or ((Get-HkzMainTab $w) -ceq $tabName) }
     $isScreen = {
-        param($w)
+        param($w, [switch]$Pressed)
         if (-not (& $onTab $w)) { return $false }
-        # Screens with the same buttons (the framing plans) are told by the status bar.
-        if ($statusText -and @([HomesKZ.Native]::StatusTexts($w.Hwnd, 3000)) -cnotcontains $statusText) { return $false }
+        # Screens with the same buttons (the framing plans) are told by the
+        # status bar. The name can be missing there (docs/survey-results.md 21):
+        # then the screen is taken only after its own button was pressed ($Pressed).
+        # Not readable while the screen is rebuilt: not the screen yet.
+        if ($statusText) {
+            try { $plans = @([HomesKZ.Native]::StatusTexts($w.Hwnd, 3000) | Where-Object { $_ -match '^【.+伏図】$' }) }
+            catch { Write-Verbose "cannot read the status bar: $_"; return $false }
+            if ($plans.Count -gt 0) { if ($plans -cnotcontains $statusText) { return $false } }
+            elseif (-not $Pressed) { return $false }
+        }
         foreach ($t in $Calc.Has) { if (@(Get-HkzButtonStarting $w $t).Count -eq 0) { return $false } }
         foreach ($t in $Calc.HasNot) { if (@(Get-HkzButtonStarting $w $t).Count -gt 0) { return $false } }
         foreach ($t in $labels) { if (@(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text -ceq $t }).Count -eq 0) { return $false } }
@@ -929,7 +937,7 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                 throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
             }
             $Main = Get-HkzMainWindow $Main.ProcessId
-            if (& $isScreen $Main) { break }
+            if (& $isScreen $Main -Pressed) { break }
         }
     }
     if ($radioText) {
