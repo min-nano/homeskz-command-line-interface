@@ -428,12 +428,21 @@ public static class Native {
             if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2]) n++;
         return n;
     }
-    // The sum of the colors of an image of ClientImage: smaller is darker.
-    public static long ImageSum(byte[] a) {
+    // The sum of the colors of an image of ClientImage of the given width within
+    // r px of (x, y): smaller is darker.
+    public static long ImageSum(byte[] a, int width, int x, int y, int r) {
         long n = 0;
-        if (a != null) for (int i = 0; i + 2 < a.Length; i += 4) n += a[i] + a[i + 1] + a[i + 2];
+        if (a == null || width <= 0) return n;
+        int h = a.Length / 4 / width;
+        for (int row = Math.Max(0, y - r); row <= Math.Min(h - 1, y + r); row++)
+            for (int col = Math.Max(0, x - r); col <= Math.Min(width - 1, x + r); col++) {
+                int i = (row * width + col) * 4;
+                n += a[i] + a[i + 1] + a[i + 2];
+            }
         return n;
     }
+    // The width of the client area of a window (that of its ClientImage).
+    public static int ClientWidth(IntPtr h) { RECT r; GetClientRect(h, out r); return r.R - r.L; }
     // Whether the rows y0 to y1 - 1 of an image (ClientImage) of the given
     // width all have one color (nothing drawn there, such as below the last row
     // of a table). The left 2 px (border) and the right 24 px (a scroll bar

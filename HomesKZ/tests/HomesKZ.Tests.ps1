@@ -819,8 +819,11 @@ Describe 'Native' {
         [HomesKZ.Native]::ImageDiff($null, [byte[]]@(1, 2, 3, 4)) | Should -Be -1
     }
 
-    It 'sums the colors of an image without the fourth byte' {
-        [HomesKZ.Native]::ImageSum([byte[]]@(1, 2, 3, 255, 4, 5, 6, 255)) | Should -Be 21
+    It 'sums the colors of an image around a point without the fourth byte' {
+        # 2 x 2 pixels.
+        $img = [byte[]]@(1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255)
+        [HomesKZ.Native]::ImageSum($img, 2, 0, 0, 1) | Should -Be 78
+        [HomesKZ.Native]::ImageSum($img, 2, 1, 0, 0) | Should -Be 15
     }
 
     It 'reads the image of a window and tells when it changes' {
