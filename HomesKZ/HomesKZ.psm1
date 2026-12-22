@@ -5706,7 +5706,8 @@ function Add-HkzColumn {
     try {
         # Also a column up to 0.25 grid away: ［柱］ near one may remove it.
         $byImage = $false
-        $imageError = $null
+        $editError = $null
+        $changed = -2   # pixels changed by the click; -2: not compared
         $near = try { Test-HkzColumnAt $ProcessId $Storey $GridX $GridY $TimeoutSeconds 0.25 } catch {
             # No 柱の小径 for 3 storeys: told by the image of the drawing instead.
             if (-not (Test-HkzTextHas $_.Exception.Message $script:ThreeStoreyNotice)) { throw }
@@ -5726,19 +5727,31 @@ function Add-HkzColumn {
         try {
             Start-Sleep -Milliseconds 300
             if ($byImage) { [HomesKZ.Native]::PostMove($view.Hwnd, $point[0], $point[1]); $imgBefore = Get-HkzPlanImage $view }
-            Send-HkzPlanClick $view $point
-            Complete-HkzEdit $main.ProcessId
-            if ($byImage) {
-                [HomesKZ.Native]::PostMove($view.Hwnd, $point[0], $point[1])
-                try { $imgAfter = Get-HkzPlanImage $view; $changed = Compare-HkzPlanImage $imgBefore $imgAfter }
-                catch { $imageError = $_.Exception.Message }
+            if (-not $byImage) {
+                Send-HkzPlanClick $view $point
+                Complete-HkzEdit $main.ProcessId
+            } else {
+                # The click may remove a column that is there: a failure from here
+                # on is kept until it is known what the click did (below).
+                try { Send-HkzPlanClick $view $point; Complete-HkzEdit $main.ProcessId } catch { $editError = $_.Exception.Message }
+                try {
+                    [HomesKZ.Native]::PostMove($view.Hwnd, $point[0], $point[1])
+                    $imgAfter = Get-HkzPlanImage $view
+                    $changed = Compare-HkzPlanImage $imgBefore $imgAfter
+                } catch { if (-not $editError) { $editError = $_.Exception.Message } }
             }
-        } finally { Exit-HkzCadInput (Get-HkzMainWindow $main.ProcessId) $TimeoutSeconds }
+        } finally {
+            try { Exit-HkzCadInput (Get-HkzMainWindow $main.ProcessId) $TimeoutSeconds }
+            catch { if (-not $byImage) { throw }; if (-not $editError) { $editError = $_.Exception.Message } }
+        }
         if ($byImage) {
-            # The click removes a column that is there: not left so when it
-            # cannot be told from one that was added.
-            $undo = { $null = Undo-HkzEdit -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds }
-            if ($imageError) { & $undo; throw (New-HkzError "cannot tell what ［柱］ did at grid ($GridX, $GridY) of storey ${Storey} (undone): $imageError") }
+            $at = "grid ($GridX, $GridY) of storey $Storey"
+            if ($changed -eq -2) { throw (New-HkzError "cannot tell what ［柱］ did at ${at}: a column may have been added, or one that was there removed (look at the drawing; Undo-HkzEdit undoes it): $editError") }
+            $undo = {
+                try { $null = Undo-HkzEdit -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds; 'undone' }
+                catch { "NOT undone, undo it on the screen: $($_.Exception.Message)" }
+            }
+            if ($editError) { throw (New-HkzError "［柱］ at $at failed ($(if ($changed -eq 0) { 'the drawing did not change' } else { & $undo })): $editError") }
             if ($changed -eq 0) { throw (New-HkzError "the drawing did not change after ［柱］ at grid ($GridX, $GridY) of storey ${Storey}: no column was added") }
             # A column that came makes the place (half a grid around) darker, one that went lighter.
             $width = [HomesKZ.Native]::ClientWidth($view.Hwnd)
@@ -5746,8 +5759,7 @@ function Add-HkzColumn {
             $change = [HomesKZ.Native]::ImageSum($imgAfter, $width, $point[0], $point[1], $radius) - [HomesKZ.Native]::ImageSum($imgBefore, $width, $point[0], $point[1], $radius)
             Write-Verbose "brightness changed by $change"
             if ($change -ge 0) {
-                & $undo
-                throw (New-Object System.ArgumentException "the drawing at grid ($GridX, $GridY) of storey $Storey did not get darker after ［柱］: a column that was there was probably removed (undone)")
+                throw (New-Object System.ArgumentException "the drawing at $at did not get darker after ［柱］: a column that was there was probably removed ($(& $undo))")
             }
         } elseif (-not (Test-HkzColumnAt $main.ProcessId $Storey $GridX $GridY $TimeoutSeconds)) {
             throw (New-HkzError "no column at grid ($GridX, $GridY) of storey $Storey after ［柱］ (the click did not take, or HomesKZ2 put the column at the nearest half grid: look at the drawing)")
