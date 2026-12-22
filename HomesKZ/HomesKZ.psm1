@@ -5733,7 +5733,10 @@ function Add-HkzColumn {
             } else {
                 # The click may remove a column that is there: a failure from here
                 # on is kept until it is known what the click did (below).
-                try { Send-HkzPlanClick $view $point; Complete-HkzEdit $main.ProcessId } catch { $editError = $_.Exception.Message }
+                try { Send-HkzPlanClick $view $point; Complete-HkzEdit $main.ProcessId } catch {
+                    if (-not $script:PlanClicked) { throw }   # nothing done: nothing to undo
+                    $editError = $_.Exception.Message
+                }
                 try {
                     [HomesKZ.Native]::PostMove($view.Hwnd, $point[0], $point[1])
                     $imgAfter = Get-HkzPlanImage $view
@@ -6774,12 +6777,16 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
 
 # Left-clicks the drawing $View at $Point (an input mode of HomesKZ2 waits for
 # it), when its thread answers and no message or reset notice is open (a click
-# sent while one is open is lost).
+# sent while one is open is lost). $script:PlanClicked tells a caller that
+# catches its error whether the click was sent.
+$script:PlanClicked = $false
 function Send-HkzPlanClick($View, [int[]]$Point) {
+    $script:PlanClicked = $false
     if (-not [HomesKZ.Native]::Idle($View.Hwnd, 5000)) { throw (New-HkzError 'the drawing does not answer (HomesKZ2 is busy)') }
     $m = @(Get-HkzMessage $View.ProcessId)
     $m += @($script:EditNotices | ForEach-Object { Find-HkzWindowWithText $View.ProcessId $_ } | ForEach-Object { [pscustomobject]@{ Text = (Get-HkzWindowText $_) } })
     if ($m.Count -gt 0) { throw (New-HkzError "cannot click the drawing while HomesKZ2 shows: $($m[0].Text)") }
+    $script:PlanClicked = $true
     [HomesKZ.Native]::PostClick($View.Hwnd, $Point[0], $Point[1])
     if (-not [HomesKZ.Native]::Idle($View.Hwnd, 5000)) { throw (New-HkzError 'the drawing does not answer after the click') }
 }
