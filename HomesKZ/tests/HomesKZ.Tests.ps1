@@ -309,6 +309,8 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzRoofSetting'; why = 'no setting'; params = @{} }
         @{ name = 'Set-HkzSiteCondition'; why = 'no setting'; params = @{} }
         @{ name = 'Set-HkzSiteCondition'; why = 'a zone factor of 3'; params = @{ SeismicZone = 3 } }
+        @{ name = 'Set-HkzSiteCondition'; why = 'a zone factor with 3 decimals'; params = @{ SeismicZone = 0.125 } }
+        @{ name = 'Add-HkzAdditionalLoad'; why = 'storey 2'; params = @{ Storey = 2; Kind = 'Point'; Load = 1; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }
         @{ name = 'Add-HkzHorizontalBrace'; why = 'two corners'; params = @{ Storey = 1; Point = @(10, 10, 12, 10) } }
         @{ name = 'Add-HkzHorizontalBrace'; why = 'an odd count'; params = @{ Storey = 1; Point = @(10, 10, 12, 10, 12) } }
         @{ name = 'Add-HkzAdditionalLoad'; why = 'one point for a line'; params = @{ Storey = 1; Kind = 'Line'; Load = 5000; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }

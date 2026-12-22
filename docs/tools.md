@@ -11,7 +11,7 @@
 | `Export-HkzPermitReport` | `-Path`: .pdf の絶対パス（フォルダは既存）、`-Include`: 出力する帳票の名前（省略すると画面の選択のまま）、`-AllowUnset`: 未設定の項目があっても出力する（下記）、`-Force`、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Path`・`Length`・`Reports`（出力した帳票の名前） |
 | `Set-HkzLoadSetting` | `-DeadLoadPattern`: 部位 → 荷重パターン の hashtable、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `DeadLoadPattern` |
 | `Set-HkzExternalForce` | `-AverageHeight`: 建物の最高高さと軒高さの平均（m）、`-TerrainCategory`: 地表面粗度区分 1〜4（Ⅰ〜Ⅳ。#64）（どちらか 1 つ以上。高さが未設定の新しいデータでは `-AverageHeight` も要る）、`-ProcessId`、`-TimeoutSeconds` | `AverageHeight`・`TerrainCategory`（HomesKZ2 が保った値） |
-| `Set-HkzSiteCondition` | `-SeismicZone`: 地震地域係数 Z（1.0・0.9・0.8・0.7 はラジオ、ほかは任意入力）、`-WindSpeed`: 基準風速 V0（m/s、一覧の値）、`-SnowDepth`: 垂直積雪量（cm）（どれか 1 つ以上。#64）、`-ProcessId`、`-TimeoutSeconds` | 指定した項目（開き直して確かめた値） |
+| `Set-HkzSiteCondition` | `-SeismicZone`: 地震地域係数 Z（1.0・0.9・0.8・0.7 はラジオ、ほかは任意入力。小数 2 桁まで）、`-WindSpeed`: 基準風速 V0（m/s、一覧の値）、`-SnowDepth`: 垂直積雪量（cm）（どれか 1 つ以上。#64）、`-ProcessId`、`-TimeoutSeconds` | 指定した項目（開き直して確かめた値） |
 | `Set-HkzRoofSetting` | `-RoofingSpec`: 屋根葺き材の仕様、`-UpliftCapacity`: 短期許容引き上げ荷重（N/㎡）、`-Pitch`: 検定に使う屋根勾配（寸。#67）（どれか 1 つ以上）、`-ProcessId`、`-TimeoutSeconds` | `RoofingSpec`・`UpliftCapacity`・`Pitch` |
 | `Set-HkzFoundationSpec` | `-ShearRebarTie`: `フックあり`・`ユニット鉄筋等`・`設計者判断`・`フックなし`、`-BearingCapacity`: 地盤の長期許容応力度 qa（kN/㎡）、`-SlabRebarShort`・`-SlabRebarLong`: 底盤の補強筋の径（`D13` など）、`-SlabRebarShortPitch`・`-SlabRebarLongPitch`: そのピッチ（mm）、`-BeamWidth`: 基礎梁幅 b・`-AboveGroundHeight`: 地上高さ Dg（立上りの高さ）・`-SlabThickness`: 底盤厚 d・`-SlabAboveGround`: 底盤地上高さ dh・`-EmbedmentDepth`: 根入れ深さ Df（外周部）・`-CoverAboveGround`: かぶり厚さ dt（立上がり部分）・`-CoverInGround`: かぶり厚さ fdt（接地部分）（mm。#71）、`-ProcessId`、`-TimeoutSeconds`（どれか 1 つ以上を指定） | 指定した項目の、開き直して読んだ値 |
 | `Set-HkzClearHeight` | `-Storey1`・`-Storey2`: 1 階・2 階の横架材間内法寸法（mm。どちらか 1 つ以上）、`-ProcessId`、`-TimeoutSeconds` | `Storey1`・`Storey2`（開き直して読んだ値） |
@@ -32,7 +32,7 @@
 | `Resize-HkzOpening` | `-Storey`、`-GridX`・`-GridY`: 動かす端の近くの開口の中の点、`-ToGridX`・`-ToGridY`: 端の新しい位置、`-ProcessId`、`-TimeoutSeconds` | 指定の値 |
 | `Add-HkzDimensionPoint` | `-Storey`、`-GridX`・`-GridY`: 寸法線の端点・分割点、`-Distance`: mm、`-Direction`: `上`・`下`（「上に」「下に」）など、`-ProcessId`、`-TimeoutSeconds` | 指定の値 |
 | `Add-HkzHorizontalBrace` | `-Storey`、`-Point`: 火打構面の角の点（x1, y1, x2, y2, …。3 点以上、順に。#68）、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`Point`・`Added` |
-| `Add-HkzAdditionalLoad` | `-Storey`、`-Kind`: `Line`（線荷重 N/m）・`Point`（点荷重 N）、`-Load`: 追加荷重（0 以外、±10,000,000 まで、小数 3 桁まで）、`-Member`: 荷重を受ける部材 1〜3（①〜③）、`-SeismicLayer`: 地震力に算入する層 `A`・`B`・`C`（Ａ〜Ｃ）、`-Point`: x1, y1, x2, y2（線）・x, y（点）、`-ProcessId`、`-TimeoutSeconds`。塔屋の重さなど（#66） | 指定の値と `Added` |
+| `Add-HkzAdditionalLoad` | `-Storey`: 1（平屋のデータだけ。2 階以上があると NotImplementedException）、`-Kind`: `Line`（線荷重 N/m）・`Point`（点荷重 N）、`-Load`: 追加荷重（0 以外、±10,000,000 まで、小数 3 桁まで）、`-Member`: 荷重を受ける部材 1〜3（①〜③）、`-SeismicLayer`: 地震力に算入する層 `A`・`B`・`C`（Ａ〜Ｃ）、`-Point`: x1, y1, x2, y2（線）・x, y（点）、`-ProcessId`、`-TimeoutSeconds`。塔屋の重さなど（#66） | 指定の値と `Added` |
 | `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`・`屋根`（#67）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
 | `Invoke-HkzBeamCalc` | `-ResetManualDepth`（手入力の梁せいをリセット。省略すると残す）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Total`・`NG`・`OverRatio`（検定結果一覧の件数。一覧が無いデータでは空）・`ManualDepth`・`Title` |
 | `Export-HkzBeamReport` | `-Path`: .pdf の絶対パス、`-Report`: `計算書`（既定）・`計算結果一覧表`、`-All`（計算書を「すべて印刷」で）、`-Force`（計算書では前回の分割の `<名前>_N.pdf` も消す）、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length`・`Paths`（書かれた全てのファイル。計算書が分割されたときは `<名前>_2.pdf` などが続く） |

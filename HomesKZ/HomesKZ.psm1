@@ -3070,6 +3070,8 @@ function Set-HkzSiteCondition {
     $ErrorActionPreference = 'Stop'
     $inv = [System.Globalization.CultureInfo]::InvariantCulture
     $hasZ = $PSBoundParameters.ContainsKey('SeismicZone')
+    # The box takes 2 decimals: a value with more would be kept rounded.
+    if ($hasZ -and [Math]::Round($SeismicZone, 2) -ne $SeismicZone) { throw (New-Object System.ArgumentException '-SeismicZone takes at most 2 decimals.') }
     if (-not $hasZ -and -not $WindSpeed -and -not $SnowDepth) { throw (New-Object System.ArgumentException 'Give at least one of -SeismicZone, -WindSpeed and -SnowDepth.') }
     # The radio button of Z, or 任意入力 and the text of its edit box.
     $zRadio = $null; $zText = $null
@@ -5829,7 +5831,8 @@ lines and the points halfway between), turned into places on the drawing as
 910 mm modules, as in Add-HkzHorizontalBrace.
 
 .PARAMETER Storey
-The storey of the drawing: 1 to 3.
+The storey of the drawing: 1 (only single-storey data is surveyed; with more
+storeys a NotImplementedException is thrown).
 
 .PARAMETER Kind
 Line (線荷重, N/m, two points) or Point (点荷重, N, one point).
@@ -5859,7 +5862,7 @@ function Add-HkzAdditionalLoad {
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateRange(1, 3)]
+        [ValidateRange(1, 1)]
         [int]$Storey,
         [Parameter(Mandatory = $true)]
         [ValidateSet('Line', 'Point')]
@@ -5880,7 +5883,9 @@ function Add-HkzAdditionalLoad {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
-    $want = if ($Kind -ceq 'Line') { 4 } else { 2 }
+    # ValidateSet ignores case: -eq, not -ceq.
+    $isLine = $Kind -eq 'Line'
+    $want = if ($isLine) { 4 } else { 2 }
     if ($Point.Count -ne $want) { throw (New-Object System.ArgumentException "Give -Point as $(if ($want -eq 4) { 'x1, y1, x2, y2' } else { 'x, y' }) for -Kind $Kind.") }
     # Fixed-point text (HomesKZ2 takes text it cannot read as 0, survey 41).
     $loadText = $Load.ToString('0.###', [Globalization.CultureInfo]::InvariantCulture)
@@ -5893,7 +5898,11 @@ function Add-HkzAdditionalLoad {
         # they are there, those of storeys the building lacks disabled (survey
         # 39); if 1階 is not found, the drawing is taken as it is (平屋).
         $radios = @(Get-HkzChild $main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.Trim() -ceq '1階' })
-        if ($radios.Count -gt 0 -or $Storey -ne 1) { Select-HkzStorey $main $Storey }
+        # The radio buttons of 「荷重割増」 were surveyed on 平屋 data only (survey 41):
+        # what ① to ③ and Ａ to Ｃ mean with more storeys is not known.
+        $upper = @(Get-HkzChild $main.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -and $_.Text.Trim() -ceq '2階' })
+        if ($Storey -ne 1 -or $upper.Count -gt 0) { throw (New-Object System.NotImplementedException 'Add-HkzAdditionalLoad is surveyed on single-storey (平屋) data only') }
+        if ($radios.Count -gt 0) { Select-HkzStorey $main $Storey }
         $module = [regex]::Match((@([HomesKZ.Native]::StatusTexts($main.Hwnd, 3000)) -join ' '), 'ﾓｼﾞｭｰﾙ幅:(\d+)mm')
         if ($module.Success -and $module.Groups[1].Value -cne '910') { throw (New-Object System.ArgumentException "the module of this data is $($module.Groups[1].Value) mm (ﾓｼﾞｭｰﾙ幅): the points are worked out only for 910 mm") }
         if (-not $module.Success) { Write-Verbose 'cannot read ﾓｼﾞｭｰﾙ幅 from the status bar: the points are worked out as 910 mm modules' }
@@ -5904,7 +5913,7 @@ function Add-HkzAdditionalLoad {
         $dialog = Wait-HkzWindow -Title '荷重割増' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
         $diff = -1
         try {
-            $null = Invoke-HkzButton $dialog $(if ($Kind -ceq 'Line') { '線荷重追加' } else { '点荷重追加' })
+            $null = Invoke-HkzButton $dialog $(if ($isLine) { '線荷重追加' } else { '点荷重追加' })
             Start-Sleep -Milliseconds 500
             $kids = @(Get-HkzChild $dialog.Hwnd | Where-Object { $_.Visible })
             $edit = @($kids | Where-Object { $_.Class -like '*EDIT*' })
