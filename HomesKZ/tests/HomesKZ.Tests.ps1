@@ -291,8 +291,12 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Add-HkzAdditionalLoad'; params = @{ Storey = 1; Kind = 'Point'; Load = 3000; Member = 2; SeismicLayer = 'C'; Point = @(10, 10) } }
         @{ name = 'Set-HkzDesignerInfo'; params = @{ Line1 = '（仮称）設計事務所'; PostalCode = '000-0000' } }
         @{ name = 'Set-HkzClearHeight'; params = @{ Storey1 = 2800 } }
+        @{ name = 'Set-HkzClearHeight'; params = @{ Storey3 = 2700 } }
+        @{ name = 'Add-HkzAdditionalLoad'; params = @{ Storey = 3; Kind = 'Point'; Load = 3000; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '構造区画' } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図' } }
+        @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図'; Plan = '3階床' } }
+        @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図'; Plan = '3階小屋' } }
     ) {
         { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
     }
@@ -310,7 +314,7 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzSiteCondition'; why = 'no setting'; params = @{} }
         @{ name = 'Set-HkzSiteCondition'; why = 'a zone factor of 3'; params = @{ SeismicZone = 3 } }
         @{ name = 'Set-HkzSiteCondition'; why = 'a zone factor with 3 decimals'; params = @{ SeismicZone = 0.125 } }
-        @{ name = 'Add-HkzAdditionalLoad'; why = 'storey 2'; params = @{ Storey = 2; Kind = 'Point'; Load = 1; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }
+        @{ name = 'Add-HkzAdditionalLoad'; why = 'storey 4'; params = @{ Storey = 4; Kind = 'Point'; Load = 1; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }
         @{ name = 'Add-HkzHorizontalBrace'; why = 'two corners'; params = @{ Storey = 1; Point = @(10, 10, 12, 10) } }
         @{ name = 'Add-HkzHorizontalBrace'; why = 'an odd count'; params = @{ Storey = 1; Point = @(10, 10, 12, 10, 12) } }
         @{ name = 'Add-HkzAdditionalLoad'; why = 'one point for a line'; params = @{ Storey = 1; Kind = 'Line'; Load = 5000; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }
@@ -321,11 +325,17 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzClearHeight'; why = 'no storey'; params = @{} }
         @{ name = 'Set-HkzDesignerInfo'; why = 'both -ShowInFooter and -HideInFooter'; params = @{ ShowInFooter = $true; HideInFooter = $true } }
         @{ name = 'Invoke-HkzAutoInput'; why = 'an unknown target'; params = @{ Target = '伏図' } }
+        @{ name = 'Invoke-HkzAutoInput'; why = '-Plan without 梁伏図'; params = @{ Target = '構造区画'; Plan = '3階床' } }
     ) {
         $err = $null
         try { & $name @params -ProcessId 1 } catch { $err = $_ }
         $err | Should -Not -BeNullOrEmpty
         "$err" | Should -Not -BeLike '*no main window*'
+    }
+
+    It 'tells the framing plans, which have the same buttons, by the status bar (#65)' {
+        $screens = & $script:Module { $script:InputScreens }
+        foreach ($plan in '2階床', '3階床', '3階小屋') { $screens["${plan}伏図"].Status | Should -Be "【${plan}伏図】" }
     }
 
     It 'never shows the input screens with a text button' {
@@ -552,6 +562,40 @@ Describe 'Import-HkzIfc' {
         { Import-HkzIfc -Path $ifc -Storeys $_ -ProcessId 1 } | Should -Throw '*no main window*'
     }
 
+    It 'reads <storeys> storeys from <file> without -Storeys' -ForEach @(
+        @{ file = 'box.ifc'; storeys = 1 }
+        @{ file = 'box2.ifc'; storeys = 2 }
+        @{ file = 'box3.ifc'; storeys = 3 }
+    ) {
+        $path = Join-Path $PSScriptRoot "fixtures\$file"
+        & $script:Module { param($p) Resolve-HkzIfcStorey @(Get-HkzIfcStoreyName $p) $null } $path | Should -Be $storeys
+    }
+
+    It 'decodes the storey names of the IFC' {
+        $ifc = Join-Path $TestDrive 'names.ifc'
+        Set-Content -LiteralPath $ifc -Value "#1=IFCBUILDINGSTOREY('a',#2,'\X2\00310046\X0\','d,e',$,#3,$,$,.ELEMENT.,450.);"
+        & $script:Module { param($p) @(Get-HkzIfcStoreyName $p) } $ifc | Should -Be '1F'
+    }
+
+    It 'takes the number of storeys from -Levels' {
+        & $script:Module { Resolve-HkzIfcStorey @() @{ '3階小屋梁天端' = 'R' } } | Should -Be 3
+        & $script:Module { Resolve-HkzIfcStorey @('FD', '1F', 'RF') @{ '2階小屋梁天端' = 'R' } } | Should -Be 2
+    }
+
+    It 'does not guess when only some storeys are there: <names>' -ForEach @(
+        @{ names = @('FD', '1F', '2F', 'RF') }
+        @{ names = @('FD', '1F', '2B', '2F', '3F', 'RF') }
+    ) {
+        { & $script:Module { param($n) Resolve-HkzIfcStorey $n $null } $names } | Should -Throw '*-Storeys*'
+    }
+
+    It 'warns of the storeys that are left out' {
+        $path = Join-Path $PSScriptRoot 'fixtures\box3.ifc'
+        $w = $null
+        try { Import-HkzIfc -Path $path -Storeys 1 -ProcessId 1 -WarningVariable w -WarningAction SilentlyContinue } catch { "$_" | Should -BeLike '*no main window*' }
+        "$w" | Should -BeLike '*2B, 2F, 3B, 3F*'
+    }
+
     It 'takes -IntoCurrentPlan (#3)' {
         $ifc = Join-Path $TestDrive 'a.ifc'
         Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
@@ -615,6 +659,23 @@ Describe 'messages' {
         }
         [int](& $script:Module { Get-HkzMainWindow }).Hwnd | Should -Be 5
         @(& $script:Module { Get-HkzMessage 1 } | ForEach-Object { [int]$_.Hwnd }) | Should -Be @(6)
+    }
+
+    It 'waits while one HomesKZ2 has two main windows, not for two HomesKZ2' {
+        $script:asked = 0
+        Mock -ModuleName HomesKZ Start-Sleep { }
+        Mock -ModuleName HomesKZ Test-HkzDialogClass { $false }
+        Mock -ModuleName HomesKZ Get-HkzTopWindow {
+            $script:asked++
+            $t = 'ホームズ君「構造EX」 Ver5.20 - [a]'
+            [pscustomobject]@{ Hwnd = [IntPtr]5; Title = $t; ProcessId = 7 }
+            if ($script:asked -lt 3) { [pscustomobject]@{ Hwnd = [IntPtr]6; Title = $t; ProcessId = 7 } }
+        }
+        [int](& $script:Module { Get-HkzMainWindow }).Hwnd | Should -Be 5
+        Mock -ModuleName HomesKZ Get-HkzTopWindow {
+            foreach ($id in 7, 8) { [pscustomobject]@{ Hwnd = [IntPtr]$id; Title = 'ホームズ君「構造EX」 Ver5.20 - [a]'; ProcessId = $id } }
+        }
+        { & $script:Module { Get-HkzMainWindow } } | Should -Throw '*2 HomesKZ2 main windows*'
     }
 
     It 'closes and leaves out 一括印刷を完了しました left from before, unless asked for it' {
@@ -775,6 +836,13 @@ Describe 'Native' {
         [HomesKZ.Native]::ImageDiff($null, [byte[]]@(1, 2, 3, 4)) | Should -Be -1
     }
 
+    It 'sums the colors of an image around a point without the fourth byte' {
+        # 2 x 2 pixels.
+        $img = [byte[]]@(1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255)
+        [HomesKZ.Native]::ImageSum($img, 2, 0, 0, 1) | Should -Be 78
+        [HomesKZ.Native]::ImageSum($img, 2, 1, 0, 0) | Should -Be 15
+    }
+
     It 'reads the image of a window and tells when it changes' {
         # A form of its own, not layered (the form above is transparent), off the screen.
         $f = New-Object System.Windows.Forms.Form
@@ -882,6 +950,8 @@ Describe 'drawings (#24)' {
         @{ name = 'Set-HkzBrace'; params = @{ Storey = 1; GridX = 41; GridY = 28; Type = 'ダブル' } }
         @{ name = 'Undo-HkzEdit'; params = @{} }
         @{ name = 'Get-HkzBeam'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28 } }
+        @{ name = 'Get-HkzBeam'; params = @{ Plan = '3階小屋'; GridX = 41.5; GridY = 28 } }
+        @{ name = 'Set-HkzBeamLevel'; params = @{ Plan = '3階床'; GridX = 41.5; GridY = 28; Offset = -100 } }
         @{ name = 'Set-HkzBeamLevel'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28; Offset = -100 } }
         @{ name = 'Get-HkzColumn'; params = @{ Storey = 1; GridX = 41; GridY = 28 } }
         @{ name = 'Set-HkzColumnBuckling'; params = @{ Storey = 1; GridX = 41; GridY = 28; Length = 2700 } }
