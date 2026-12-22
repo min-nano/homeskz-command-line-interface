@@ -441,8 +441,6 @@ public static class Native {
             }
         return n;
     }
-    // The width of the client area of a window (that of its ClientImage).
-    public static int ClientWidth(IntPtr h) { RECT r; GetClientRect(h, out r); return r.R - r.L; }
     // Whether the rows y0 to y1 - 1 of an image (ClientImage) of the given
     // width all have one color (nothing drawn there, such as below the last row
     // of a table). The left 2 px (border) and the right 24 px (a scroll bar
