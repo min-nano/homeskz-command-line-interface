@@ -2216,7 +2216,9 @@ warning (Ver.5.20). The data is not saved: Save-HkzProject keeps it, closing
 without saving drops it.
 
 .PARAMETER Beams
-Read the IfcBeam elements as 「梁・桁」 (without it they are not read). HomesKZ2
+Read the IfcBeam elements as 「梁・桁」. Without it, only those that HomesKZ2
+sets to 「梁・桁」 itself (such as beams with a type) are read, and a warning tells
+that the file has IfcBeam. HomesKZ2
 is given a copy of the file, in a temporary folder, in which IfcSlab,
 IfcCovering and IfcMember (which are not read either way) are
 IfcBuildingElementProxy: the entity table does not tell which rows are beams
@@ -2277,6 +2279,11 @@ function Import-HkzIfc {
     # An upper bound of the rows of the entity table (one per element and per
     # storey): every product has a placement.
     $placements = @(Select-String -LiteralPath $Path -Pattern '=\s*IFCLOCALPLACEMENT\(' -AllMatches).Count
+
+    if (-not $Beams) {
+        $n = @(Select-String -LiteralPath $Path -Pattern '=\s*IFCBEAM\s*\(' -AllMatches | ForEach-Object Matches).Count
+        if ($n -gt 0) { Write-Warning "the IFC has $n IfcBeam: without -Beams, only those that HomesKZ2 takes as beams itself (such as beams with a type) are read" }
+    }
 
     $lock = Enter-HkzLock
     $folder = $null
@@ -7260,13 +7267,22 @@ function Assert-HkzHalfGrid($Main) {
     if ($t -notmatch '^1/(\d+)$' -or [int]$Matches[1] % 2 -ne 0) { throw (New-Object System.ArgumentException "グリッド分割 of the drawing is '$t': points at half grid numbers need 1/2") }
 }
 
-# The place (x, y) where a beam from ($X1, $Y1) to ($X2, $Y2) is looked for: a
-# quarter of a grid from its start. Beams that cross or bear it are on the grid
-# lines or halfway between, more than the 7 px (1/100) within which a click takes one.
+# The place (x, y) where a beam from ($X1, $Y1) to ($X2, $Y2) is looked for:
+# the first one along it farthest from the grid lines and the lines halfway
+# between (0.25 grid, 8.6 px at 1/100), on which the beams that cross or bear it
+# are: a click takes a beam within 7 px. The line that a beam not slanted is on
+# itself is left out.
 function Get-HkzBeamCheckPoint([double]$X1, [double]$Y1, [double]$X2, [double]$Y2) {
-    $len = [Math]::Sqrt(($X2 - $X1) * ($X2 - $X1) + ($Y2 - $Y1) * ($Y2 - $Y1))
-    $t = [Math]::Min(0.5, 0.25 / $len)
-    return @(($X1 + ($X2 - $X1) * $t), ($Y1 + ($Y2 - $Y1) * $t))
+    $dx = $X2 - $X1; $dy = $Y2 - $Y1
+    $len = [Math]::Sqrt($dx * $dx + $dy * $dy)
+    $off = { param([double]$v) [Math]::Abs($v * 2 - [Math]::Round($v * 2)) / 2 }
+    $best = -1.0; $at = $null
+    for ($i = 1; $i * 0.05 -lt $len; $i++) {
+        $x = $X1 + $dx * $i * 0.05 / $len; $y = $Y1 + $dy * $i * 0.05 / $len
+        $d = [Math]::Min($(if ($dx -ne 0) { & $off $x } else { 1.0 }), $(if ($dy -ne 0) { & $off $y } else { 1.0 }))
+        if ($d -gt $best + 0.001) { $best = $d; $at = @([Math]::Round($x, 4), [Math]::Round($y, 4)) }
+    }
+    return $at
 }
 
 <#
@@ -7274,8 +7290,8 @@ function Get-HkzBeamCheckPoint([double]$X1, [double]$Y1, [double]$X2, [double]$Y
 Adds one beam (梁・桁) between two points of a framing plan (伏図).
 
 .DESCRIPTION
-Shows the framing plan, looks whether a beam is there (as Get-HkzBeam, a
-quarter of a grid from the start), presses ［梁・桁］ of the part of the beams in
+Shows the framing plan, looks whether a beam is there (as Get-HkzBeam, at
+a place away from the grid lines), presses ［梁・桁］ of the part of the beams in
 the right panel, sets 「端部の勝ち負け」 and 「配置高さ」 in the window 「梁・桁」,
 clicks the start and the end on the drawing, closes the notices that tell
 what was reset with OK, and closes the window, which ends the input. Then

@@ -1073,6 +1073,17 @@ Describe 'Add-HkzBeam and Remove-HkzBeam (#79)' {
     }
 }
 
+Describe 'the check point of a slanted beam' {
+    It 'is away from the grid lines on <x1>,<y1> - <x2>,<y2>' -ForEach @(
+        @{ x1 = 44; y1 = 36; x2 = 45; y2 = 37 }
+        @{ x1 = 41; y1 = 28; x2 = 45; y2 = 28.5 }
+        @{ x1 = 45; y1 = 37; x2 = 44.5; y2 = 34 }
+    ) {
+        $at = & $script:Module { param($a, $b, $c, $d) Get-HkzBeamCheckPoint $a $b $c $d } $x1 $y1 $x2 $y2
+        foreach ($v in $at) { [Math]::Abs($v * 2 - [Math]::Round($v * 2)) / 2 | Should -BeGreaterThan 0.205 }   # 7 px at 1/100
+    }
+}
+
 Describe 'Get-HkzIfcBeam' {
     BeforeAll { $script:Beams = @(Get-HkzIfcBeam (Join-Path $PSScriptRoot 'fixtures\beams.ifc')) }
 
