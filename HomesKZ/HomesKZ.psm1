@@ -5837,7 +5837,9 @@ lines and the points halfway between), turned into places on the drawing as
 
 .PARAMETER Storey
 The storey of the drawing: 1 (only single-storey data is surveyed; with more
-storeys a NotImplementedException is thrown).
+storeys a NotImplementedException is thrown, unless HomesKZ2 shows a message
+on entering 荷重外力 first, such as 「2階に階段が入力されていません。」, which is
+thrown instead: docs/survey-results.md 43).
 
 .PARAMETER Kind
 Line (線荷重, N/m, two points) or Point (点荷重, N, one point).
