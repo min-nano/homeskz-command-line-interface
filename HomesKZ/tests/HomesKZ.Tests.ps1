@@ -1073,6 +1073,16 @@ Describe 'Add-HkzBeam and Remove-HkzBeam (#79)' {
     }
 }
 
+Describe 'the image of a table without its last column' {
+    It 'counts the pixels left of the column only' {
+        $a = New-Object byte[] 32   # 4 x 2 pixels
+        $b = New-Object byte[] 32
+        $b[4] = 1; $b[12] = 1; $b[16] = 1   # (1, 0), (3, 0), (0, 1)
+        [HomesKZ.Native]::ImageDiffLeft($a, $b, 4, 3) | Should -Be 2
+        [HomesKZ.Native]::ImageDiffLeft($a, $null, 4, 3) | Should -Be -1
+    }
+}
+
 Describe 'the check point of a slanted beam' {
     It 'is away from the grid lines on <x1>,<y1> - <x2>,<y2>' -ForEach @(
         @{ x1 = 44; y1 = 36; x2 = 45; y2 = 37 }

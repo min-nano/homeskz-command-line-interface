@@ -428,6 +428,14 @@ public static class Native {
             if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2]) n++;
         return n;
     }
+    // As ImageDiff, of images of the given width, only left of x = right.
+    public static int ImageDiffLeft(byte[] a, byte[] b, int width, int right) {
+        if (a == null || b == null || a.Length != b.Length || width <= 0) return -1;
+        int n = 0;
+        for (int i = 0; i < a.Length; i += 4)
+            if (i / 4 % width < right && (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2])) n++;
+        return n;
+    }
     // The sum of the colors of an image of ClientImage of the given width within
     // r px of (x, y): smaller is darker.
     public static long ImageSum(byte[] a, int width, int x, int y, int r) {

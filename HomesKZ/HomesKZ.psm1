@@ -495,8 +495,11 @@ function Set-HkzTableChoice($Window, [string]$Group, [string]$Item, [int]$MaxRow
         $before = Get-HkzStableImage $table.Hwnd
         & $wheel $step -120
         $after = Get-HkzStableImage $table.Hwnd
-        # Some pixels can differ without a move (the caret of the cell's editor).
-        $shifted = $null -ne $before -and $null -ne $after -and [HomesKZ.Native]::ImageDiff($before, $after) -gt 100
+        # Left of the last column (117 px wide): the cell of the editor there
+        # differs also when the table does not move (444 px at its end, survey 47).
+        $diff = [HomesKZ.Native]::ImageDiffLeft($before, $after, [HomesKZ.Native]::ClientWidth($table.Hwnd), $ctx.X - 75)
+        Write-Verbose "pixels changed by the turn (without the last column): $diff"
+        $shifted = $diff -gt 20
         $moved += $step
     }
     Write-Verbose "scrolled $moved notches over '$Group'"
