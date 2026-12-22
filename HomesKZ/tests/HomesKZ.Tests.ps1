@@ -593,7 +593,7 @@ Describe 'Import-HkzIfc' {
         $path = Join-Path $PSScriptRoot 'fixtures\box3.ifc'
         $w = $null
         try { Import-HkzIfc -Path $path -Storeys 1 -ProcessId 1 -WarningVariable w -WarningAction SilentlyContinue } catch { "$_" | Should -BeLike '*no main window*' }
-        "$w" | Should -BeLike '*2F, 3F*'
+        "$w" | Should -BeLike '*2B, 2F, 3B, 3F*'
     }
 
     It 'takes -IntoCurrentPlan (#3)' {

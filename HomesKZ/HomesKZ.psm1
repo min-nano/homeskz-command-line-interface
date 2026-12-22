@@ -2147,7 +2147,7 @@ The number of storeys of the building: 1 (平屋), 2 or 3. Without it, taken fro
 -Levels (the highest 「…階小屋梁天端」 it gives), else from the storeys of the IFC:
 the most storeys whose default names (see -Levels) it all has, 1 if it has none
 of the names of an upper storey; an IFC that has only some of them is refused. A
-warning is given when the IFC has storeys above those read.
+warning names the storeys of the IFC that no height uses.
 
 .PARAMETER Levels
 The storey (IfcBuildingStorey name) of each height of 「天端の基準を選択」.
@@ -2200,8 +2200,9 @@ function Import-HkzIfc {
         if (-not $Levels.ContainsKey($k)) { throw (New-Object System.ArgumentException "Levels must give '$k' for $count storeys.") }
     }
     # HomesKZ2 says nothing about storeys of the IFC that are left out.
-    $above = @(foreach ($n in 2, 3) { if ($n -gt $count -and $names -ccontains "${n}F" -and @($Levels.Values) -cnotcontains "${n}F") { "${n}F" } })
-    if ($above.Count -gt 0) { Write-Warning "the IFC has the storeys $($above -join ', '), but it is read as $count storey(s)" }
+    $used = @($heights | ForEach-Object { [string]$Levels[$_] })
+    $unused = @($names | Where-Object { $used -cnotcontains $_ })
+    if ($unused.Count -gt 0) { Write-Warning "the IFC is read as $count storey(s); its storeys $($unused -join ', ') are not used for any height (see -Storeys and -Levels)" }
     Write-Verbose "storeys: $count"
     # An upper bound of the rows of the entity table (one per element and per
     # storey): every product has a placement.
