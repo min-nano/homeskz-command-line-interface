@@ -604,6 +604,44 @@ Describe 'Import-HkzIfc' {
     }
 }
 
+Describe 'Import-HkzIfc -Beams' {
+    It 'rejects a file without beams before it looks for HomesKZ2' {
+        { Import-HkzIfc (Join-Path $PSScriptRoot 'fixtures\box.ifc') -Beams -ProcessId 1 } | Should -Throw '*no IfcBeam*'
+    }
+
+    It 'gives HomesKZ2 a copy whose rows left unread are the beams only' {
+        $path = Join-Path $PSScriptRoot 'fixtures\many3.ifc'
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $path "$TestDrive"
+        $r.Beams | Should -Be 27
+        $before = & $script:Module { param($p) Read-HkzStepFile $p } $path
+        $after = & $script:Module { param($p) Read-HkzStepFile $p } $r.Path
+        $after.Count | Should -Be $before.Count
+        foreach ($id in $before.Keys) {
+            $b = $before[$id]; $a = $after[$id]
+            if ($b.Type -cin @('IFCSLAB', 'IFCCOVERING', 'IFCMEMBER')) {
+                $a.Type | Should -Be 'IFCBUILDINGELEMENTPROXY'
+                $x = & $script:Module { param($t) ConvertFrom-HkzStepArgument $t } $b.Args
+                $y = & $script:Module { param($t) ConvertFrom-HkzStepArgument $t } $a.Args
+                $y.Count | Should -Be 9
+                $y[8] | Should -BeNullOrEmpty
+                ($y[0..7] -join '|') | Should -Be ($x[0..7] -join '|')
+            } elseif ($a.Type -cne $b.Type -or $a.Args -cne $b.Args) { throw "$id changed" }
+        }
+    }
+
+    It 'keeps names with quotes, brackets and bytes that are not ASCII' {
+        $enc = [System.Text.Encoding]::GetEncoding(28591)
+        $f = Join-Path $TestDrive 'src.ifc'
+        $d = Join-Path $TestDrive 'copy'
+        $null = New-Item -ItemType Directory -Path $d
+        $name = "a''b);,(" + [char]0x8F + [char]0xB0
+        [System.IO.File]::WriteAllText($f, "#1=IFCSLAB('g',#2,'$name',`$,`$,#3,#4,`$,.FLOOR.);`n#5=IFCBEAM('h',#2,'x',`$,`$,#3,#4,`$);", $enc)
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Beams | Should -Be 1
+        [System.IO.File]::ReadAllText($r.Path, $enc) | Should -BeExactly "#1=IFCBUILDINGELEMENTPROXY('g',#2,'$name',`$,`$,#3,#4,`$,`$);`n#5=IFCBEAM('h',#2,'x',`$,`$,#3,#4,`$);"
+    }
+}
+
 Describe 'window lookup' {
     It 'finds no window of a process that is not HomesKZ2' {
         @(& $script:Module { Get-HkzTopWindow -ProcessId $PID }).Count | Should -Be 0

@@ -407,6 +407,25 @@ PR 52 で、画面を待つ間に答え方を知らないメッセージが出�
 - [x] 図の編集を 3 階で（m910-3.ifc、表示範囲［自動］にしてから）: `Add-HkzBoardWall -Storey 3 -FromX 10 -FromY 10 -ToX 12 -ToY 10 -Face 下 -Row 1` → `Remove-HkzBearingWall` → `Undo-HkzEdit` 2 回、`Add-HkzColumn -Storey 3`、`Get-HkzColumn -Storey 3`、`Add-HkzHorizontalBrace -Storey 2`・`-Storey 3`
 - [x] 屋根（`Invoke-HkzAutoInput 屋根`）・`基礎伏図` が 3 階建てで通るか
 
+### 45. 梁を 1 本ずつ・IFC から入れる（#79）
+
+［全自動］を使わずに梁を入れる手順です。付属の 2 階建て・3 階建てのサンプルの複製と、`HomesKZ/tests/fixtures/many3.ifc`、`scripts/New-HkzTestIfc.ps1 -Extra` で作る 910 mm のモジュールの IFC で行う。保存しない。既定値（`C:\HomesKZ\Def2`）は先に複製を取り、終わったら戻す。
+
+1 本ずつ（2 階床伏図・2階小屋伏図・3 階建ての許容応力度計算の側の伏図）:
+
+- [ ] 右のパネルの「…小屋梁伏図」の側と母屋の側のボタンの一覧（文字・大きさ・位置）。梁・桁を 1 本ずつ入力するもの、削除するものはどれか
+- [ ] 入力のボタンを押した後の窓（題名・部品・初めの値）、ステータスバー（何点入力か）、案内のメッセージ。部位（床小梁・床大梁・胴差・軒桁・小屋梁・甲乙梁）・梁幅・梁せい・樹種・配置高を先に選ぶのか、入力した後に変えるのか
+- [ ] 始点・終点を図でクリックして入る梁。グリッドの間（41.5 など）・斜めの点・柱の無い端・既にある梁と重なる位置・既にある梁を横切る位置で、どうなるか（メッセージ・吸着・分割）
+- [ ] 入った梁を `Get-HkzBeam`・`Export-HkzIfc -AllowUncalculated`・`Get-HkzIfcBeam` で読み、位置・部位・幅が指定と合うか。`Undo-HkzEdit` で消えるか
+- [ ] 1 本の削除の手順（右クリックのメニューも）、確認のメッセージ、分割された梁のどこまでが消えるか。伏図の梁をまとめて削除する手段
+- [ ] 入力の抜け方
+
+IFC から:
+
+- [ ] `Import-HkzIfc many3.ifc -Beams`・910 mm の IFC で `-Beams`。行の数の確認が合うか（`-Verbose`）、`Export-HkzIfc -AllowUncalculated` → `Get-HkzIfcBeam` で読んだ梁の本数・位置・部位・幅・梁せい・天端が、元の IFC と合うか。伏図のどこに入るか（1 階の上の梁が 2 階床伏図か）
+- [ ] 梁せいは編集値（手入力）として入るか、自動算定値か（`Get-HkzBeam`）
+- [ ] 読込先部位の「梁」は選べる項目か（見出しか）。「梁・桁」と「甲乙梁」「土台」「大引」の入り方の違い
+
 ## 報告の書き方
 
 issue ごとに、次を文章で書きます。

@@ -445,7 +445,11 @@ function Get-HkzDropDownList([int]$ProcessId) {
 # the number of rows that show $Item: those shown at first, and those changed
 # to it after scrolling (a row that already showed it below the first view is
 # not counted).
-function Set-HkzTableChoice($Window, [string]$Group, [string]$Item, [int]$MaxRows = 0) {
+#
+# With $Unread, also chooses it in the rows that offer it and are 「読み込まない」
+# (never a row that offers $Item), and adds the number of those rows to
+# $Count.Unread: a row changed is no longer 「読み込まない」, so each counts once.
+function Set-HkzTableChoice($Window, [string]$Group, [string]$Item, [int]$MaxRows = 0, [string]$Unread = '', [hashtable]$Count = @{}) {
     $ErrorActionPreference = 'Stop'
     $kids = @(Get-HkzChild $Window.Hwnd)
     $box = @($kids | Where-Object { $_.Visible -and $_.Text -ceq $Group })
@@ -457,9 +461,10 @@ function Set-HkzTableChoice($Window, [string]$Group, [string]$Item, [int]$MaxRow
     $bars = @($kids | Where-Object { $_.Visible -and $_.Parent -eq $table.Hwnd -and $_.Rect[2] -gt 0 -and $_.Rect[2] -lt 30 -and $_.Rect[3] -gt $table.Rect[3] / 2 })
     # A scroll bar is either a child window or drawn in the table's frame (WS_VSCROLL).
     $barWidth = if ($bars.Count -gt 0) { $bars[0].Rect[2] } else { [HomesKZ.Native]::FrameVScrollWidth($table.Hwnd) }
-    $ctx = [pscustomobject]@{ Window = $Window; Group = $Group; Item = $Item; Table = $table; BarWidth = $barWidth; X = $table.Rect[2] - $barWidth - 55 }   # X: inside the last column
+    $ctx = [pscustomobject]@{ Window = $Window; Group = $Group; Item = $Item; Unread = $Unread; Table = $table; BarWidth = $barWidth; X = $table.Rect[2] - $barWidth - 55 }   # X: inside the last column
 
     $first = Read-HkzTableRow $ctx
+    $Count.Unread = $first.Unread
     if (-not $first.MayScroll) { return $first.Set }
     if ($MaxRows -le 0) { throw (New-HkzError "the table '$Group' has more rows than it shows; give the number of rows (MaxRows) to scroll it") }
 
@@ -479,6 +484,7 @@ function Set-HkzTableChoice($Window, [string]$Group, [string]$Item, [int]$MaxRow
     while ($true) {
         $r = Read-HkzTableRow $ctx
         $set += $r.Changed
+        $Count.Unread += $r.Unread
         if ($null -ne $last -and $r.Print -ceq $last) { $same++ } else { $same = 0 }
         $last = $r.Print
         if ($same -ge 2 -or $moved -ge $MaxRows) { break }
@@ -496,13 +502,14 @@ function Close-HkzTableList($Ctx) {
 }
 
 # Goes down the rows of Set-HkzTableChoice's table that are shown now. Returns
-# Set (rows that show the item), Changed (rows changed to it), Rows (rows found), Print (what the rows show,
+# Set (rows that show the item), Changed (rows changed to it), Unread (rows
+# changed from 「読み込まない」 to $Ctx.Unread), Rows (rows found), Print (what the rows show,
 # to tell whether a scroll moved them) and MayScroll (the rows reach the bottom
 # of the table, so there may be more below).
 function Read-HkzTableRow($Ctx) {
     $table = $Ctx.Table; $Group = $Ctx.Group; $Item = $Ctx.Item; $x = $Ctx.X
     $getEditor = { @(Get-HkzChild $table.Hwnd | Where-Object { $_.Visible -and $_.Class -like '*EDIT*' }) }
-    $set = 0; $changed = 0; $rows = 0; $print = @(); $y = 2; $lastTop = -1; $lastBottom = 0; $rowHeight = 0; $stepY = 4
+    $set = 0; $changed = 0; $unread = 0; $rows = 0; $print = @(); $y = 2; $lastTop = -1; $lastBottom = 0; $rowHeight = 0; $stepY = 4
     while ($y -lt $table.Rect[3] - 2) {
         if ($y -gt 2) { Close-HkzTableList $Ctx }
         [HomesKZ.Native]::PostClick($table.Hwnd, $x, $y)
@@ -534,15 +541,18 @@ function Read-HkzTableRow($Ctx) {
         $items = @([HomesKZ.Native]::ListItems($list))
         $value = [HomesKZ.Native]::Text($edit)
         $print += ('{0}|{1}' -f $value, ($items -join ','))
+        $choice = $Item
         $to = [array]::IndexOf($items, $Item)
+        if ($to -lt 0 -and $Ctx.Unread -and $value -ceq '読み込まない') { $choice = $Ctx.Unread; $to = [array]::IndexOf($items, $choice) }
         Write-Verbose ("row at {0}: '{1}' of {2}" -f $lastTop, $value, ($items -join '|'))
         if ($to -ge 0) {
             [HomesKZ.Native]::ListSelect($list, $to)
             Start-Sleep -Milliseconds 200
             [HomesKZ.Native]::PostKey($list, 0x0D)   # Enter
             $now = ''
-            for ($w = 0; $w -lt 10 -and $now -cne $Item; $w++) { Start-Sleep -Milliseconds 100; $now = [HomesKZ.Native]::Text($edit) }
-            if ($now -cne $Item) { throw (New-HkzError "a row of '$Group' did not take '$Item' (it shows '$now')") }
+            for ($w = 0; $w -lt 10 -and $now -cne $choice; $w++) { Start-Sleep -Milliseconds 100; $now = [HomesKZ.Native]::Text($edit) }
+            if ($now -cne $choice) { throw (New-HkzError "a row of '$Group' did not take '$choice' (it shows '$now')") }
+            if ($choice -cne $Item) { $unread++ }
         } else {
             Close-HkzTableList $Ctx
             $now = [HomesKZ.Native]::Text($edit)
@@ -559,6 +569,7 @@ function Read-HkzTableRow($Ctx) {
     [pscustomobject]@{
         Set       = $set
         Changed   = $changed
+        Unread    = $unread
         Rows      = $rows
         Print     = ($print -join "`n")
         MayScroll = ($lastTop -ge 0 -and ($table.Rect[1] + $table.Rect[3]) - $lastBottom -lt $rowHeight)
@@ -2097,6 +2108,31 @@ function Get-HkzIfcStoreyName([string]$Path) {
     }
 }
 
+# Writes a copy of the IFC file $Path into $Folder for reading its beams, and
+# returns its path and the number of its IfcBeam. The entity table of
+# 「IFC読込設定」 does not tell the type of a row, but shows 「読み込まない」 at first
+# for IfcBeam, IfcSlab, IfcCovering and IfcMember only (docs/survey-results.md
+# 4, 8), which are not read then. In the copy the last three are
+# IfcBuildingElementProxy, which the table leaves out: the rows left at
+# 「読み込まない」 are the beams. The bytes of the rest are kept (ISO 8859-1 maps
+# each byte to one character).
+function New-HkzBeamIfc([string]$Path, [string]$Folder) {
+    $enc = [System.Text.Encoding]::GetEncoding(28591)
+    $text = [System.IO.File]::ReadAllText($Path, $enc)
+    $rx = [regex]"(=\s*)IFC(SLAB|COVERING|MEMBER)\s*\(((?:'(?:[^']|'')*'|[^;'])*)\)(\s*;)"
+    $text = $rx.Replace($text, [System.Text.RegularExpressions.MatchEvaluator] {
+            param($m)
+            # The 9th attribute: CompositionType, where IfcSlab and IfcCovering
+            # have their PredefinedType and IfcMember has none.
+            $a = $m.Groups[3].Value
+            if ($m.Groups[2].Value -cne 'MEMBER') { $a = $a.Substring(0, $a.LastIndexOf(',')) }
+            $m.Groups[1].Value + 'IFCBUILDINGELEMENTPROXY(' + $a + ',$)' + $m.Groups[4].Value
+        })
+    $copy = Join-Path $Folder ([System.IO.Path]::GetFileName($Path))
+    [System.IO.File]::WriteAllText($copy, $text, $enc)
+    return [pscustomobject]@{ Path = $copy; Beams = [regex]::Matches($text, '=\s*IFCBEAM\s*\(').Count }
+}
+
 # The number of storeys to read from the storey names $Names of the IFC and
 # -Levels ($null: not given), when -Storeys is not given. An IFC that has some
 # of the default names of an upper storey but not all is not guessed: read as
@@ -2133,8 +2169,8 @@ chosen, as choosing one can reset another), and 「通り芯」 for the IfcGrid 
 the entity table, scrolling it when it has more rows than it shows. Then presses OK,
 closes 「建物概要」 and 「IFCファイルを読み込みました。」. The IFC is read into new
 data (「データを新規作成してプラン1に読み込む」), or with -IntoCurrentPlan into the
-plan chosen in the open data. Returns the path, the number of storeys and the
-title of the main window.
+plan chosen in the open data. Returns the path, the number of storeys, the
+number of beams read (-Beams) and the title of the main window.
 
 The IFC needs an IfcGrid and a storey for each height, each higher than the
 one below (docs/tools.md).
@@ -2163,6 +2199,14 @@ project read with a 1-storey IFC (-Storeys 1) becomes 1 storey, without a
 warning (Ver.5.20). The data is not saved: Save-HkzProject keeps it, closing
 without saving drops it.
 
+.PARAMETER Beams
+Read the IfcBeam elements as 「梁・桁」 (without it they are not read). HomesKZ2
+is given a copy of the file, in a temporary folder, in which IfcSlab,
+IfcCovering and IfcMember (which are not read either way) are
+IfcBuildingElementProxy: the entity table does not tell which rows are beams
+otherwise. Throws, before anything is read, if the number of rows set is not
+that of the IfcBeam in the file.
+
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
 
@@ -2183,6 +2227,7 @@ function Import-HkzIfc {
         [int]$Storeys,
         [hashtable]$Levels,
         [switch]$IntoCurrentPlan,
+        [switch]$Beams,
         [int]$ProcessId,
         [switch]$DiscardChanges,
         [ValidateRange(1, 3600)]
@@ -2209,16 +2254,27 @@ function Import-HkzIfc {
     $placements = @(Select-String -LiteralPath $Path -Pattern '=\s*IFCLOCALPLACEMENT\(' -AllMatches).Count
 
     $lock = Enter-HkzLock
+    $folder = $null
     try {
+        $file = $Path
+        $beamCount = 0
+        if ($Beams) {
+            $folder = Join-Path ([System.IO.Path]::GetTempPath()) ('hkz-' + [guid]::NewGuid().ToString('N'))
+            $null = New-Item -ItemType Directory -Path $folder
+            $copy = New-HkzBeamIfc $Path $folder
+            if ($copy.Beams -eq 0) { throw (New-Object System.ArgumentException "no IfcBeam in the IFC: $Path") }
+            $file = $copy.Path
+            $beamCount = $copy.Beams
+        }
         $main = Enter-HkzMenuScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
         $procId = $main.ProcessId
         if (-not (Invoke-HkzMenu $main 'ファイル(F)', 'IFCファイル読込')) { Write-Verbose 'IFCファイル読込 opened a dialog' }
         $about = Wait-HkzWindow -Title 'IFC読込について' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
         $null = Invoke-HkzButton $about 'OK'
         $open = Wait-HkzWindow -Title 'IFCファイル読込' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
-        Set-HkzFileName $open $Path
+        Set-HkzFileName $open $file
         $null = Invoke-HkzButton $open '開く(&O)'
-        Write-Verbose "opened $Path"
+        Write-Verbose "opened $file"
 
         $set = Wait-HkzWindow -Title 'IFC読込設定' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
         # A failure while 「IFC読込設定」 is shown closes it (［キャンセル］), else it blocks the next command.
@@ -2257,9 +2313,11 @@ function Import-HkzIfc {
         $wrong = @($heights | Where-Object { (& $shown $_) -cne $want[$_] })
         if ($wrong.Count -gt 0) { throw (New-HkzError ('the heights did not keep their storeys: {0}' -f (($wrong | ForEach-Object { "$_ = '$(& $shown $_)' (not '$($want[$_])')" }) -join ', '))) }
         Test-HkzTableVersion $procId
-        $grids = Set-HkzTableChoice $set 'エンティティごとの読込先設定' '通り芯' -MaxRows $placements
+        $counts = @{}
+        $grids = Set-HkzTableChoice $set 'エンティティごとの読込先設定' '通り芯' -MaxRows $placements -Unread $(if ($Beams) { '梁・桁' } else { '' }) -Count $counts
         if ($grids -lt 1) { throw (New-HkzError 'no IfcGrid row in the entity table') }
         Write-Verbose "IfcGrid rows set to 通り芯: $grids"
+        if ($Beams -and $counts.Unread -ne $beamCount) { throw (New-HkzError "set $($counts.Unread) rows of the entity table to 梁・桁, but the IFC has $beamCount IfcBeam: nothing was read") }
         $null = Invoke-HkzButton $set 'OK'
         } catch { $err = $_; & $cancelSet; throw $err }
 
@@ -2289,9 +2347,13 @@ function Import-HkzIfc {
         [pscustomobject]@{
             Path    = $Path
             Storeys = $count
+            Beams   = $beamCount
             Title   = (Get-HkzMainWindow $procId).Title
         }
-    } finally { Exit-HkzLock $lock }
+    } finally {
+        if ($folder) { try { Remove-Item -LiteralPath $folder -Recurse -Force } catch { Write-Verbose "could not delete ${folder}: $_" } }
+        Exit-HkzLock $lock
+    }
 }
 
 # Presses ［閉じる］ of the judgement table $Table if it is still open (best
