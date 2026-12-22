@@ -819,6 +819,10 @@ Describe 'Native' {
         [HomesKZ.Native]::ImageDiff($null, [byte[]]@(1, 2, 3, 4)) | Should -Be -1
     }
 
+    It 'sums the colors of an image without the fourth byte' {
+        [HomesKZ.Native]::ImageSum([byte[]]@(1, 2, 3, 255, 4, 5, 6, 255)) | Should -Be 21
+    }
+
     It 'reads the image of a window and tells when it changes' {
         # A form of its own, not layered (the form above is transparent), off the screen.
         $f = New-Object System.Windows.Forms.Form
@@ -926,6 +930,8 @@ Describe 'drawings (#24)' {
         @{ name = 'Set-HkzBrace'; params = @{ Storey = 1; GridX = 41; GridY = 28; Type = 'ダブル' } }
         @{ name = 'Undo-HkzEdit'; params = @{} }
         @{ name = 'Get-HkzBeam'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28 } }
+        @{ name = 'Get-HkzBeam'; params = @{ Plan = '3階小屋'; GridX = 41.5; GridY = 28 } }
+        @{ name = 'Set-HkzBeamLevel'; params = @{ Plan = '3階床'; GridX = 41.5; GridY = 28; Offset = -100 } }
         @{ name = 'Set-HkzBeamLevel'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28; Offset = -100 } }
         @{ name = 'Get-HkzColumn'; params = @{ Storey = 1; GridX = 41; GridY = 28 } }
         @{ name = 'Set-HkzColumnBuckling'; params = @{ Storey = 1; GridX = 41; GridY = 28; Length = 2700 } }

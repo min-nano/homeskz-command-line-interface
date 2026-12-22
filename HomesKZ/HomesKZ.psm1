@@ -833,6 +833,8 @@ function Get-HkzMainTab($W) {
 # or the image button 110 x 70 at 14,527 of the menu screen; it shows the label 「▼計算書」.
 $script:PermitScreen = @{ Name = '確認申請'; Button = '確認申請'; Image = @(110, 70, 14, 527); Has = @(); HasNot = @(); HasLabel = @('▼計算書'); Radio = $null }
 
+# Part of what HomesKZ2 says to the screens it does not have for 3 storeys.
+$script:ThreeStoreyNotice = '3階建て建物では'
 # The caution of a storey without stairs (part of its text; Enter-HkzCalcScreen).
 $script:StairNotice = '階に階段が入力されていません'
 
@@ -1801,6 +1803,7 @@ function Read-HkzContextMenuAfterEdit($View, [int[]]$Point) {
 # only tell what was reset ($script:EditNotices) are closed with OK (and the
 # wait starts again); any other is closed and thrown.
 function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500) {
+    $notices = @($script:EditNotices) + $script:StairNotice
     $deadline = [DateTime]::UtcNow.AddMilliseconds($Ms)
     $tries = @{}   # notice window -> OK pressed, over the turns
     # Presses OK on a notice; the wait starts again. A notice that stays after
@@ -1813,6 +1816,8 @@ function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500) {
         $tries[$w.Hwnd] = 1 + $(if ($tries.ContainsKey($w.Hwnd)) { $tries[$w.Hwnd] } else { 0 })
         if ($tries[$w.Hwnd] -gt 3) { throw (New-HkzError "a notice of HomesKZ2 does not close: $Text") }
         $pressed[$w.Hwnd] = [DateTime]::UtcNow
+        # The caution of a storey without stairs is about the data: told once.
+        if ($tries[$w.Hwnd] -eq 1 -and (Test-HkzTextHas $Text $script:StairNotice)) { Write-Warning (Get-HkzWindowText $w) }
         Write-Verbose "$Text -> OK ($($w.Title))"
         try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
         Set-Variable -Name deadline -Scope 1 -Value ([DateTime]::UtcNow.AddMilliseconds($Ms))
@@ -1822,7 +1827,7 @@ function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500) {
         # The notices by their text, whatever the title of their window; each
         # once a turn (a window being closed can still be listed).
         $done = @()
-        foreach ($n in $script:EditNotices) {
+        foreach ($n in $notices) {
             foreach ($w in @(Find-HkzWindowWithText $ProcId $n)) {
                 if ($done -contains $w.Hwnd) { continue }
                 $done += $w.Hwnd
@@ -1831,7 +1836,7 @@ function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500) {
         }
         foreach ($m in @(Get-HkzMessage $ProcId)) {
             if ($done -contains $m.Hwnd -or -not [HomesKZ.Native]::IsWindowVisible($m.Hwnd)) { continue }
-            if (@($script:EditNotices | Where-Object { $m.Text.Contains($_) }).Count -gt 0) {
+            if (@($notices | Where-Object { $m.Text.Contains($_) }).Count -gt 0) {
                 & $answer ([pscustomobject]@{ Hwnd = $m.Hwnd; Title = $m.Title }) $m.Text
                 continue
             }
@@ -3092,6 +3097,10 @@ function Set-HkzClearHeight {
     try {
         $dialog = & $open
         try {
+            foreach ($k in $want.Keys) {
+                # A building without the storey has no such box (docs/survey-results.md 44).
+                if (@(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzLabel $_) -and ($_.Text -replace '\s', '') -ceq $k }).Count -eq 0) { throw (New-Object System.ArgumentException "the building has no $($k.Substring(0, 2)): no 「$k」 in 「建物概要」") }
+            }
             foreach ($k in $want.Keys) {
                 Set-HkzEditText (& $field $dialog $k) $want[$k] $k
             }
@@ -5645,6 +5654,10 @@ The section of the new column is that of 「柱 全体設定」 (［ 柱 全体�
 (樹種,寸法)］ of the screen 柱の小径; 105 in the samples): the CAD input
 screen has no setting for it. Undo-HkzEdit removes the column.
 
+HomesKZ2 has no screen 柱の小径 for a 3-storey building: there the image of the
+drawing before and after the click tells whether a column came (darker) or
+one that was there went (lighter: undone, and an ArgumentException).
+
 .PARAMETER Storey
 The storey: 1 to 3.
 
@@ -5680,7 +5693,14 @@ function Add-HkzColumn {
     $lock = Enter-HkzLock
     try {
         # Also a column up to 0.25 grid away: ［柱］ near one may remove it.
-        if (Test-HkzColumnAt $ProcessId $Storey $GridX $GridY $TimeoutSeconds 0.25) {
+        $byImage = $false
+        $near = try { Test-HkzColumnAt $ProcessId $Storey $GridX $GridY $TimeoutSeconds 0.25 } catch {
+            # No 柱の小径 for 3 storeys: told by the image of the drawing instead.
+            if (-not (Test-HkzTextHas $_.Exception.Message $script:ThreeStoreyNotice)) { throw }
+            $byImage = $true
+            $false
+        }
+        if ($near) {
             throw (New-Object System.ArgumentException "a column is at or near grid ($GridX, $GridY) of storey $Storey (［柱］ there could remove it)")
         }
         $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
@@ -5689,10 +5709,22 @@ function Add-HkzColumn {
         $null = Invoke-HkzButton $main '柱'
         try {
             Start-Sleep -Milliseconds 300
+            if ($byImage) { [HomesKZ.Native]::PostMove($view.Hwnd, $point[0], $point[1]); $imgBefore = Get-HkzPlanImage $view }
             Send-HkzPlanClick $view $point
             Complete-HkzEdit $main.ProcessId
+            if ($byImage) { [HomesKZ.Native]::PostMove($view.Hwnd, $point[0], $point[1]); $imgAfter = Get-HkzPlanImage $view }
         } finally { Exit-HkzCadInput (Get-HkzMainWindow $main.ProcessId) $TimeoutSeconds }
-        if (-not (Test-HkzColumnAt $main.ProcessId $Storey $GridX $GridY $TimeoutSeconds)) {
+        if ($byImage) {
+            # A column that came makes the drawing darker; one that was there and
+            # was removed by the click makes it lighter: put back, and refused.
+            if ((Compare-HkzPlanImage $imgBefore $imgAfter) -eq 0) { throw (New-HkzError "the drawing did not change after ［柱］ at grid ($GridX, $GridY) of storey ${Storey}: no column was added") }
+            $change = [HomesKZ.Native]::ImageSum($imgAfter) - [HomesKZ.Native]::ImageSum($imgBefore)
+            Write-Verbose "brightness changed by $change"
+            if ($change -ge 0) {
+                $null = Undo-HkzEdit -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds
+                throw (New-Object System.ArgumentException "a column is at or near grid ($GridX, $GridY) of storey $Storey (［柱］ there removed it; undone)")
+            }
+        } elseif (-not (Test-HkzColumnAt $main.ProcessId $Storey $GridX $GridY $TimeoutSeconds)) {
             throw (New-HkzError "no column at grid ($GridX, $GridY) of storey $Storey after ［柱］ (the click did not take?)")
         }
         [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Added = $true }
@@ -5850,6 +5882,8 @@ function Add-HkzHorizontalBrace {
         $diff = -1
         try {
             & $press '柱･水平面'
+            # 「3階に階段が入力されていません。…」 can come on entering this screen (survey 44).
+            Complete-HkzEdit $procId
             # The display ［水平構面］ draws the areas of 火打構面 (light blue); that of
             # ［柱･水平面］ at first (柱/接合部) does not (docs/survey-results.md 40).
             & $press '水平構面'
@@ -5933,7 +5967,7 @@ lines and the points halfway between), turned into places on the drawing as
 
 .PARAMETER Storey
 The storey of the drawing: 1 to 3. The members of ①②③ and the layers of ＡＢＣ
-change with it: the result has their texts (MemberText, SeismicLayerText).
+change with it (below): the result has their texts (MemberText, SeismicLayerText).
 
 .PARAMETER Kind
 Line (線荷重, N/m, two points) or Point (点荷重, N, one point).
@@ -5943,11 +5977,13 @@ The load: N/m for Line, N for Point. Not 0.
 
 .PARAMETER Member
 The member that takes the load: 1 to 3, the radio buttons ① ② ③ of 「荷重を受ける部材」
-(平屋: ① the beams of 1階小屋伏図, ② 土台・基礎, ③ half each).
+① the beams above the storey (1: 2階床・1階小屋伏図, 2: 3階床・2階小屋伏図, 3: 3階小屋伏図),
+② those below it (1: 土台・基礎, 2: 2階床・1階小屋伏図, 3: 3階床・2階小屋伏図), ③ half each.
 
 .PARAMETER SeismicLayer
 The layer whose seismic force includes the load: A, B or C, the radio buttons
-Ａ Ｂ Ｃ of 「荷重を地震力に算入する層」 (平屋: Ａ 1層, Ｂ 0層, Ｃ half each).
+Ａ Ｂ Ｃ of 「荷重を地震力に算入する層」 Ａ the layer of the storey's upper half (1: 1層, 2: 2層, 3: 3層), Ｂ the one below
+(1: 0層, 2: 1層, 3: 2層), Ｃ half each.
 
 .PARAMETER Point
 The grid numbers: x1, y1, x2, y2 (Line) or x, y (Point).
@@ -6574,8 +6610,21 @@ $script:FramingPlans = @('2階小屋', '2階床', '1階床')
 # (「【2階床伏図】」). The note shown when the 伏図 are first opened (a window
 # titled 「ホームズ君構造EX」) is closed with OK.
 function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
-    $Main = Enter-HkzCalcScreen $Main $TimeoutSeconds $script:BeamScreen
     $procId = $Main.ProcessId
+    # A 3-storey building has no 伏図 梁せい算定 (「3階建て建物では、[許容応力度計算]
+    # オプションの計算書を…」): its plans are those of 許容応力度計算, which have the same
+    # ［梁せい計算］ and ［横架材　編集］ (docs/survey-results.md 44).
+    $stress = $Plan -in @('3階小屋', '3階床')
+    if (-not $stress) {
+        try { $Main = Enter-HkzCalcScreen $Main $TimeoutSeconds $script:BeamScreen }
+        catch {
+            if (-not (Test-HkzTextHas $_.Exception.Message $script:ThreeStoreyNotice)) { throw }
+            if ($Plan -ne '2階床') { throw (New-Object System.ArgumentException "the plans of a 3-storey building are 3階小屋, 3階床 (with the roof of the 2nd storey) and 2階床, not $Plan") }
+            $stress = $true
+            $Main = Get-HkzMainWindow $procId
+        }
+    }
+    if ($stress) { $Main = Enter-HkzCalcScreen $Main $TimeoutSeconds $script:InputScreens["${Plan}伏図"] }
     # The texts of the status bar (an empty pane is not listed).
     $status = { @([HomesKZ.Native]::StatusTexts((Get-HkzMainWindow $procId).Hwnd, 3000)) }
     $pressed = @{}   # note window -> when OK was pressed (one closing slowly is not pressed again for 2 s)
@@ -6612,7 +6661,7 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
         $b = Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) $P }
         $null = Invoke-HkzPress $b.Hwnd
     }
-    if ((& $status) -cnotcontains "【$($Plan)伏図】") {
+    if (-not $stress -and (& $status) -cnotcontains "【$($Plan)伏図】") {
         & $press $Plan
         # After an input of the plan is left (WM_CLOSE), its name goes from the
         # status bar and pressing its button again does not bring it back;
@@ -6883,7 +6932,9 @@ be read (docs/survey-results.md 20).
 Throws an ArgumentException if there is no beam at the place.
 
 .PARAMETER Plan
-The framing plan: 2階小屋, 2階床 or 1階床 (a 2-storey building).
+The framing plan: 2階小屋, 2階床 or 1階床 (a 2-storey building); 3階小屋, 3階床
+(with the roof of the 2nd storey) or 2階床 (a 3-storey building, on the plans of
+許容応力度計算, as it has no 伏図 梁せい算定).
 
 .PARAMETER GridX
 The place across, as a grid number (Get-HkzGridLine): a point on the beam away
@@ -6903,7 +6954,7 @@ function Get-HkzBeam {
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('2階小屋', '2階床', '1階床')]
+        [ValidateSet('3階小屋', '3階床', '2階小屋', '2階床', '1階床')]
         [string]$Plan,
         [Parameter(Mandatory = $true)]
         [double]$GridX,
@@ -6959,7 +7010,9 @@ result cannot be read back. Undo-HkzEdit undoes it.
 Throws an ArgumentException if there is no beam at the place.
 
 .PARAMETER Plan
-The framing plan: 2階小屋, 2階床 or 1階床 (a 2-storey building).
+The framing plan: 2階小屋, 2階床 or 1階床 (a 2-storey building); 3階小屋, 3階床
+(with the roof of the 2nd storey) or 2階床 (a 3-storey building, on the plans of
+許容応力度計算, as it has no 伏図 梁せい算定).
 
 .PARAMETER GridX
 The place across, as a grid number (Get-HkzGridLine): a point on the beam away
@@ -6983,7 +7036,7 @@ function Set-HkzBeamLevel {
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('2階小屋', '2階床', '1階床')]
+        [ValidateSet('3階小屋', '3階床', '2階小屋', '2階床', '1階床')]
         [string]$Plan,
         [Parameter(Mandatory = $true)]
         [double]$GridX,

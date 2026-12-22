@@ -14,13 +14,13 @@
 | `Set-HkzSiteCondition` | `-SeismicZone`: 地震地域係数 Z（1.0・0.9・0.8・0.7 はラジオ、ほかは任意入力。小数 2 桁まで）、`-WindSpeed`: 基準風速 V0（m/s、一覧の値）、`-SnowDepth`: 垂直積雪量（cm）（どれか 1 つ以上。#64）、`-ProcessId`、`-TimeoutSeconds` | 指定した項目（開き直して確かめた値） |
 | `Set-HkzRoofSetting` | `-RoofingSpec`: 屋根葺き材の仕様、`-UpliftCapacity`: 短期許容引き上げ荷重（N/㎡）、`-Pitch`: 検定に使う屋根勾配（寸。#67）（どれか 1 つ以上）、`-ProcessId`、`-TimeoutSeconds` | `RoofingSpec`・`UpliftCapacity`・`Pitch` |
 | `Set-HkzFoundationSpec` | `-ShearRebarTie`: `フックあり`・`ユニット鉄筋等`・`設計者判断`・`フックなし`、`-BearingCapacity`: 地盤の長期許容応力度 qa（kN/㎡）、`-SlabRebarShort`・`-SlabRebarLong`: 底盤の補強筋の径（`D13` など）、`-SlabRebarShortPitch`・`-SlabRebarLongPitch`: そのピッチ（mm）、`-BeamWidth`: 基礎梁幅 b・`-AboveGroundHeight`: 地上高さ Dg（立上りの高さ）・`-SlabThickness`: 底盤厚 d・`-SlabAboveGround`: 底盤地上高さ dh・`-EmbedmentDepth`: 根入れ深さ Df（外周部）・`-CoverAboveGround`: かぶり厚さ dt（立上がり部分）・`-CoverInGround`: かぶり厚さ fdt（接地部分）（mm。#71）、`-ProcessId`、`-TimeoutSeconds`（どれか 1 つ以上を指定） | 指定した項目の、開き直して読んだ値 |
-| `Set-HkzClearHeight` | `-Storey1`・`-Storey2`・`-Storey3`: 1〜3 階の横架材間内法寸法（mm。どれか 1 つ以上。`-Storey3` は未確認）、`-ProcessId`、`-TimeoutSeconds` | `Storey1`・`Storey2`・`Storey3`（開き直して読んだ値） |
+| `Set-HkzClearHeight` | `-Storey1`・`-Storey2`・`-Storey3`: 1〜3 階の横架材間内法寸法（mm。どれか 1 つ以上。建物に無い階は `ArgumentException`）、`-ProcessId`、`-TimeoutSeconds` | `Storey1`・`Storey2`・`Storey3`（開き直して読んだ値） |
 | `Set-HkzDesignerInfo` | `-Line1`・`-Line2`: 幅の広い 2 行（事務所名・登録番号・氏名など）、`-PostalCode`、`-Address`、`-Phone`、`-Url`（省略した欄はそのまま。改行は不可）、`-ShowInFooter`・`-HideInFooter`（省略するとそのまま）、`-ProcessId`、`-TimeoutSeconds` | 6 つの欄の値と `ShowInFooter` |
 | `Get-HkzGridLine` | `-ProcessId`、`-TimeoutSeconds`（既定 60） | 通り芯ごとに `Axis`（X・Y）・`Index`・`Name`（X1 など）・`Grid`（グリッド番号） |
 | `Remove-HkzBearingWall` | `-Storey`: 1〜3、`-GridX`・`-GridY`: 耐力壁の上の、端から離れた点（グリッド番号。41.5 など）、`-Face`: 面材の側 `上`・`下`・`左`・`右`、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Removed` |
 | `Set-HkzBrace` | `-Storey`、`-GridX`・`-GridY`: 筋かいの上の点、`-Type`: `シングル`・`ダブル`、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Type` |
 | `Undo-HkzEdit` | `-ProcessId`、`-TimeoutSeconds`（既定 60） | `Undone`・`Title` |
-| `Get-HkzBeam` | `-Plan`: `2階小屋`・`2階床`・`1階床`、`-GridX`・`-GridY`: 梁の上の、端と他の梁から離れた点（グリッド番号）、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `Plan`・`GridX`・`GridY`・`Part`（部位）・`Width`（梁幅 mm）・`AutoDepth`（自動算定値。梁せい計算の前は空）・`EditDepth`（編集値）・`Depth`（使う方）・`DepthSource`（`自動算定値`・`編集値`）・`Species`（樹種名）・`Material`・`Grade`・`Note` |
+| `Get-HkzBeam` | `-Plan`: `2階小屋`・`2階床`・`1階床`（2 階建て）、`3階小屋`・`3階床`・`2階床`（3 階建て。許容応力度計算の側の伏図を使う）、`-GridX`・`-GridY`: 梁の上の、端と他の梁から離れた点（グリッド番号）、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `Plan`・`GridX`・`GridY`・`Part`（部位）・`Width`（梁幅 mm）・`AutoDepth`（自動算定値。梁せい計算の前は空）・`EditDepth`（編集値）・`Depth`（使う方）・`DepthSource`（`自動算定値`・`編集値`）・`Species`（樹種名）・`Material`・`Grade`・`Note` |
 | `Get-HkzIfcBeam` | `-Path`: `Export-HkzIfc` で出した .ifc（HomesKZ2 は使わない） | 梁ごとに `Name`（例 `木梁:軒桁:1_1_0`）・`Part`（部位）・`Id`・`StartX`・`StartY`・`EndX`・`EndY`（中心線の両端のグリッド番号）・`Length`・`Width`・`Depth`・`Top`・`Bottom`（mm。IFC の原点からの高さ） |
 | `Set-HkzBeamLevel` | `-Plan`、`-GridX`・`-GridY`、`-Offset`: 基準高さからの mm（負は下、正は上、0 で基準高さ）、`-ProcessId`、`-TimeoutSeconds` | `Plan`・`GridX`・`GridY`・`Part`・`Offset` |
 | `Get-HkzColumn` | `-Storey`: 1〜3、`-GridX`・`-GridY`: 柱の中心（グリッド番号）、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `Storey`・`GridX`・`GridY`・`Width`・`Depth`（mm）・`Species`・`Material`・`Grade`・`AutoBuckling`（座屈長さの自動設定値 mm）・`ManualBuckling`（手入力値の欄）・`Buckling`（使う方）・`BucklingSource`（`自動設定値`・`手入力値`） |
@@ -32,8 +32,8 @@
 | `Resize-HkzOpening` | `-Storey`、`-GridX`・`-GridY`: 動かす端の近くの開口の中の点、`-ToGridX`・`-ToGridY`: 端の新しい位置、`-ProcessId`、`-TimeoutSeconds` | 指定の値 |
 | `Add-HkzDimensionPoint` | `-Storey`、`-GridX`・`-GridY`: 寸法線の端点・分割点、`-Distance`: mm、`-Direction`: `上`・`下`（「上に」「下に」）など、`-ProcessId`、`-TimeoutSeconds` | 指定の値 |
 | `Add-HkzHorizontalBrace` | `-Storey`、`-Point`: 火打構面の角の点（x1, y1, x2, y2, …。3 点以上、順に。#68）、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`Point`・`Added` |
-| `Add-HkzAdditionalLoad` | `-Storey`: 1〜3（平屋のデータの 1 階のほかは未確認。調査 44）、`-Kind`: `Line`（線荷重 N/m）・`Point`（点荷重 N）、`-Load`: 追加荷重（0 以外、±10,000,000 まで、小数 3 桁まで）、`-Member`: 荷重を受ける部材 1〜3（①〜③）、`-SeismicLayer`: 地震力に算入する層 `A`・`B`・`C`（Ａ〜Ｃ）、`-Point`: x1, y1, x2, y2（線）・x, y（点）、`-ProcessId`、`-TimeoutSeconds`。塔屋の重さなど（#66） | 指定の値と `MemberText`・`SeismicLayerText`（選んだラジオの文。階によって指す部材・層が変わる）・`Added` |
-| `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`・`屋根`（#67）、`-Plan`: `梁伏図` の伏図 `2階床`（既定）・`3階床`・`3階小屋`（`3階床`・`3階小屋` は未確認。#65）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
+| `Add-HkzAdditionalLoad` | `-Storey`: 1〜3、`-Kind`: `Line`（線荷重 N/m）・`Point`（点荷重 N）、`-Load`: 追加荷重（0 以外、±10,000,000 まで、小数 3 桁まで）、`-Member`: 荷重を受ける部材 1〜3（①〜③）、`-SeismicLayer`: 地震力に算入する層 `A`・`B`・`C`（Ａ〜Ｃ）、`-Point`: x1, y1, x2, y2（線）・x, y（点）、`-ProcessId`、`-TimeoutSeconds`。塔屋の重さなど（#66） | 指定の値と `MemberText`・`SeismicLayerText`（選んだラジオの文。階によって指す部材・層が変わる）・`Added` |
+| `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`・`屋根`（#67）、`-Plan`: `梁伏図` の伏図 `2階床`（既定）・`3階床`・`3階小屋`（伏図ごとに 1 回。3 階建てでは 3 つとも要る。#65）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
 | `Invoke-HkzBeamCalc` | `-ResetManualDepth`（手入力の梁せいをリセット。省略すると残す）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Total`・`NG`・`OverRatio`（検定結果一覧の件数。一覧が無いデータでは空）・`ManualDepth`・`Title` |
 | `Export-HkzBeamReport` | `-Path`: .pdf の絶対パス、`-Report`: `計算書`（既定）・`計算結果一覧表`、`-All`（計算書を「すべて印刷」で）、`-Force`（計算書では前回の分割の `<名前>_N.pdf` も消す）、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length`・`Paths`（書かれた全てのファイル。計算書が分割されたときは `<名前>_2.pdf` などが続く） |
 | `Invoke-HkzAllowableStressCalc` | `-CautionsChecked`（「設計者にて注意項目を確認済」をオンにする）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Errors`・`Cautions`（入力不備チェックの件数）・`CautionItems`（注意の項目: `Number`・`Text`・`Place`）・`Total`・`NG`・`OverRatio`・`Title` |
@@ -60,6 +60,20 @@ Import-HkzIfc C:\work\box.ifc -DiscardChanges       # 約 25 秒。新しいデ�
 Import-HkzIfc C:\work\box2.ifc -Storeys 2 -DiscardChanges
 Save-HkzProject C:\HomesKZ\Data\box2.HK5             # 読み込んだデータを保存する（フォルダは下記）
 Close-HkzProject -DiscardChanges                    # 保存せずに HomesKZ2 を終了する
+```
+
+## 3 階建て
+
+HomesKZ2 は、建築基準法・住宅性能表示の計算と「確認申請」の画面を 2 階建て以下に限っています。3 階建てでは `Invoke-HkzCalc`・`Export-HkzReport`・`Export-HkzPermitReport`・`Invoke-HkzBeamCalc`・`Export-HkzBeamReport`・`Get-HkzColumn`・`Set-HkzColumnBuckling` は、「…3階建て建物では、[許容応力度計算]オプションの計算書を確認申請時に添付ください。」の例外になります。計算と帳票は `Invoke-HkzAllowableStressCalc`・`Export-HkzAllowableStressReport` を使います（調査 44）。
+
+```powershell
+Import-HkzIfc C:\work\house3.ifc -DiscardChanges      # 階の名前から 3 階建てと判定
+Set-HkzLoadSetting -DeadLoadPattern @{ '屋根' = '屋根（瓦）' }   # ほかの部位も。階段が無い階は警告
+Invoke-HkzAutoInput 構造区画
+Invoke-HkzAutoInput 梁伏図 -Plan 2階床
+Invoke-HkzAutoInput 梁伏図 -Plan 3階床
+Invoke-HkzAutoInput 梁伏図 -Plan 3階小屋
+Invoke-HkzAllowableStressCalc                       # 残りの入力不備を例外で返す
 ```
 
 ## 占有
@@ -282,7 +296,7 @@ CAD 入力の図は HomesKZ2 が独自に描画しており、部材を名前や
 
 伏図の図も CAD 入力と同じ窓で、位置の指定と換算は「図の編集」と同じです（[調査の結果](survey-results.md) 20）。
 
-- 画面: メニューの画面の画像ボタン「伏図 梁せい算定」（110×49 @429,365）で伏図を出し、`-Plan` のボタン（［2階小屋］［2階床］［1階床］）を押します。今の伏図はステータスバーの 1 番目（「【2階床伏図】」など）で確かめます。［基礎］は押すと許容応力度計算の結果がリセットされるので扱いません。2 階建ての物件で調べたもので、3 階建ては伏図の画面に入れません（調査 25）。平屋では［2階小屋］は「平屋では2階小屋伏図は入力できません。」になり、小屋梁は［2階床］の図にあります（調査 36・38）。伏図の名前が消えたときに別の伏図を経由する手順では、この知らせが出た伏図を飛ばします（平屋で Ver.5.20 で確認: 2026-12-21、4 回）。平屋の `Get-HkzBeam` は、box.ifc がモジュール 9100 mm になるため確かめられていません。
+- 画面: メニューの画面の画像ボタン「伏図 梁せい算定」（110×49 @429,365）で伏図を出し、`-Plan` のボタン（［2階小屋］［2階床］［1階床］）を押します。今の伏図はステータスバーの 1 番目（「【2階床伏図】」など）で確かめます。［基礎］は押すと許容応力度計算の結果がリセットされるので扱いません。2 階建ての物件で調べたもので、3 階建ては伏図 梁せい算定に入れない（調査 25）ので、許容応力度計算の側の 3階小屋伏図・3階床伏図・2階床伏図を使います（調査 44。［梁せい計算］と［横架材　編集］は同じ）。平屋では［2階小屋］は「平屋では2階小屋伏図は入力できません。」になり、小屋梁は［2階床］の図にあります（調査 36・38）。伏図の名前が消えたときに別の伏図を経由する手順では、この知らせが出た伏図を飛ばします（平屋で Ver.5.20 で確認: 2026-12-21、4 回）。平屋の `Get-HkzBeam` は、box.ifc がモジュール 9100 mm になるため確かめられていません。
 - `Get-HkzBeam`: ［梁せい計算］→ 窓「梁せい計算」の［樹種・断面寸法（個別）］→ 案内に OK → 梁をクリック → 窓「樹種・断面寸法（個別）」を読み、［キャンセル］で閉じ（何も変えない）、窓「梁せい計算」を `WM_CLOSE` で閉じて入力を抜けます。クリックで窓が出なければ梁が無いとして `ArgumentException` です。
 - 天端の高さを変えると梁せい計算などの結果がリセットされ、`Undo-HkzEdit` で図は戻っても計算の結果は戻りません（自動算定値は「未計算」になる）。
 - ［1階床］では［梁せい計算］が無効なので、`Get-HkzBeam`・`Set-HkzBeamLevel` は「button '梁せい計算' is disabled」で止まります（何も変えない。調査 36）。1 階床の梁は土台と大引だけでした。
@@ -292,7 +306,7 @@ CAD 入力の図は HomesKZ2 が独自に描画しており、部材を名前や
 
 - 右のパネルの部分は、梁の部分（［2階床］の「2階床/1階小屋梁伏図」、［2階小屋］の「2階小屋梁伏図」）を選びます（［1階床］には部分が無い）。母屋の部分の梁は梁せい計算の個別設定で読めず、その［横架材　編集］には［配置高］が無いため、母屋は扱いません。選んだ部分に属さない梁をクリックしても何も起きず、それを知る手段もありません（[調査の結果](survey-results.md) 21）。`Set-HkzBeamLevel` は先に `Get-HkzBeam` と同じ手順で梁があることを確かめるので、その場合は `ArgumentException` になります。
 - 窓を閉じて入力を抜けると、ステータスバーから伏図の名前が消え、同じボタンを押しても戻りません。そのときは別の伏図に切り替えてから戻します。
-- Ver.5.20 で確認しました（2026-12-17。e2e の 44 手順。［2階床］の床小梁で読む・-100 と +100・`Undo-HkzEdit`・読み直して同じこと、［2階小屋］の小屋梁で読む・-100・`Undo-HkzEdit`）。「上に」の (100) の表示と、0 で基準高さに戻ることは調査 21 で確かめました。［1階床］と、平屋の物件は未確認です。3 階建ての物件では、メニューの画面の「2階床伏図」を押すと「[伏図モード]は、建築基準法仕様規定（2階建て以下、300㎡以下）に対応しています。…」（［OK］）が出て伏図の画面に入れないため、`Get-HkzBeam`・`Set-HkzBeamLevel` は使えません（調査 25）。
+- Ver.5.20 で確認しました（2026-12-17。e2e の 44 手順。［2階床］の床小梁で読む・-100 と +100・`Undo-HkzEdit`・読み直して同じこと、［2階小屋］の小屋梁で読む・-100・`Undo-HkzEdit`）。「上に」の (100) の表示と、0 で基準高さに戻ることは調査 21 で確かめました。［1階床］と、平屋の物件は未確認です。3 階建ての `3階床`・`3階小屋` は調査 44 で手順を確かめました。
 
 ### `Get-HkzIfcBeam`
 
@@ -317,7 +331,7 @@ IFC から読み込んだだけのデータで「入力不備チェック」に�
 | `Set-HkzFoundationSpec` | 基礎伏図（686,199）→［基礎 仕様設定］ | 「基礎梁のせん断補強筋と主筋の緊結」のラジオを選び、MSAA の状態で確かめる。「qa ＝」（手入力）、底盤の補強筋「短辺」「長辺」の径（コンボ）とピッチを入れる（#25）。寸法は、見出し（空白・改行を除いて比べる。「基礎梁幅 b」「地上高さ Dg」「底盤厚 d」「底盤地上高さdh」「根入れ深さDf(外周部)」「かぶり厚さdt(立上がり部分)」「かぶり厚さfdt(接地部分)」）の行の入力欄に入れる（#71。Ver.5.20 で確認: 2026-12-22。不備 127 と基礎の注意 3 件が消えた）。IFC から読み込んだデータでは緊結が未設定で、HomesKZ2 は OK を受け付けない（「…が\n未設定です。\nいずれか一つを選択してください。」）ため、緊結がどれもオンでなく `-ShearRebarTie` も無ければ、何も変えずに例外にする。ピッチの欄は、径の右の入れ子の窓（32×41）の中にあり（上が短辺、下が長辺）、「短辺」に最も近い欄はかぶりの欄なので位置で取る。OK の後の基礎梁幅についての注意（フックあり）、緊結の種類を変えたときの「[基礎梁のせん断補強筋と主筋の緊結]\nの設定が変更されています。…よろしいですか？」、「梁せい計算の結果がリセットされました。」「構造計算結果がリセットされました。」は OK で閉じる。フックなしにしたときの「▼留意事項 ：…プログラム認定の対象外になります。…」は設計者が読むものなので例外にする。開き直して値を確かめる。値は建物全体の初期値（個別は「基礎個別設定」） | 基礎梁のせん断補強筋と主筋の緊結が未設定 |
 | `Invoke-HkzAutoInput 構造区画` | 構造区画（110×61、567,267）→［全自動］ | 「構造区画を全て削除して自動で構造区画を作成します。」OK →「構造区画自動入力 条件設定」OK（条件はそのまま）。**今の構造区画は全て消える** | （基礎伏図の自動入力の前提） |
 | `Invoke-HkzAutoInput 基礎伏図` | 基礎伏図 →［全自動］ | 「アンカーボルト自動配置設定」［実行］→「「基礎伏図」を自動入力しました。」OK →「伏図配置チェック結果－基礎伏図」［閉じる］。構造区画が無いと HomesKZ2 のメッセージを例外にする | 基礎梁が入力されていない・べた基礎の底盤が存在しない |
-| `Invoke-HkzAutoInput 梁伏図` | 2階床伏図（110×61、567,465）→［全自動］ | 「全自動入力」OK（条件はそのまま）→「「…伏図」を自動入力しました。」を伏図ごとに OK →「伏図配置チェック結果－…」［閉じる］。構造区画の後に。3 階建てでは伏図ごとに要る: `-Plan 3階床`（567,399）・`3階小屋`（567,333）。既定の 2階床では 2 階床の梁しか入らない（調査 39）。`3階床`・`3階小屋` は未確認（調査 44） | 梁・桁が入力されていない |
+| `Invoke-HkzAutoInput 梁伏図` | 2階床伏図（110×61、567,465）→［全自動］ | 「全自動入力」OK（条件はそのまま）→「「…伏図」を自動入力しました。」を伏図ごとに OK →「伏図配置チェック結果－…」［閉じる］。構造区画の後に。3 階建てでは伏図ごとに要る: `-Plan 3階床`（567,399）・`3階小屋`（567,333）。既定の 2階床では 2 階床の梁しか入らない（調査 39）。調査 44 で確認 | 梁・桁が入力されていない |
 | `Invoke-HkzAutoInput 屋根` | ＣＡＤ入力 →［屋根(手入力・編集)］→［屋根自動生成］ | 「屋根(自動生成)」の［自動生成］（条件はそのまま。新しいデータは各階 寄棟・4.0 寸）→「手入力・編集された屋根をリセットして、…自動で生成します｡」は**ここで OK**（`Close-HkzMessage` はキャンセルを押す）→ HomesKZ2 が 1.5 秒メッセージ無しで入力を受け付けたら終わり（「屋根(自動生成)」が残れば、調べていないので触らずに例外）→「屋根(手入力・編集)」［閉じる］。屋根は平面図に描かれないので、できたかは読まない（調査 40。不備 9「屋根面ピーク風力係数の設定が行われていません。」が出ることで分かる）。屋根があると「屋根関連設定」の OK は屋根面ピーク風力係数を選ぶまで通らないので、`Set-HkzRoofSetting` を先に行う（調査 40）。**手で入れた屋根は消える**（#67。Ver.5.20 で確認: 2026-12-22） | 屋根勾配の不一致（`Set-HkzRoofSetting -Pitch` で同じ勾配にする） |
 | `Set-HkzSiteCondition` | メニューの画面の「建物概要」（94×50、17,81） | 「地震地域係数Z」のラジオ（任意入力のときは右の欄）、「基準風速Vo(m/sec)：」のコンボ、「垂直積雪量：」の欄。OK の後に開き直して確かめる（#64。Ver.5.20 で確認: 2026-12-22、ラジオ・任意入力とも）。地盤種別・計算ルートの欄は「建物概要」に無い | （外力の条件） |
 | `Add-HkzHorizontalBrace` | ＣＡＤ入力 →［柱･水平面］→ 表示［水平構面］→［火打構面］ | 「横架材で囲まれた区画を火打構面の範囲として入力してください。」OK → 角の点を順にクリックし、1 点目に戻る（調査 39・40・41 で、平屋の外周の 4 隅で入り、不備が消えた）→［水平構面］（入力は終わらない。調査 41）→ 図の画像を［火打構面］の前と比べる（火打構面の水色の区画は表示［水平構面］でだけ描かれる。調査 40。変わらなければ例外）→［柱］→［壁材種］を開いて閉じて入力を終える（この画面では［壁材種］がオンのままだと窓が開かない。調査 40。閉じた後もオンのまま残るので、［壁材種］を押すコマンド（入力の終わり・`Add-HkzBoardWall`）は、［火打構面］のある画面で［壁材種］がオンなら先に［柱］を押す。調査 41）。梁で囲まれていない範囲も HomesKZ2 は受け付け、入力不備チェックに不備 6 が出る。重なる範囲は「火打ち構面を重複して入力することはできません。」で例外。ステータスバーの「ﾓｼﾞｭｰﾙ幅:」が 910mm でなければ例外にする。点は 910 mm のモジュールとして換算するので、モジュールが 910 mm でないデータ・モジュール幅の部分変更があるデータでは位置がずれる（#68。Ver.5.20 で確認: 2026-12-22。調査 41・42）。終わった後も画面は［柱･水平面］のまま残る。この画面では図の右クリックのメニューが出ず、壁の編集が通らないので、`Get-HkzGridLine` と `Add-HkzHorizontalBrace` 以外の ＣＡＤ入力のコマンドは、始めに［CAD］で通常の画面に戻る（調査 43 で確認: `Add-HkzBoardWall`・`Remove-HkzBearingWall`・`Set-HkzBrace`。`Move-HkzOpening` などは未確認）。「元に戻す」の履歴は画面ごとなので、火打構面を `Undo-HkzEdit` で取り消すのは、他の ＣＡＤ のコマンドの前に行う | 火打構面の範囲が入力されていない |
@@ -327,7 +341,7 @@ IFC から読み込んだだけのデータで「入力不備チェック」に�
 - 入れた後、OK の前に各欄を読み直します（選び直しは 3 回まで）。指定しなかった欄は変えません。
 - 計算結果のある物件では、OK の後に「構造計算結果がリセットされました。」などが出ます。`Set-HkzLoadSetting`・`Set-HkzExternalForce`・`Set-HkzRoofSetting` も、この知らせは OK で閉じて続けます（それまでは例外になっていた。Ver.5.20 の実機確認）。`Set-HkzDesignerInfo` も同じです。ボタンが OK だけの知らせ（梁せい計算・構造計算・許容応力度計算の結果のリセット）は、窓の題名によらず文で探して OK で閉じます（OK の前から出ていたものも）。結果のリセットの知らせは文に含まれる言葉で見分けます（ボタンが OK だけのとき）。知らせが OK で 3 回閉じなければ例外にします。OK の後に出たメッセージ（OK・キャンセル・いいえのボタンがあり、題名が「ホームズ君」「ホームズ君「構造EX」」「ホームズ君構造EX」の窓か、文があり進行状況のバーが無く、メッセージのボタンだけのクラス #32770 の窓）が 2 秒残れば HomesKZ2 の答えとみなして閉じ、例外にします。ボタンの無い窓は待ちません。OK の前から出ていたメッセージは、ボタンが OK だけで、コマンドが閉じてよいとする文（`Set-HkzFoundationSpec` の基礎梁の緊結の注意など。Ver.5.20 で OK の前に出たことがある）のときだけ閉じます。ほかの問いには答えませんが、それのために入力の画面が 2 秒入力を受け付けないとき、または入力の画面が隠れた後、時間切れまでそれが残って主の窓が入力を受け付けないときは、閉じて例外にします。例外にするときに入力の画面がまだ出ていれば、入力を受け付けるようになるのを 2 秒まで待ってキャンセルし（受け付けなければ、入力の画面が残ることを例外の文に書きます）、隠れた後なら、変更は済んでいるかもしれないことを例外の文に書きます。主の窓が入力を受け付け、知らせもメッセージも無い状態が 1 秒続いたら終わりです。主の窓が無くなったら（HomesKZ2 が落ちたら）すぐに例外にします。入力の画面が隠れた後か、知らせに答えた直後の時間切れは、1 度だけ 3 秒延ばします。時間内に終わらなければ、出ているメッセージを閉じてその文を、無ければ入力の画面が閉じないのか主の窓が入力を受け付けないのかと開いている窓を、例外に書きます。
 - 軒桁・胴差の梁せい最低値は、コマンドでは入れられません（「樹種・断面寸法（全体）」は描画されたパネルで、欄を読めない）。HomesKZ2 で一度、値の入った物件の「樹種・断面寸法（全体）」で「現在の設定を既定値とする」をオンにして OK すると、その後に作る新しいデータ（IFC 読込を含む）に既定値が入り、この不備は出ません（survey-results.md 13）。既定値は `C:\HomesKZ\Def2\` に保存されます。
-- 耐力壁は図の編集のコマンド（`Add-HkzBoardWall`・`Set-HkzBrace`）で入れます。IFC から読み込んだデータのモジュール（ﾓｼﾞｭｰﾙ幅）は、X・Y を合わせて最も多い通り芯の間隔になり（調査 39）、910 mm でないと図の位置の換算が合いません。まだ入れられないもの: 荷重の単位荷重の数値（#70。欄に入れた値は残らない）、梁せい最低値（#69）、7.0 倍超の壁の扱い（#72）、3 階床・R 階の梁（#65）、塔屋（#66）、吹抜け（#68）。どの入力不備が残っているかは `Invoke-HkzAllowableStressCalc` の例外に書かれます（調査 26: 表のセルを 1 つずつ Ctrl+C で読む）。
+- 耐力壁は図の編集のコマンド（`Add-HkzBoardWall`・`Set-HkzBrace`）で入れます。IFC から読み込んだデータのモジュール（ﾓｼﾞｭｰﾙ幅）は、X・Y を合わせて最も多い通り芯の間隔になり（調査 39）、910 mm でないと図の位置の換算が合いません。まだ入れられないもの: 荷重の単位荷重の数値（#70。欄に入れた値は残らない）、梁せい最低値（#69）、7.0 倍超の壁の扱い（#72）、塔屋（#66）、吹抜け（#68）。どの入力不備が残っているかは `Invoke-HkzAllowableStressCalc` の例外に書かれます（調査 26: 表のセルを 1 つずつ Ctrl+C で読む）。
 
 ## 梁せい計算と許容応力度計算
 

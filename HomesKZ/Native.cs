@@ -428,6 +428,12 @@ public static class Native {
             if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2]) n++;
         return n;
     }
+    // The sum of the colors of an image of ClientImage: smaller is darker.
+    public static long ImageSum(byte[] a) {
+        long n = 0;
+        if (a != null) for (int i = 0; i + 2 < a.Length; i += 4) n += a[i] + a[i + 1] + a[i + 2];
+        return n;
+    }
     // Whether the rows y0 to y1 - 1 of an image (ClientImage) of the given
     // width all have one color (nothing drawn there, such as below the last row
     // of a table). The left 2 px (border) and the right 24 px (a scroll bar
