@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Add-HkzAdditionalLoad', 'Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Add-HkzHorizontalBrace', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBearingWall', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Set-HkzSiteCondition', 'Undo-HkzEdit')
+            Should -Be @('Add-HkzAdditionalLoad', 'Add-HkzBeam', 'Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Add-HkzHorizontalBrace', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBeam', 'Remove-HkzBearingWall', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Set-HkzSiteCondition', 'Undo-HkzEdit')
     }
 
     It 'has a valid manifest' {
@@ -604,6 +604,165 @@ Describe 'Import-HkzIfc' {
     }
 }
 
+Describe 'Import-HkzIfc -Beams' {
+    It 'rejects a file without beams before it looks for HomesKZ2' {
+        { Import-HkzIfc (Join-Path $PSScriptRoot 'fixtures\box.ifc') -Beams -ProcessId 1 } | Should -Throw '*no IfcBeam*'
+    }
+
+    It 'rejects a file with two grids before it looks for HomesKZ2' {
+        $f = Join-Path $TestDrive 'grids.ifc'
+        $text = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures\box.ifc'))
+        $grid = [regex]::Match($text, '(?m)^#\d+=IFCGRID\(.*$').Value.TrimEnd("`r")
+        $grid | Should -Not -BeNullOrEmpty
+        [System.IO.File]::WriteAllText($f, $text.Replace($grid, "$grid`n" + ($grid -replace '^#\d+', '#999999')))
+        { Import-HkzIfc $f -ProcessId 1 } | Should -Throw '*2 IfcGrid*'
+    }
+
+    It 'gives HomesKZ2 a copy whose rows left unread are the beams only' {
+        $path = Join-Path $PSScriptRoot 'fixtures\many3.ifc'
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $path "$TestDrive"
+        $r.Beams | Should -Be 27
+        $r.Unnamed | Should -Be 27
+        $before = & $script:Module { param($p) Read-HkzStepFile $p } $path
+        $after = & $script:Module { param($p) Read-HkzStepFile $p } $r.Path
+        $after.Count | Should -Be $before.Count
+        foreach ($id in $before.Keys) {
+            $b = $before[$id]; $a = $after[$id]
+            if ($b.Type -cin @('IFCSLAB', 'IFCCOVERING', 'IFCMEMBER')) {
+                $a.Type | Should -Be 'IFCBUILDINGELEMENTPROXY'
+                $x = & $script:Module { param($t) ConvertFrom-HkzStepArgument $t } $b.Args
+                $y = & $script:Module { param($t) ConvertFrom-HkzStepArgument $t } $a.Args
+                $y.Count | Should -Be 9
+                $y[8] | Should -BeNullOrEmpty
+                ($y[0..7] -join '|') | Should -Be ($x[0..7] -join '|')
+            } elseif ($a.Type -cne $b.Type -or $a.Args -cne $b.Args) { throw "$id changed" }
+        }
+    }
+
+    It 'keeps the elements whose name, or that of their type, tells HomesKZ2 the part' {
+        $f = Join-Path $TestDrive 'named.ifc'
+        $d = Join-Path $TestDrive 'named'
+        $null = New-Item -ItemType Directory -Path $d
+        $lines = @(
+            'ISO-10303-21;', 'HEADER;', 'ENDSEC;', 'DATA;'
+            "#1=IFCMEMBER('a',#90,'\X2\6BCD5C4B\X0\',`$,`$,#91,#92,`$);"           # 母屋
+            "#2=IFCMEMBER('b',#90,'\X2\57826728\X0\',`$,`$,#91,#92,`$);"           # 垂木
+            "#3=IFCMEMBER('c',#90,'M1',`$,`$,#91,#92,`$);"                            # its type: 母屋
+            "#4=IFCSLAB('d',#90,'\X2\5C4B6839\X0\',`$,`$,#91,#92,`$,.ROOF.);"      # 屋根
+            "#5=IFCMEMBER('e',#90,'\X2\6BCD5C4B\X0\',`$,`$,#91,#92,`$);"           # its type: T
+            "#6=IFCBEAM('f',#90,'\X2\5C0F5C4B6881\X0\',`$,`$,#91,#92,`$);"         # 小屋梁
+            "#7=IFCBEAM('g',#90,'B1',`$,`$,#91,#92,`$);"
+            "#8=IFCMEMBERTYPE('h',#90,'\X2\6BCD5C4B\X0\',`$,`$,`$,`$,`$,`$,.PURLIN.);"
+            "#9=IFCMEMBERTYPE('i',#90,'T',`$,`$,`$,`$,`$,`$,.PURLIN.);"
+            "#10=IFCRELDEFINESBYTYPE('j',#90,`$,`$,(#3),#8);"
+            "#11=IFCRELDEFINESBYTYPE('k',#90,`$,`$,(#5),#9);"
+        )
+        [System.IO.File]::WriteAllText($f, ($lines -join "`n"))
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Beams | Should -Be 2
+        $r.Unnamed | Should -Be 1
+        $r.Rows | Should -Be 1
+        $r.Dropped.Count | Should -Be 0
+        $after = & $script:Module { param($p) Read-HkzStepFile $p } $r.Path
+        @(1..7 | ForEach-Object { $after["#$_"].Type }) | Should -Be @('IFCMEMBER', 'IFCBUILDINGELEMENTPROXY', 'IFCMEMBER', 'IFCSLAB', 'IFCBUILDINGELEMENTPROXY', 'IFCBEAM', 'IFCBEAM')
+    }
+
+    It 'tells the names left out that HomesKZ2 may read, and the rows of the beams' {
+        $f = Join-Path $TestDrive 'dropped.ifc'
+        $d = Join-Path $TestDrive 'dropped'
+        $null = New-Item -ItemType Directory -Path $d
+        $lines = @(
+            'ISO-10303-21;', 'HEADER;', "FILE_SCHEMA(('IFC2X3'));", 'ENDSEC;', 'DATA;'
+            "#1=IFCMEMBER('a',#90,'\X2\88C552A0\X0\',`$,`$,#91,#92,`$);"           # 装加 (not tried)
+            "#2=IFCCOVERING('b',#90,'C1',`$,`$,#91,#92,`$,.ROOFING.);"
+            "#3=IFCBEAM('c',#90,'B1',`$,`$,#91,#92,`$);"
+            "#4=IFCBEAM('d',#90,'B2',`$,`$,#91,#92,`$);"
+            "#5=IFCBEAM('e',#90,'B3',`$,`$,#91,#92,`$);"
+            "#6=IFCBEAMTYPE('f',#90,'TB1',`$,`$,`$,`$,`$,`$,.BEAM.);"
+            "#7=IFCRELDEFINESBYTYPE('g',#90,`$,`$,(#3,#4),#6);"
+        )
+        [System.IO.File]::WriteAllText($f, ($lines -join "`n"))
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Dropped | Should -Be @([string][char]0x88C5 + [char]0x52A0)
+        $r.Unnamed | Should -Be 3
+        $r.Rows | Should -Be 2
+        # A name on two storeys: a row under each.
+        [System.IO.File]::WriteAllText($f, (($lines + @(
+                        "#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('h',#90,`$,`$,(#3),#80);"
+                        "#9=IFCRELCONTAINEDINSPATIALSTRUCTURE('i',#90,`$,`$,(#4,#5),#81);")) -join "`n"))
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Rows | Should -Be 3
+        # The same names as raw Shift_JIS bytes are not decoded: told too.
+        $sjis = [byte[]](0x95, 0xEA, 0x89, 0xAE)
+        $enc = [System.Text.Encoding]::GetEncoding(28591)
+        [System.IO.File]::WriteAllText($f, ($lines -join "`n").Replace('\X2\88C552A0\X0\', $enc.GetString($sjis)), $enc)
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Dropped.Count | Should -Be 1
+    }
+
+    It 'takes <name> of <type> as a part: <kept>' -ForEach @(
+        @{ type = 'IFCMEMBER'; name = '大引'; kept = $true }
+        @{ type = 'IFCMEMBER'; name = '軒桁'; kept = $true }
+        @{ type = 'IFCBEAM'; name = '胴差'; kept = $true }
+        @{ type = 'IFCBEAM'; name = '大引'; kept = $true }
+        @{ type = 'IFCCOVERING'; name = '屋根'; kept = $true }
+        @{ type = 'IFCCOVERING'; name = '天井'; kept = $false }
+        @{ type = 'IFCSLAB'; name = '野地板'; kept = $false }
+        @{ type = 'IFCMEMBER'; name = '頭つなぎ'; kept = $false }
+    ) {
+        $f = Join-Path $TestDrive 'part.ifc'
+        $d = Join-Path $TestDrive 'part'
+        $null = New-Item -ItemType Directory -Path $d -Force
+        $last = if ($type -in 'IFCSLAB', 'IFCCOVERING') { ',$' } else { '' }
+        [System.IO.File]::WriteAllText($f, "ISO-10303-21;`nHEADER;`nENDSEC;`nDATA;`n#1=$type('a',#2,'$name',`$,`$,#3,#4,`$$last);")
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $after = & $script:Module { param($p) Read-HkzStepFile $p } $r.Path
+        $after['#1'].Type | Should -Be $(if ($kept) { $type } else { 'IFCBUILDINGELEMENTPROXY' })
+        $r.Unnamed | Should -Be 0
+        $r.Dropped.Count | Should -Be 0
+    }
+
+    It 'expects one row for the beams of one name in a storey' {
+        $f = Join-Path $TestDrive 'same.ifc'
+        $d = Join-Path $TestDrive 'same'
+        $null = New-Item -ItemType Directory -Path $d
+        [System.IO.File]::WriteAllText($f, "ISO-10303-21;`nHEADER;`nENDSEC;`nDATA;`n#1=IFCBEAM('a',#2,'B1',`$,`$,#3,#4,`$);`n#5=IFCBEAM('b',#2,'B1',`$,`$,#3,#4,`$);")
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Unnamed | Should -Be 2
+        $r.Rows | Should -Be 1
+    }
+
+    It 'keeps the bytes of a file with a byte order mark' {
+        $f = Join-Path $TestDrive 'bom.ifc'
+        $d = Join-Path $TestDrive 'bom'
+        $null = New-Item -ItemType Directory -Path $d
+        $name = [string][char]0x571F + [char]0x53F0   # 土台
+        [System.IO.File]::WriteAllText($f, "ISO-10303-21;`nHEADER;`nENDSEC;`nDATA;`n#1=IFCBEAM('a',#2,'$name',`$,`$,#3,#4,`$);", (New-Object System.Text.UTF8Encoding $true))
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Unnamed | Should -Be 0
+        [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($r.Path)) | Should -BeExactly ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($f)))
+    }
+
+    It 'rejects a schema other than IFC2X3' {
+        $f = Join-Path $TestDrive 'ifc4.ifc'
+        [System.IO.File]::WriteAllText($f, "ISO-10303-21;`nHEADER;`nFILE_SCHEMA(('IFC4'));`nENDSEC;`nDATA;`n#1=IFCBEAM('a',#2,'B1',`$,`$,#3,#4,`$,.BEAM.);")
+        { & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $TestDrive } | Should -Throw '*IFC2X3*'
+    }
+
+    It 'keeps names with quotes, brackets and bytes that are not ASCII' {
+        $enc = [System.Text.Encoding]::GetEncoding(28591)
+        $f = Join-Path $TestDrive 'src.ifc'
+        $d = Join-Path $TestDrive 'copy'
+        $null = New-Item -ItemType Directory -Path $d
+        $name = "a''b);,(" + [char]0x8F + [char]0xB0
+        $head = "ISO-10303-21;`nHEADER;`nENDSEC;`nDATA;`n"
+        [System.IO.File]::WriteAllText($f, $head + "#1=IFCSLAB('g',#2,'$name',`$,`$,#3,#4,`$,.FLOOR.);`n#5=IFCBEAM('h',#2,'x',`$,`$,#3,#4,`$);", $enc)
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Beams | Should -Be 1
+        [System.IO.File]::ReadAllText($r.Path, $enc) | Should -BeExactly ($head + "#1=IFCBUILDINGELEMENTPROXY('g',#2,'$name',`$,`$,#3,#4,`$,`$);`n#5=IFCBEAM('h',#2,'x',`$,`$,#3,#4,`$);")
+    }
+}
+
 Describe 'window lookup' {
     It 'finds no window of a process that is not HomesKZ2' {
         @(& $script:Module { Get-HkzTopWindow -ProcessId $PID }).Count | Should -Be 0
@@ -1004,6 +1163,49 @@ Describe 'drawings (#24)' {
     }
 }
 
+Describe 'Add-HkzBeam and Remove-HkzBeam (#79)' {
+    It 'rejects the points <x1>,<y1> - <x2>,<y2>' -ForEach @(
+        @{ x1 = 41.25; y1 = 28; x2 = 43; y2 = 28 }
+        @{ x1 = 41; y1 = 28; x2 = 41; y2 = 28 }
+    ) {
+        { Add-HkzBeam -Plan 2階床 -FromX $x1 -FromY $y1 -ToX $x2 -ToY $y2 -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'takes half grid points, then looks for HomesKZ2' {
+        { Add-HkzBeam -Plan 2階床 -FromX 41.5 -FromY 28 -ToX 41.5 -ToY 30.5 -ProcessId 1 } | Should -Throw '*no main window*'
+        { Remove-HkzBeam -Plan 3階小屋 -GridX 41.5 -GridY 28 -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'looks for the beam <x1>,<y1> - <x2>,<y2> at <at>' -ForEach @(
+        @{ x1 = 45; y1 = 36; x2 = 45; y2 = 37; at = @(45, 36.25) }
+        @{ x1 = 45; y1 = 36; x2 = 41; y2 = 36; at = @(44.75, 36) }
+        @{ x1 = 1; y1 = 1; x2 = 1.5; y2 = 1; at = @(1.25, 1) }
+    ) {
+        & $script:Module { param($a, $b, $c, $d) Get-HkzBeamCheckPoint $a $b $c $d } $x1 $y1 $x2 $y2 | Should -Be $at
+    }
+}
+
+Describe 'the image of a table without its last column' {
+    It 'counts the pixels left of the column only' {
+        $a = New-Object byte[] 32   # 4 x 2 pixels
+        $b = New-Object byte[] 32
+        $b[4] = 1; $b[12] = 1; $b[16] = 1   # (1, 0), (3, 0), (0, 1)
+        [HomesKZ.Native]::ImageDiffLeft($a, $b, 4, 3) | Should -Be 2
+        [HomesKZ.Native]::ImageDiffLeft($a, $null, 4, 3) | Should -Be -1
+    }
+}
+
+Describe 'the check point of a slanted beam' {
+    It 'is away from the grid lines on <x1>,<y1> - <x2>,<y2>' -ForEach @(
+        @{ x1 = 44; y1 = 36; x2 = 45; y2 = 37 }
+        @{ x1 = 41; y1 = 28; x2 = 45; y2 = 28.5 }
+        @{ x1 = 45; y1 = 37; x2 = 44.5; y2 = 34 }
+    ) {
+        $at = & $script:Module { param($a, $b, $c, $d) Get-HkzBeamCheckPoint $a $b $c $d } $x1 $y1 $x2 $y2
+        foreach ($v in $at) { [Math]::Abs($v * 2 - [Math]::Round($v * 2)) / 2 | Should -BeGreaterThan 0.205 }   # 7 px at 1/100
+    }
+}
+
 Describe 'Get-HkzIfcBeam' {
     BeforeAll { $script:Beams = @(Get-HkzIfcBeam (Join-Path $PSScriptRoot 'fixtures\beams.ifc')) }
 
@@ -1045,6 +1247,14 @@ Describe 'Get-HkzIfcBeam' {
         $m = @(Get-HkzIfcBeam $f)
         $m.Count | Should -Be 2
         $m[0].Length | Should -Be ($script:Beams[0].Length * 1000)
+    }
+
+    It 'reads the beams of scripts/New-HkzTestIfc.ps1 (a section along the beam)' {
+        $b = @(Get-HkzIfcBeam (Join-Path $PSScriptRoot 'fixtures\many3.ifc'))
+        $b.Count | Should -Be 27
+        @($b | ForEach-Object Width | Sort-Object -Unique) | Should -Be 120
+        @($b | ForEach-Object Depth | Sort-Object -Unique) | Should -Be 240
+        @($b | ForEach-Object Top | Sort-Object -Unique) | Should -Be @(3200, 5950, 8700)
     }
 
     It 'rejects a file that is not IFC' {
