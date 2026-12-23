@@ -5426,7 +5426,10 @@ function Export-HkzIfc {
             if ($msg.Count -eq 0) { continue }
             $text = $msg[0].Text
             Close-HkzMessage $msg[0]
-            if (-not $text.StartsWith('IFCファイルの出力が完了しました。', [StringComparison]::Ordinal)) { throw (New-HkzError "HomesKZ2 says: $text") }
+            # Seen when an IFC with beams was read in the same run after a 伏図 of other data
+            # was shown (docs/survey-results.md 53).
+            $hint = if ($text.StartsWith('IFCファイルの出力に失敗しました。', [StringComparison]::Ordinal)) { ' (if this data was read from an IFC after a 伏図 of other data was shown: close HomesKZ2, open it again and read the IFC first)' } else { '' }
+            if (-not $text.StartsWith('IFCファイルの出力が完了しました。', [StringComparison]::Ordinal)) { throw (New-HkzError "HomesKZ2 says: $text$hint") }
             if (-not (Test-HkzMessagePath $text $Path)) { throw (New-HkzError "HomesKZ2 wrote another file: $text") }
             break
         }
@@ -7675,8 +7678,8 @@ middle of a long beam).
 
 .PARAMETER Plan
 The framing plan: 2階小屋 or 2階床 (1 or 2 storeys); 3階小屋, 3階床 or 2階床 (3 storeys).
-Seen working on Ver.5.20: 2階床 of 2 storeys and 3階床 of 3 storeys; the others are not
-verified (docs/roadmap.md).
+Seen working on Ver.5.20: 2階床 of 2 storeys and all three of 3 storeys; the others are
+not verified (docs/roadmap.md).
 
 .PARAMETER GridX
 The place across, as a grid number (Get-HkzGridLine): the crossing of the

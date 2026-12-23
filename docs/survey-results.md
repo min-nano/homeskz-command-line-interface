@@ -2377,3 +2377,8 @@ bea57f2 の `Import-HkzIfc -Beams` を、`-Beams` なしの読込と、`Export-H
 - 1.25 倍に見えるときの値（100 % → 125 %）: ボタン 110×49 → 138×61、110×61 → 138×76、150×47 → 188×59、57×56 → 71×70。パネル 130×522 → 163×653、170×523 → 213×654。位置も 1.25 倍（22,472 → 28,590。丸めで 1 px 前後ずれる）。メニューの画面の窓は 1172×738 → 1378×854
 - `Import-HkzIfc` は、box.ifc（34 秒）も many3.ifc の `-Beams`（185 秒、梁 27 本）も成功した。表の行の間隔は 25 px（扱いが変わった後）・20 px（固定したとき）で、どちらも行を読めた。many3.ifc の梁の入った階は数えていない
 - UI Automation を使う前に `SetProcessDpiAwareness(0)` を呼ぶと扱いが固定され、上のコマンドが全て通った。図の操作も、100 % 以外を断る検査を外した写しで `Get-HkzBeam`・`Switch-HkzBeamJoint`・`Undo-HkzEdit`・`Set-HkzBrace` が通り、勝ち負けの切り替えで変わる画素の数は 100 % と同じだった
+- 固定した版（b0e780b）: 125 % の新しい PowerShell で、`Open-HkzProject`・`Get-HkzBeam`・`Get-HkzGridLine`・`Set-HkzClearHeight`・`Invoke-HkzCalc 壁量計算`・`Set-HkzBeamMinDepth`・`Invoke-HkzBeamCalc`・`Set-HkzRoofSetting`・`Switch-HkzBeamJoint`・`Undo-HkzEdit`・`Export-HkzReport 壁量計算`・`Import-HkzIfc`（many3.ifc、`-Beams`）が続けて通った。UI Automation を先に使った PowerShell では、読み込みで警告が出て、伏図を開いた状態の図の操作は `NotSupportedException`、メニューの画面からは「expected 1 button of width 110, found 0」になる。100 % でも、`Get-HkzBeam`・`Switch-HkzBeamJoint`・`Undo-HkzEdit`・`Set-HkzBeamMinDepth` が通る
+
+`Switch-HkzBeamJoint`（3 階建てのサンプル）: 3階小屋 (33,36)・2階床 (34,33.5) も合格。`Undo-HkzEdit` で戻る。
+
+「IFCファイルの出力に失敗しました。エラー詳細：オブジェクト参照がオブジェクト インスタンスに設定されていません。」の条件: サンプルの物件の伏図を開き（`Get-HkzBeam` だけでよい）、HomesKZ2 を閉じずに 3 階建ての IFC を `-Beams` で読んで `Export-HkzIfc` すると、4 回とも失敗した（many3.ifc 1 回、別の自作の IFC 3 回。100 %・125 % とも）。その後は、やり直しても、読み込んだ物件の伏図を開いてからでも失敗する。伏図を開かずに読めば成功する。梁の無い box.ifc は、失敗した後の同じ HomesKZ2 でも出力できた。HomesKZ2 に前の物件の伏図の情報が残るためと思われる
