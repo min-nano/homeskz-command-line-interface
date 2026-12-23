@@ -27,16 +27,15 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
       then the inputs of 許容応力度計算: Set-HkzLoadSetting, Set-HkzExternalForce,
       Set-HkzExternalForce -TerrainCategory, Set-HkzSiteCondition, Set-HkzRoofSetting (with the
       pitch), Invoke-HkzAutoInput 屋根, Invoke-HkzAutoInput 構造区画 and 基礎伏図, Set-HkzFoundationSpec
-      (with qa and the slab, then the sizes),
-      Invoke-HkzAutoInput 梁伏図; Invoke-HkzAllowableStressCalc must report the input errors left
+      (with qa and the slab, then the sizes); Invoke-HkzAllowableStressCalc must report the input errors left
    8. Import-HkzIfc box2.ifc -Storeys 2, box3.ifc -Storeys 3, many3.ifc -Storeys 3
       (its entity table scrolls), each discarding the data before
    9. Close-HkzProject -DiscardChanges
   10. With -Project3 (a copy of a 3-storey project): Open-HkzProject; the
       calculations of 建築基準法 and 住宅性能表示 and 確認申請 must be refused (HomesKZ2 has
       none for 3 storeys); 許容応力度計算 and its report, Export-HkzIfc and Get-HkzIfcBeam,
-      Set-HkzClearHeight -Storey3; then box3.ifc without -Storeys, with
-      Set-HkzLoadSetting and Invoke-HkzAutoInput 梁伏図 of 2階床, 3階床 and 3階小屋;
+      Set-HkzClearHeight -Storey3; then many3.ifc with -Beams and
+      without -Storeys, Set-HkzLoadSetting, and its beams at every level in the IFC exported;
       Close-HkzProject -DiscardChanges
 
 HomesKZ2 must not be running when it starts. Prints one line per step and
@@ -226,7 +225,6 @@ if ($opened) {
         $null = Invoke-Step 'Set-HkzFoundationSpec' { Set-HkzFoundationSpec -ShearRebarTie フックあり -BearingCapacity 50 -SlabRebarShort D16 -SlabRebarShortPitch 200 -SlabRebarLong D13 -SlabRebarLongPitch 150 }
         # The sizes (#71): the cautions of 基礎梁の地上高さ and the covers, and the slab of input error 127 (survey 38).
         $null = Invoke-Step 'Set-HkzFoundationSpec sizes' { Set-HkzFoundationSpec -AboveGroundHeight 400 -SlabThickness 250 -SlabAboveGround 50 -EmbedmentDepth 300 -CoverAboveGround 50 -CoverInGround 70 }
-        $null = Invoke-Step 'Invoke-HkzAutoInput 梁伏図' { Invoke-HkzAutoInput 梁伏図 }
         # Input errors are left (耐力壁 and others, docs/survey-results.md 13): the command must say so.
         $null = Invoke-Step 'Invoke-HkzAllowableStressCalc reports input errors' {
             try { $null = Invoke-HkzAllowableStressCalc; throw 'calculated although input errors were expected' }
@@ -273,17 +271,16 @@ if ($Project3 -and -not (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinu
             ($tops | ForEach-Object { "$($_.Name): $($_.Count)" }) -join ', '
         }
         $null = Invoke-Step '3 storeys: Set-HkzClearHeight -Storey3' { Set-HkzClearHeight -Storey3 2700 }
-        $box3 = Invoke-Step '3 storeys: Import-HkzIfc without -Storeys' {
-            $r = Import-HkzIfc -Path (Join-Path $root 'HomesKZ\tests\fixtures\box3.ifc') -DiscardChanges
+        $many3 = Invoke-Step '3 storeys: Import-HkzIfc -Beams without -Storeys' {
+            $r = Import-HkzIfc -Path (Join-Path $root 'HomesKZ\tests\fixtures\many3.ifc') -Beams -DiscardChanges -TimeoutSeconds 600
             if ($r.Storeys -ne 3) { throw "read as $($r.Storeys) storeys" }
             $r
         }
-        if ($box3) {
+        if ($many3) {
             $null = Invoke-Step '3 storeys: Set-HkzLoadSetting' { Set-HkzLoadSetting -DeadLoadPattern @{ '屋根' = '屋根（瓦）' } }
             $null = Invoke-Step '3 storeys: Invoke-HkzAutoInput 構造区画' { Invoke-HkzAutoInput 構造区画 }
-            foreach ($plan in '2階床', '3階床', '3階小屋') { $null = Invoke-Step "3 storeys: Invoke-HkzAutoInput 梁伏図 $plan" { Invoke-HkzAutoInput 梁伏図 -Plan $plan } }
-            $null = Invoke-Step '3 storeys: the beams of every plan' {
-                $ifc = Join-Path $OutDir 's3-box.ifc'
+            $null = Invoke-Step '3 storeys: the beams of every level' {
+                $ifc = Join-Path $OutDir 's3-many.ifc'
                 $null = Export-HkzIfc -Path $ifc -AllowUncalculated -Force
                 $tops = @(Get-HkzIfcBeam -Path $ifc | Group-Object Top | Sort-Object { [double]$_.Name })
                 $text = ($tops | ForEach-Object { "$($_.Name): $($_.Count)" }) -join ', '

@@ -3851,7 +3851,8 @@ foundation plan (and the slab of a べた基礎): ［実行］ of 「アンカ�
 (「伏図配置チェック結果－基礎伏図」). It needs the structural sections: without
 them HomesKZ2 says so, and the command throws.
 
-梁伏図: shows the framing plan -Plan of 許容応力度計算 (2階床伏図 by default) and
+梁伏図 (how the beams are laid out is a design decision that ［全自動］ does not
+make: Add-HkzBeam and Import-HkzIfc -Beams enter given beams): shows the framing plan -Plan of 許容応力度計算 (2階床伏図 by default) and
 presses ［全自動］, which makes the beams and girders (梁・桁) of that plan (a
 3-storey building: run it for 2階床, 3階床 and 3階小屋): OK of 「全自動入力」 (the
 conditions as they are), OK to each 「「…伏図」を自動入力しました。」 (one for each
