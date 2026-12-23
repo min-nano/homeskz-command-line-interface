@@ -19,7 +19,7 @@
 set -euo pipefail
 
 URL=https://github.com/anthropics/claude-plugins-official.git
-COMMIT=f8c5e7a1dcb71b10cb74586224b5401f3de5db28
+COMMIT=c9308d8f85c0dd11919e9c9620743e5246980241
 PLUGIN_PATH=plugins/code-review
 REQUIRED=(.claude-plugin/plugin.json commands/code-review.md)
 
