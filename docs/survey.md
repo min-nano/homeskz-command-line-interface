@@ -439,7 +439,7 @@ IFC から:
 
 ### 53. 実機で未確認のまま残っている項目のまとめ（#3・#6・#12・#26・#66）
 
-- [ ] #3: プラン 4・5 を作って `Import-HkzIfc -IntoCurrentPlan`。ほかのプランが変わらないか
+- [x] #3: プラン 4・5 を作って `Import-HkzIfc -IntoCurrentPlan`。ほかのプランが変わらないか
 - [ ] #26: 平屋（910 mm のモジュール）の［2階床］（1 階の小屋）で `Get-HkzBeam`・`Set-HkzBeamLevel`・`Add-HkzBeam`・`Remove-HkzBeam`
 - [ ] #66: `Add-HkzAdditionalLoad` の線荷重・点荷重が、計算の結果（地震力・梁の荷重）に入っているか
 - [ ] #12: 答え方を知らないメッセージが出たとき、閉じて例外になるか

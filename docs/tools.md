@@ -36,7 +36,7 @@
 | `Add-HkzDimensionPoint` | `-Storey`、`-GridX`・`-GridY`: 寸法線の端点・分割点、`-Distance`: mm、`-Direction`: `上`・`下`（「上に」「下に」）など、`-ProcessId`、`-TimeoutSeconds` | 指定の値 |
 | `Add-HkzHorizontalBrace` | `-Storey`、`-Point`: 火打構面の角の点（x1, y1, x2, y2, …。3 点以上、順に。#68）、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`Point`・`Added` |
 | `Add-HkzAdditionalLoad` | `-Storey`: 1〜3、`-Kind`: `Line`（線荷重 N/m）・`Point`（点荷重 N）、`-Load`: 追加荷重（0 以外、±10,000,000 まで、小数 3 桁まで）、`-Member`: 荷重を受ける部材 1〜3（①〜③）、`-SeismicLayer`: 地震力に算入する層 `A`・`B`・`C`（Ａ〜Ｃ）、`-Point`: x1, y1, x2, y2（線）・x, y（点）、`-ProcessId`、`-TimeoutSeconds`。塔屋の重さなど（#66） | 指定の値と `MemberText`・`SeismicLayerText`（選んだラジオの文。階によって指す部材・層が変わる）・`Added` |
-| `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`・`屋根`（#67）、`-Plan`: `梁伏図` の伏図 `2階床`（既定）・`3階床`・`3階小屋`（伏図ごとに 1 回。3 階建てでは 3 つとも、2 階建てでは 2階床 と 3階床（2 階の小屋）が要る。#65）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
+| `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`・`屋根`（#67）、`-Plan`: `梁伏図` の伏図 `2階床`（既定）・`3階床`・`3階小屋`（伏図ごとに 1 回。3 階建てでは 3 つとも、2 階建てでは 2階床 と 3階床（2 階の小屋）が要る。#65）、`-Replace`（`基礎伏図` だけ。既にある伏図を消して入れ直す。IFC から読んだデータには伏図があることがあり、付けないと例外）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
 | `Set-HkzBeamMinDepth` | `-MinDepth`: 部位と、梁せいの最低値（mm の数値か `'無し'`）。`@{ '軒桁' = 120; '胴差' = 120 }`、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `MinDepth` |
 | `Invoke-HkzBeamCalc` | `-ResetManualDepth`（手入力の梁せいをリセット。省略すると残す）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Total`・`NG`・`OverRatio`（検定結果一覧の件数。一覧が無いデータでは空）・`ManualDepth`・`Title` |
 | `Export-HkzBeamReport` | `-Path`: .pdf の絶対パス、`-Report`: `計算書`（既定）・`計算結果一覧表`、`-All`（計算書を「すべて印刷」で）、`-Force`（計算書では前回の分割の `<名前>_N.pdf` も消す）、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length`・`Paths`（書かれた全てのファイル。計算書が分割されたときは `<名前>_2.pdf` などが続く） |
@@ -70,7 +70,7 @@ Close-HkzProject -DiscardChanges                    # 保存せずに HomesKZ2 �
 
 HomesKZ2 は、建築基準法・住宅性能表示の計算と「確認申請」の画面を 2 階建て以下に限っています。3 階建てでは `Invoke-HkzCalc`・`Export-HkzReport`・`Export-HkzPermitReport`・`Get-HkzColumn`・`Set-HkzColumnBuckling` は、「…3階建て建物では、[許容応力度計算]オプションの計算書を確認申請時に添付ください。」の例外になります。計算と帳票は `Invoke-HkzAllowableStressCalc`・`Export-HkzAllowableStressReport` を使います（調査 44）。
 
-IFC から読み込んだデータでは、軒桁と胴差の梁せいの最低値が未設定です。`Set-HkzBeamMinDepth -MinDepth @{ '軒桁' = 120; '胴差' = 120 }` のように入れてから計算します（#69）。［梁せい計算］→［樹種・断面寸法（全体）］の部位のパネルをダブルクリックして「部位設定」を開き、「せい（自動算定の最低値）」を選びます。使えるのは、垂木・根太を除く 11 の部位です。樹種・材料・幅は変えません。計算済みのデータでは結果がリセットされます（調査 52）。
+IFC から読み込んだデータでは、軒桁と胴差の梁せいの最低値が未設定です。`Set-HkzBeamMinDepth -MinDepth @{ '軒桁' = 120; '胴差' = 120 }` のように入れてから計算します（#69）。［梁せい計算］→［樹種・断面寸法（全体）］の部位のパネルをダブルクリックして「部位設定」を開き、「せい（自動算定の最低値）」を選びます。使えるのは、垂木・根太を除く 11 の部位です。隅木・谷木、土台、大引には `無し` がありません。樹種・材料・幅は変えません。計算済みのデータでは結果がリセットされます（調査 52）。
 
 梁せい計算（`Invoke-HkzBeamCalc`・`Export-HkzBeamReport`）は、3 階建てでは許容応力度計算の側の 2階床伏図の［梁せい計算］で行います（#82。調査 52）。この窓には［検定結果一覧］が無いので `Total`・`NG`・`OverRatio` は空です。帳票は、許容応力度計算が済んでいないと「先に許容応力度計算を実行してください。…」の例外になります。`Invoke-HkzBeamCalc` → `Invoke-HkzAllowableStressCalc` → `Export-HkzBeamReport` の順に行います。許容応力度計算が済んだ後の `Invoke-HkzBeamCalc` は「許容応力度計算済みです。…」の例外になります（図を編集すると結果がリセットされ、また計算できる）。3 階建ての計算書は 10 分ほどかかることがあります（梁 68 本で 9 分 40 秒）。
 

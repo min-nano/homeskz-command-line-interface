@@ -295,6 +295,7 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzClearHeight'; params = @{ Storey3 = 2700 } }
         @{ name = 'Add-HkzAdditionalLoad'; params = @{ Storey = 3; Kind = 'Point'; Load = 3000; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '構造区画' } }
+        @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '基礎伏図'; Replace = $true } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図' } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図'; Plan = '3階床' } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図'; Plan = '3階小屋' } }

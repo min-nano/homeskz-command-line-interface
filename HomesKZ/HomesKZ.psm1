@@ -4072,6 +4072,10 @@ coefficients of the roof (屋根面ピーク風力係数) are set: run Set-HkzRo
 .PARAMETER Plan
 The framing plan of 梁伏図: 2階床 (the default), 3階床 or 3階小屋.
 
+.PARAMETER Replace
+基礎伏図 only: erase the plan that is there already (data read from an IFC can have
+one). Without it, an error is thrown when there is one, and nothing is changed.
+
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
 
@@ -4087,12 +4091,14 @@ function Invoke-HkzAutoInput {
         [string]$Target,
         [ValidateSet('2階床', '3階床', '3階小屋')]
         [string]$Plan = '2階床',
+        [switch]$Replace,
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
         [int]$TimeoutSeconds = 300
     )
     $ErrorActionPreference = 'Stop'
     if ($PSBoundParameters.ContainsKey('Plan') -and $Target -ne '梁伏図') { throw (New-Object System.ArgumentException '-Plan is for 梁伏図 only.') }
+    if ($Replace -and $Target -ne '基礎伏図') { throw (New-Object System.ArgumentException '-Replace is for 基礎伏図 only.') }
     $lock = Enter-HkzLock
     try {
         if ($Target -eq '屋根') { return (Invoke-HkzRoofAutoInput $ProcessId $TimeoutSeconds) }
@@ -4128,6 +4134,7 @@ function Invoke-HkzAutoInput {
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
         $i = 0
         $seen = 0   # times the step $i (with Repeat) came
+        $asked = $false   # answered the question of 基礎伏図 that has a plan already
         while ($i -lt $steps.Count) {
             $step = $steps[$i]
             if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "［全自動］ of $Target did not finish within $TimeoutSeconds s (waiting for '$($step['Message'])$($step['Window'])')") }
@@ -4138,6 +4145,15 @@ function Invoke-HkzAutoInput {
                     $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $msg[0].Hwnd; Title = $msg[0].Title }) $step.Press
                     if ($step.ContainsKey('Repeat')) { $seen++ } else { $i++ }
                     continue
+                }
+                if ($Target -eq '基礎伏図' -and $i -eq 0 -and (Test-HkzTextHas $msg[0].Text '入力されている伏図を消去して、伏図を自動入力します。')) {
+                    if ($Replace) {
+                        # Once: the window is still listed while it closes.
+                        if (-not $asked) { $asked = $true; $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $msg[0].Hwnd; Title = $msg[0].Title }) 'はい(&Y)' }
+                        continue
+                    }
+                    Close-HkzMessage $msg[0]
+                    throw (New-HkzError "HomesKZ2 asks: $($msg[0].Text) 基礎伏図 has a plan already (as after reading an IFC): nothing was changed. Give -Replace to erase it.")
                 }
                 # One more of the repeated messages of the step before.
                 $prev = if ($i -gt 0) { $steps[$i - 1] } else { @{} }
@@ -4591,7 +4607,10 @@ function Open-HkzBeamSizeDialog($Calc, [int]$TimeoutSeconds) {
     $unset = @{ '梁せい最低値が未設定です' = 'OK' }
     $null = Close-HkzNotice $Calc.ProcessId $unset 1000
     $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $Calc '樹種・断面寸法（全体）' }).Hwnd
-    return (Wait-HkzWindow -Title '樹種・断面寸法（全体）' -ProcessId $Calc.ProcessId -TimeoutSeconds $TimeoutSeconds -Answer $unset)
+    $dialog = Wait-HkzWindow -Title '樹種・断面寸法（全体）' -ProcessId $Calc.ProcessId -TimeoutSeconds $TimeoutSeconds -Answer $unset
+    # The notice comes over the window once it is open (Ver.5.20).
+    $null = Close-HkzNotice $Calc.ProcessId $unset 1500
+    return $dialog
 }
 
 # Opens 「部位設定」 of a part in 「樹種・断面寸法（全体）」 (a double click on its panel),
@@ -4613,16 +4632,17 @@ function Invoke-HkzBeamPartDialog($Dialog, [string]$Part, [string]$Want, [int]$T
         $combo = Find-HkzRetry {
             $kids = @(Get-HkzChild $set.Hwnd)
             if (@($kids | Where-Object { (Test-HkzLabel $_) -and ($_.Text -replace '\s', '') -ceq $Part }).Count -eq 0) { throw (New-HkzError "'部位設定' is not of '$Part'") }
-            $c = @($kids | Where-Object {
-                    $_.Visible -and $_.Class -like '*COMBOBOX*' -and
-                    @(@([HomesKZ.Native]::ComboItems($_.Hwnd)) | Where-Object { @('無し', '300mm') -ccontains $_ }).Count -eq 2
-                })
-            if ($c.Count -ne 1) { throw (New-HkzError "expected 1 list 「せい（自動算定の最低値）」 in '部位設定' of '$Part', found $($c.Count)") }
-            $c[0].Hwnd
+            # The first row has two lists: the width, and the least depth on its right.
+            $c = @($kids | Where-Object { $_.Visible -and $_.Class -like '*COMBOBOX*' })
+            $top = ($c | ForEach-Object { $_.Rect[1] } | Measure-Object -Minimum).Minimum
+            $c = @($c | Where-Object { $_.Rect[1] - $top -le 10 } | Sort-Object { $_.Rect[0] })
+            if ($c.Count -ne 2) { throw (New-HkzError "expected 2 lists in the first row of '部位設定' of '$Part', found $($c.Count)") }
+            if (@(@([HomesKZ.Native]::ComboItems($c[1].Hwnd)) | Where-Object { @('300mm', '90mm') -ccontains $_.Trim() }).Count -ne 2) { throw (New-HkzError "the second list of '部位設定' of '$Part' is not one of depths") }
+            $c[1].Hwnd
         }
         if ($Want) { Set-HkzComboItem $combo $Want "the minimum depth of $Part" }
         $i = [HomesKZ.Native]::ComboCur($combo)
-        $shown = if ($i -ge 0) { @([HomesKZ.Native]::ComboItems($combo))[$i] } else { '' }
+        $shown = if ($i -ge 0) { @([HomesKZ.Native]::ComboItems($combo))[$i].Trim() } else { '' }   # 「 90mm」 in some lists
         if ($Want) {
             $null = Invoke-HkzButton $set 'OK'
             $until = [DateTime]::UtcNow.AddSeconds(10)
@@ -4655,7 +4675,8 @@ The windows are opened again to check what was kept.
 .PARAMETER MinDepth
 The part and its least depth in mm (as the lists of HomesKZ2 have it: 90 to 300),
 or '無し' (none): @{ '軒桁' = 120; '胴差' = 120 }. The parts: 母屋・棟木, 隅木・谷木,
-登り梁, 軒桁, 小屋梁, 胴差, 床大梁, 床小梁, 甲乙梁, 土台, 大引.
+登り梁, 軒桁, 小屋梁, 胴差, 床大梁, 床小梁, 甲乙梁, 土台, 大引. 隅木・谷木, 土台 and
+大引 have no '無し' (an ArgumentException is thrown, and nothing is changed).
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
