@@ -25,6 +25,7 @@
 | `Remove-HkzBeam` | `-Plan`（`Add-HkzBeam` と同じ）、`-GridX`・`-GridY`: 梁の上の、端と他の梁から離れた点、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `Plan`・`GridX`・`GridY`・`Part`・`Width`（消した梁） |
 | `Get-HkzIfcBeam` | `-Path`: `Export-HkzIfc` で出した .ifc（HomesKZ2 は使わない） | 梁ごとに `Name`（例 `木梁:軒桁:1_1_0`）・`Part`（部位）・`Id`・`StartX`・`StartY`・`EndX`・`EndY`（中心線の両端のグリッド番号）・`Length`・`Width`・`Depth`・`Top`・`Bottom`（mm。IFC の原点からの高さ） |
 | `Set-HkzBeamLevel` | `-Plan`、`-GridX`・`-GridY`、`-Offset`: 基準高さからの mm（負は下、正は上、0 で基準高さ）、`-ProcessId`、`-TimeoutSeconds` | `Plan`・`GridX`・`GridY`・`Part`・`Offset` |
+| `Switch-HkzBeamJoint` | `-Plan`: `2階小屋`・`2階床`（平屋・2 階建て）、`3階小屋`・`3階床`・`2階床`（3 階建て）、`-GridX`・`-GridY`: 梁の交点か、梁の端の近く（グリッド番号）、`-ProcessId`、`-TimeoutSeconds` | `Plan`・`GridX`・`GridY` |
 | `Get-HkzColumn` | `-Storey`: 1〜3、`-GridX`・`-GridY`: 柱の中心（グリッド番号）、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `Storey`・`GridX`・`GridY`・`Width`・`Depth`（mm）・`Species`・`Material`・`Grade`・`AutoBuckling`（座屈長さの自動設定値 mm）・`ManualBuckling`（手入力値の欄）・`Buckling`（使う方）・`BucklingSource`（`自動設定値`・`手入力値`） |
 | `Set-HkzColumnBuckling` | `-Storey`、`-GridX`・`-GridY`、`-Length`: 座屈長さ mm（手入力値）または `-Auto`（自動設定値に戻す）、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Buckling`・`BucklingSource` |
 | `Add-HkzColumn` | `-Storey`、`-GridX`・`-GridY`: 柱を置く点（グリッド番号かその半分）、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`GridX`・`GridY`・`Added` |
@@ -66,7 +67,9 @@ Close-HkzProject -DiscardChanges                    # 保存せずに HomesKZ2 �
 
 ## 3 階建て
 
-HomesKZ2 は、建築基準法・住宅性能表示の計算と「確認申請」の画面を 2 階建て以下に限っています。3 階建てでは `Invoke-HkzCalc`・`Export-HkzReport`・`Export-HkzPermitReport`・`Invoke-HkzBeamCalc`・`Export-HkzBeamReport`・`Get-HkzColumn`・`Set-HkzColumnBuckling` は、「…3階建て建物では、[許容応力度計算]オプションの計算書を確認申請時に添付ください。」の例外になります。計算と帳票は `Invoke-HkzAllowableStressCalc`・`Export-HkzAllowableStressReport` を使います（調査 44）。
+HomesKZ2 は、建築基準法・住宅性能表示の計算と「確認申請」の画面を 2 階建て以下に限っています。3 階建てでは `Invoke-HkzCalc`・`Export-HkzReport`・`Export-HkzPermitReport`・`Get-HkzColumn`・`Set-HkzColumnBuckling` は、「…3階建て建物では、[許容応力度計算]オプションの計算書を確認申請時に添付ください。」の例外になります。計算と帳票は `Invoke-HkzAllowableStressCalc`・`Export-HkzAllowableStressReport` を使います（調査 44）。
+
+梁せい計算（`Invoke-HkzBeamCalc`・`Export-HkzBeamReport`）は、3 階建てでは許容応力度計算の側の 2階床伏図の［梁せい計算］で行います（#82。調査 52）。この窓には［検定結果一覧］が無いので `Total`・`NG`・`OverRatio` は空です。帳票は、許容応力度計算が済んでいないと「先に許容応力度計算を実行してください。…」の例外になります。`Invoke-HkzBeamCalc` → `Invoke-HkzAllowableStressCalc` → `Export-HkzBeamReport` の順に行います。
 
 荷重外力（`Set-HkzLoadSetting`・`Set-HkzExternalForce`・`Add-HkzAdditionalLoad`）と［柱･水平面］（`Add-HkzHorizontalBrace`）に入るときの「○階に階段が入力されていません。入力が適切であるかご確認ください。」には、2 階建てでも、OK で答えて警告を出し、そのまま進みます。
 
@@ -325,6 +328,7 @@ CAD 入力の図は HomesKZ2 が独自に描画しており、部材を名前や
   - 同じ高さの梁に重なると「同じ高さの梁・桁同士が重なるような入力はできません。」の例外です。ほかの梁を横切ると、その位置で分かれて入ります（`Undo-HkzEdit` 1 回で全部消える）。端を受ける柱や梁が無くても、HomesKZ2 は何も言わずに入れます
 - `Remove-HkzBeam`: 梁があることを確かめ、［梁・桁］の行の［削除］→ 梁をクリック（確認なし）→［梁・桁］を押して窓を閉じ、削除を抜けます。横切って分かれた梁はクリックした側だけ、継手のある通しの梁は全長が消えます
 - `Set-HkzBeamLevel`: まず `Get-HkzBeam` と同じ手順で梁があることを確かめます。右のパネルで選ばれている「…伏図」（1階母屋伏図・2階床/1階小屋梁伏図）の下の［横架材　編集］を押し、窓「横架材　編集」で［配置高］を選び（開いた直後は［勝ち負け］が選ばれていて、そのままクリックすると勝ち負けが変わる）、「上に」・「下に」と mm を入れて梁をクリックし、リセットの知らせに OK、窓を `WM_CLOSE` で閉じて入力を抜けます。結果は読み戻せないので、戻すには `Undo-HkzEdit` を使います。
+- `Switch-HkzBeamJoint`（勝ち負け、#81）: 同じ［横架材　編集］の窓の［勝ち負け］で、指定した点を 1 回クリックします。交点では集まる端がまとめて変わり、1 回ごとに次の状態へ進みます（柱のある角: 両方負け → 横の梁が勝ち → 縦の梁が勝ち。柱の無いはね出しの角: 横が勝ち ⇔ 縦が勝ち。T 字: 通る → 全部負け → 枝が勝ち。十字: 縦が通る → 全部負け → 横が通る）。交点から離れた端の近く（端から 0.25〜1 グリッド）では、その端だけが勝ち⇔負けに変わります。図が変わらなければ `ArgumentException` です。今の勝ち負けは画面では読めません。梁せい計算の後の IFC を `Get-HkzIfcBeam` で読むと、勝ちの端は交点より相手の幅の半分だけ外へ、負けの端は内へずれています（調査 52）。
 - 梁を選べるのは、1/100 で梁の線から 7 px ほどまでです。梁の端や、ほかの梁と交わるところは避けます。
 
 - 右のパネルの部分は、梁の部分（［2階床］の「2階床/1階小屋梁伏図」、［2階小屋］の「2階小屋梁伏図」）を選びます（［1階床］には部分が無い）。母屋の部分の梁は梁せい計算の個別設定で読めず、その［横架材　編集］には［配置高］が無いため、母屋は扱いません。選んだ部分に属さない梁をクリックしても何も起きず、それを知る手段もありません（[調査の結果](survey-results.md) 21）。`Set-HkzBeamLevel` は先に `Get-HkzBeam` と同じ手順で梁があることを確かめるので、その場合は `ArgumentException` になります。

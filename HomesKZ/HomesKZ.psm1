@@ -1220,6 +1220,15 @@ function Test-HkzOn($Window, [string]$Name) {
 # that these have not (docs/survey-results.md 44).
 $script:BeamScreen = @{ Name = '伏図 梁せい算定'; Button = $null; Image = @(110, 49, 429, 365); Has = @('梁せい計算', '伏図・計算書'); HasNot = @('3階小屋') }
 
+# Shows a screen with ［梁せい計算］ and ［伏図・計算書 印刷］: 2階床伏図 of 伏図 梁せい算定,
+# or for a 3-storey building, which has none (「3階建て建物では…」), 2階床伏図 of
+# 許容応力度計算 (docs/survey-results.md 52). Returns the main window.
+function Enter-HkzBeamCalcScreen($Main, [int]$TimeoutSeconds) {
+    try { return Enter-HkzCalcScreen $Main $TimeoutSeconds $script:BeamScreen }
+    catch { if (-not (Test-HkzTextHas $_.Exception.Message $script:ThreeStoreyNotice)) { throw } }
+    return Enter-HkzCalcScreen (Get-HkzMainWindow $Main.ProcessId) $TimeoutSeconds $script:InputScreens['2階床伏図']
+}
+
 # The text of a window: its labels, joined, with white space (line feeds too) as one blank.
 function Get-HkzWindowText($Window) {
     return ((@(Get-HkzChild $Window.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ') -replace '\s+', ' ').Trim()
@@ -4138,6 +4147,10 @@ Then, if 「梁せい計算」 has ［検定結果一覧］ (data without rafter
 counts of 「検定結果一覧」: all the checks, those that are NG, and those over the
 ratio of its list (0.90 by default). Closes 「検定結果一覧」 and 「梁せい計算」.
 
+A 3-storey building has no 伏図 梁せい算定: the same window of 2階床伏図 of
+許容応力度計算 is used, which has no ［検定結果一覧］ (Total, NG and OverRatio are
+$null; the checks are those of Invoke-HkzAllowableStressCalc).
+
 HomesKZ2 resets the results of 基礎 and 許容応力度計算 when it runs 梁せい計算.
 A message instead of the end (such as 「軒桁・胴差の梁せい最低値が未設定です。」 or
 「算定対象となる梁がありませんでした。」) is closed and thrown.
@@ -4163,7 +4176,7 @@ function Invoke-HkzBeamCalc {
     $ErrorActionPreference = 'Stop'
     $lock = Enter-HkzLock
     try {
-        $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:BeamScreen
+        $main = Enter-HkzBeamCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
         $procId = $main.ProcessId
         $null = Invoke-HkzButton $main '梁せい計算'
         $calc = Wait-HkzExactWindow '梁せい計算' $procId $TimeoutSeconds
@@ -4209,7 +4222,11 @@ function Invoke-HkzBeamCalc {
 Writes a report of 梁せい計算 as PDF: the calculation sheets (梁せい計算書) or the conditions and result list (梁せい計算条件・計算結果一覧表).
 
 .DESCRIPTION
-Shows the screen 2階床伏図 of 伏図 梁せい算定 and presses ［伏図・計算書 印刷］.
+Shows the screen 2階床伏図 of 伏図 梁せい算定 (for a 3-storey building, of
+許容応力度計算) and presses ［伏図・計算書 印刷］. For a 3-storey building HomesKZ2
+writes the reports only after 許容応力度計算: run Invoke-HkzBeamCalc, then
+Invoke-HkzAllowableStressCalc, else it says 「先に許容応力度計算を実行してください。…」
+(thrown).
 
 計算書: ［梁せい計算書 一括印刷］, then in 「梁せい計算結果一括印刷」 the
 ［PDF出力］ of 「荷重負担図と計算表のみ印刷」 (load areas and tables only), or with
@@ -4281,10 +4298,11 @@ function Export-HkzBeamReport {
             $oldParts = @(Get-HkzSplitPdf $Path)
             foreach ($part in $oldParts) { $null = Test-HkzOutputPath $part '.pdf' $Force.IsPresent }
         }
-        $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:BeamScreen
+        $main = Enter-HkzBeamCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
         $procId = $main.ProcessId
         $null = Invoke-HkzPress (Get-HkzButtonLoose $main '伏図・計算書 印刷').Hwnd
         $menu = Wait-HkzWindow -Title '伏図・計算書' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        try {
         if ($Report -eq '計算書') {
             $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $menu '梁せい計算書一括印刷' }).Hwnd
             # 「…判定画面が未確認のため、計算書にはプログラム認定番号は表記されません。…」
@@ -4424,6 +4442,12 @@ function Export-HkzBeamReport {
                 if ([HomesKZ.Native]::IsWindow($preview.Hwnd)) { try { Close-HkzWindow $preview } catch { Write-Verbose "could not close the preview: $_" } }
             }
             [pscustomobject]@{ Path = $Path; Length = $length; Paths = @($Path) }
+        }
+        } finally {
+            # 「伏図・計算書 印刷」 closes when a report starts, but stays when HomesKZ2
+            # refuses it; HomesKZ2 crashes if the next one is opened over it
+            # (docs/survey-results.md 52).
+            if ([HomesKZ.Native]::IsWindow($menu.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($menu.Hwnd)) { try { Close-HkzWindow $menu } catch { Write-Warning "could not close '$($menu.Title)' (close it on the screen before the next command): $($_.Exception.Message)" } }
         }
     } finally { Exit-HkzLock $lock }
 }
@@ -7205,6 +7229,22 @@ function Get-HkzBeam {
     } finally { Exit-HkzLock $lock }
 }
 
+# The button ［横架材　編集］ of the part of the right panel chosen: the one below the
+# radio button 「…伏図」 that is on (MSAA), nearest to it (Enter-HkzFramingPlan chose
+# the part of the beams; ［1階床］ has no parts and one ［横架材　編集］).
+function Get-HkzBeamEditButton($Main) {
+    $kids = @(Get-HkzChild $Main.Hwnd)
+    $radios = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and [HomesKZ.Native]::AccRole($_.Hwnd) -eq 45 })
+    $parts = @($radios | Where-Object { $(($st = [HomesKZ.Native]::AccState($_.Hwnd)) -ge 0 -and ($st -band 0x10) -ne 0) })
+    $all = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -and ($_.Text -replace '\s', '') -ceq '横架材編集' } | Sort-Object { $_.Rect[1] })
+    if ($radios.Count -eq 0 -and $all.Count -eq 1) { return $all[0] }
+    if ($parts.Count -ne 1 -or $parts[0].Text -clike '*母屋*') { throw (New-HkzError "expected the part of the beams chosen in the right panel, found: $(@($parts | ForEach-Object Text) -join ', ')") }
+    $pr = $parts[0].Rect
+    $edits = @($all | Where-Object { $_.Rect[1] -gt $pr[1] })
+    if ($edits.Count -eq 0) { throw (New-HkzError "no ［横架材　編集］ below '$($parts[0].Text)'") }
+    return $edits[0]
+}
+
 <#
 .SYNOPSIS
 Moves the top of a beam (梁) of a framing plan (伏図) up or down from its base height (配置高).
@@ -7272,22 +7312,8 @@ function Set-HkzBeamLevel {
         $point = Get-HkzPlanPoint $view $GridX $GridY
         $b = Read-HkzBeamAt $main $view $point $TimeoutSeconds
         if (-not $b) { throw (New-Object System.ArgumentException "no beam at grid ($GridX, $GridY) of the plan $Plan") }
-        # ［横架材　編集］ of the part of the right panel chosen: the one below the
-        # radio button 「…伏図」 that is on (MSAA), nearest to it.
-        $kids = @(Get-HkzChild $main.Hwnd)
-        # (Enter-HkzFramingPlan chose the part of the beams; ［1階床］ has no parts
-        # and one ［横架材　編集］.)
-        $radios = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.EndsWith('伏図', [StringComparison]::Ordinal) -and [HomesKZ.Native]::AccRole($_.Hwnd) -eq 45 })
-        $parts = @($radios | Where-Object { $(($st = [HomesKZ.Native]::AccState($_.Hwnd)) -ge 0 -and ($st -band 0x10) -ne 0) })
-        $all = @($kids | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -and ($_.Text -replace '\s', '') -ceq '横架材編集' } | Sort-Object { $_.Rect[1] })
-        if ($radios.Count -eq 0 -and $all.Count -eq 1) { $edits = $all }
-        else {
-            if ($parts.Count -ne 1 -or $parts[0].Text -clike '*母屋*') { throw (New-HkzError "expected the part of the beams chosen in the right panel, found: $(@($parts | ForEach-Object Text) -join ', ')") }
-            $pr = $parts[0].Rect
-            $edits = @($all | Where-Object { $_.Rect[1] -gt $pr[1] })
-            if ($edits.Count -eq 0) { throw (New-HkzError "no ［横架材　編集］ below '$($parts[0].Text)'") }
-        }
-        $null = Invoke-HkzPress $edits[0].Hwnd
+        $edit = Get-HkzBeamEditButton $main
+        $null = Invoke-HkzPress $edit.Hwnd
         $title = '横架材　編集'
         $dialog = Wait-HkzExactWindow $title $procId $TimeoutSeconds
         try {
@@ -7311,6 +7337,101 @@ function Set-HkzBeamLevel {
         }
         Complete-HkzEdit $procId 500
         [pscustomobject]@{ Plan = $Plan; GridX = $GridX; GridY = $GridY; Part = $b.Part; Offset = $Offset }
+    } finally { Exit-HkzLock $lock }
+}
+
+<#
+.SYNOPSIS
+Changes once which beam goes through at a joint (勝ち負け) of a framing plan (伏図).
+
+.DESCRIPTION
+Shows the framing plan, scrolls the drawing to the place if needed, presses
+［横架材　編集］, chooses ［勝ち負け］ in its window, clicks the place once, closes the
+reset notices with OK, and closes the window, which ends the input.
+
+A click does one step, by where it is (Ver.5.20, docs/survey-results.md 52):
+
+- At the crossing of beams, the ends that meet there change together, one step
+  of a cycle for each run. A corner on a column: none goes through (両方負け),
+  the beam across, the beam down. A corner without a column (the end of a
+  cantilever): the beam across, the beam down. A T: the beam that passes, none (it is
+  split in two), the branch. A cross: the beam down, none, the beam across.
+- On a beam away from the crossing, near one end (0.25 to 1 grid from it): that
+  end only, 勝ち to 負け or back.
+
+HomesKZ2 shows the state only in the drawing: it is not returned. Export-HkzIfc
+(after 梁せい計算) and Get-HkzIfcBeam tell it: an end that goes through reaches
+beyond the crossing by half the width of the other beam, one that does not
+stops short of it by as much. Undo-HkzEdit undoes one run. The results of
+梁せい計算 and 許容応力度計算 are reset.
+
+Throws an ArgumentException if the drawing did not change (no beam there, or the
+middle of a long beam).
+
+.PARAMETER Plan
+The framing plan: 2階小屋 or 2階床 (1 or 2 storeys); 3階小屋, 3階床 or 2階床 (3 storeys).
+
+.PARAMETER GridX
+The place across, as a grid number (Get-HkzGridLine): the crossing of the
+beams, or a point on the beam near the end to change.
+
+.PARAMETER GridY
+The place down, as a grid number.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 60.
+#>
+function Switch-HkzBeamJoint {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('3階小屋', '3階床', '2階小屋', '2階床')]
+        [string]$Plan,
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $lock = Enter-HkzLock
+    try {
+        $main = Enter-HkzFramingPlan (Get-HkzMainWindow $ProcessId) $Plan $TimeoutSeconds
+        $procId = $main.ProcessId
+        Assert-HkzModule $main
+        $view = Show-HkzPlanPoint $main $GridX $GridY $TimeoutSeconds
+        $point = Get-HkzPlanPoint $view $GridX $GridY
+        $title = '横架材　編集'
+        Assert-HkzNotOpen $procId $title
+        $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzBeamEditButton (Get-HkzMainWindow $procId) }).Hwnd
+        $dialog = Wait-HkzExactWindow $title $procId $TimeoutSeconds
+        try {
+            Find-HkzRetry { Set-HkzRadio $dialog '勝ち負け' }
+            $null = Find-HkzRetry {
+                $status = @([HomesKZ.Native]::StatusTexts((Get-HkzMainWindow $procId).Hwnd, 3000)) -join ' '
+                if (-not $status.Contains('勝ち負け変更')) { throw (New-HkzError "［勝ち負け］ did not start (status bar: $status)") }
+            }
+            $now = Get-HkzPlanView (Get-HkzMainWindow $procId)
+            if ($now.Left -ne $view.Left -or $now.Top -ne $view.Top -or $now.Scale -ne $view.Scale) { throw (New-HkzError 'the drawing moved before the click (nothing changed): try again') }
+            # Both images with the pointer at the place: the beam under it is highlighted.
+            [HomesKZ.Native]::PostMove($view.Hwnd, $point[0], $point[1])
+            $before = Get-HkzPlanImage $view
+            Send-HkzPlanStep $view $point
+            [HomesKZ.Native]::PostMove($view.Hwnd, $point[0], $point[1])
+            $changed = Compare-HkzPlanImage $before (Get-HkzPlanImage $view)
+        } finally {
+            if ([HomesKZ.Native]::IsWindow($dialog.Hwnd)) { try { Close-HkzWindow $dialog } catch { Write-Warning "could not close '$title': a click on the drawing may change another joint: $($_.Exception.Message)" } }
+        }
+        Complete-HkzEdit $procId 500
+        Write-Verbose "pixels changed: $changed"
+        if ($changed -eq 0) { throw (New-Object System.ArgumentException "nothing changed at grid ($GridX, $GridY) of the plan ${Plan}: no joint or end of a beam there") }
+        [pscustomobject]@{ Plan = $Plan; GridX = $GridX; GridY = $GridY }
     } finally { Exit-HkzLock $lock }
 }
 
@@ -7837,5 +7958,5 @@ function Get-HkzIfcBeam {
     }
 }
 
-Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Add-HkzBeam, Remove-HkzBeam, Set-HkzBeamLevel, Get-HkzIfcBeam, Get-HkzColumn, Set-HkzColumnBuckling, Add-HkzColumn, Remove-HkzAtticStorage, Add-HkzBoardWall, Move-HkzOpening, Resize-HkzOpening, Add-HkzDimensionPoint, Set-HkzSiteCondition, Add-HkzHorizontalBrace, Add-HkzAdditionalLoad
+Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Add-HkzBeam, Remove-HkzBeam, Set-HkzBeamLevel, Switch-HkzBeamJoint, Get-HkzIfcBeam, Get-HkzColumn, Set-HkzColumnBuckling, Add-HkzColumn, Remove-HkzAtticStorage, Add-HkzBoardWall, Move-HkzOpening, Resize-HkzOpening, Add-HkzDimensionPoint, Set-HkzSiteCondition, Add-HkzHorizontalBrace, Add-HkzAdditionalLoad
 
