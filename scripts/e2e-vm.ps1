@@ -220,6 +220,9 @@ if ($opened) {
         # new data), before the roof: with it, 屋根関連設定 needs 屋根面ピーク風力係数 (survey 40).
         $null = Invoke-Step 'Set-HkzRoofSetting' { Set-HkzRoofSetting -RoofingSpec 'e2e' -UpliftCapacity 2000 -Pitch 4 }
         $null = Invoke-Step 'Invoke-HkzAutoInput 屋根' { Invoke-HkzAutoInput 屋根 }
+        # 屋根面ピーク風力係数 (#84) can be chosen now that there is a roof.
+        $null = Invoke-Step 'Set-HkzRoofSetting -VergeEnd -VergeTop' { Set-HkzRoofSetting -VergeEnd 存在しない -VergeTop 存在しない }
+        $null = Invoke-Step 'Set-HkzBeamMinDepth' { Set-HkzBeamMinDepth -MinDepth @{ '軒桁' = 120; '胴差' = 120 } }
         $null = Invoke-Step 'Invoke-HkzAutoInput 構造区画' { Invoke-HkzAutoInput 構造区画 }
         $null = Invoke-Step 'Invoke-HkzAutoInput 基礎伏図' { Invoke-HkzAutoInput 基礎伏図 }
         $null = Invoke-Step 'Set-HkzFoundationSpec' { Set-HkzFoundationSpec -ShearRebarTie フックあり -BearingCapacity 50 -SlabRebarShort D16 -SlabRebarShortPitch 200 -SlabRebarLong D13 -SlabRebarLongPitch 150 }

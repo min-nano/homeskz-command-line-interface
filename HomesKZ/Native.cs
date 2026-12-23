@@ -174,6 +174,11 @@ public static class Native {
         PostMessage(h, 0x0201, (IntPtr)0x0001, lp);    // WM_LBUTTONDOWN, MK_LBUTTON
         PostMessage(h, 0x0202, IntPtr.Zero, lp);       // WM_LBUTTONUP
     }
+
+    // A double click with the left button in a window, posted to that window only.
+    public static void PostDoubleClick(IntPtr h, int x, int y) {
+        PostMessage(h, 0x0203, (IntPtr)0x0001, (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF)));  // WM_LBUTTONDBLCLK
+    }
     // A right click at a point of one window (client coordinates), posted to it
     // only, as PostClick: opens the context menu of what is under the point.
     public static void PostRightClick(IntPtr h, int x, int y) {

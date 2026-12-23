@@ -3755,7 +3755,10 @@ function Set-HkzRoofSetting {
             }
         } catch { Stop-HkzInputDialog $dialog; throw }
         Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
-        $out = [ordered]@{ RoofingSpec = $RoofingSpec; UpliftCapacity = $UpliftCapacity }
+        # Only what was given: the rest is not read.
+        $out = [ordered]@{}
+        if ($PSBoundParameters.ContainsKey('RoofingSpec')) { $out.RoofingSpec = $RoofingSpec }
+        if ($PSBoundParameters.ContainsKey('UpliftCapacity')) { $out.UpliftCapacity = $UpliftCapacity }
         if ($PSBoundParameters.ContainsKey('Pitch') -or $peaks.Count -gt 0) {
             # Read back what HomesKZ2 kept (it may show the pitch 4 as 「4.0」).
             $dialog = (Open-HkzInputDialog $ProcessId '計算' '屋根関連設定' '屋根関連設定' $TimeoutSeconds)[0]
@@ -4573,6 +4576,139 @@ function Export-HkzBeamReport {
     } finally { Exit-HkzLock $lock }
 }
 
+# The parts of 「樹種・断面寸法（全体）」: a panel each, in rows (docs/survey-results.md 52).
+$script:BeamSizeParts = @(
+    @('垂木', '母屋・棟木', '隅木・谷木', '登り梁'),
+    @('軒桁', '小屋梁', '胴差', '床大梁'),
+    @('床小梁', '甲乙梁', '根太', '土台'),
+    @(, '大引')
+)
+# Those without a depth.
+$script:NoMinDepthParts = @('垂木', '根太')
+
+# Opens 「樹種・断面寸法（全体）」 from the window 「梁せい計算」.
+function Open-HkzBeamSizeDialog($Calc, [int]$TimeoutSeconds) {
+    $unset = @{ '梁せい最低値が未設定です' = 'OK' }
+    $null = Close-HkzNotice $Calc.ProcessId $unset 1000
+    $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $Calc '樹種・断面寸法（全体）' }).Hwnd
+    return (Wait-HkzWindow -Title '樹種・断面寸法（全体）' -ProcessId $Calc.ProcessId -TimeoutSeconds $TimeoutSeconds -Answer $unset)
+}
+
+# Opens 「部位設定」 of a part in 「樹種・断面寸法（全体）」 (a double click on its panel),
+# chooses $Want for 「せい（自動算定の最低値）」 and presses OK, or with $Want '' only
+# reads it and cancels. Returns the item shown.
+function Invoke-HkzBeamPartDialog($Dialog, [string]$Part, [string]$Want, [int]$TimeoutSeconds) {
+    # Compared by the rows and columns, not the places: 295 x 175 each at 100 %.
+    $panels = @(Get-HkzChild $Dialog.Hwnd | Where-Object { $_.Visible -and $_.Class -like 'WindowsForms10.Window.*' -and [Math]::Abs($_.Rect[2] - 295) -le 2 -and [Math]::Abs($_.Rect[3] - 175) -le 2 })
+    $rows = @($panels | Group-Object { $_.Rect[1] } | Sort-Object { [int]$_.Name })
+    if ((@($rows | ForEach-Object Count) -join ',') -ne '4,4,4,1') { throw (New-HkzError "the parts of '$($Dialog.Title)' are not laid out as expected ($($panels.Count) panels)") }
+    $panel = $null
+    for ($i = 0; $i -lt 4; $i++) {
+        $k = [array]::IndexOf($script:BeamSizeParts[$i], $Part)
+        if ($k -ge 0) { $panel = @($rows[$i].Group | Sort-Object { $_.Rect[0] })[$k] }
+    }
+    [HomesKZ.Native]::PostDoubleClick($panel.Hwnd, 270, 10)
+    $set = Wait-HkzWindow -Title '部位設定' -ProcessId $Dialog.ProcessId -TimeoutSeconds $TimeoutSeconds
+    try {
+        $combo = Find-HkzRetry {
+            $kids = @(Get-HkzChild $set.Hwnd)
+            if (@($kids | Where-Object { (Test-HkzLabel $_) -and ($_.Text -replace '\s', '') -ceq $Part }).Count -eq 0) { throw (New-HkzError "'部位設定' is not of '$Part'") }
+            $c = @($kids | Where-Object {
+                    $_.Visible -and $_.Class -like '*COMBOBOX*' -and
+                    @(@([HomesKZ.Native]::ComboItems($_.Hwnd)) | Where-Object { @('無し', '300mm') -ccontains $_ }).Count -eq 2
+                })
+            if ($c.Count -ne 1) { throw (New-HkzError "expected 1 list 「せい（自動算定の最低値）」 in '部位設定' of '$Part', found $($c.Count)") }
+            $c[0].Hwnd
+        }
+        if ($Want) { Set-HkzComboItem $combo $Want "the minimum depth of $Part" }
+        $i = [HomesKZ.Native]::ComboCur($combo)
+        $shown = if ($i -ge 0) { @([HomesKZ.Native]::ComboItems($combo))[$i] } else { '' }
+        if ($Want) {
+            $null = Invoke-HkzButton $set 'OK'
+            $until = [DateTime]::UtcNow.AddSeconds(10)
+            while ([HomesKZ.Native]::IsWindow($set.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($set.Hwnd)) {
+                $m = @(Get-HkzMessage $Dialog.ProcessId)
+                if ($m.Count -gt 0) { Close-HkzMessage $m[0]; throw (New-HkzError "HomesKZ2 says: $($m[0].Text)") }
+                if ([DateTime]::UtcNow -gt $until) { throw (New-HkzError "'部位設定' of '$Part' did not close") }
+                Start-Sleep -Milliseconds 200
+            }
+        }
+        return $shown
+    } finally {
+        if ([HomesKZ.Native]::IsWindow($set.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($set.Hwnd)) { Stop-HkzInputDialog $set }
+    }
+}
+
+<#
+.SYNOPSIS
+Sets the least beam depths of 梁せい計算 (「せい（自動算定の最低値）」).
+
+.DESCRIPTION
+Opens 「梁せい計算」 (as Invoke-HkzBeamCalc does), ［樹種・断面寸法（全体）］ and, for each
+part given, its 「部位設定」, chooses 「せい（自動算定の最低値）」 and presses OK; then OK
+of the whole. 梁せい計算 does not go below this depth for the beams of the part.
+Data read from an IFC has it unset (未設定) for 軒桁 and 胴差, and HomesKZ2 does
+not calculate until both are set. The results of 梁せい計算 and 構造計算 are reset.
+
+The windows are opened again to check what was kept.
+
+.PARAMETER MinDepth
+The part and its least depth in mm (as the lists of HomesKZ2 have it: 90 to 300),
+or '無し' (none): @{ '軒桁' = 120; '胴差' = 120 }. The parts: 母屋・棟木, 隅木・谷木,
+登り梁, 軒桁, 小屋梁, 胴差, 床大梁, 床小梁, 甲乙梁, 土台, 大引.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 120.
+#>
+function Set-HkzBeamMinDepth {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable]$MinDepth,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 120
+    )
+    $ErrorActionPreference = 'Stop'
+    if ($MinDepth.Count -eq 0) { throw (New-Object System.ArgumentException 'MinDepth must give at least one part.') }
+    $parts = @($script:BeamSizeParts | ForEach-Object { $_ } | Where-Object { $script:NoMinDepthParts -cnotcontains $_ })
+    $want = [ordered]@{}
+    foreach ($k in $MinDepth.Keys) {
+        if ($parts -cnotcontains $k) { throw (New-Object System.ArgumentException "'$k' is not a part with a least depth; the parts are: $($parts -join ', ')") }
+        $v = ([string]$MinDepth[$k]).Trim()
+        if ($v -match '^\d+$') { $v += 'mm' }
+        if ($v -cne '無し' -and $v -notmatch '^\d+mm$') { throw (New-Object System.ArgumentException "the least depth of '$k' must be a number (mm) or '無し', not '$v'") }
+        $want[$k] = $v
+    }
+    $lock = Enter-HkzLock
+    try {
+        $main = Enter-HkzBeamCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
+        $procId = $main.ProcessId
+        $null = Invoke-HkzButton $main '梁せい計算'
+        $calc = Wait-HkzExactWindow '梁せい計算' $procId $TimeoutSeconds @('梁せい最低値が未設定です')
+        try {
+            $dialog = Open-HkzBeamSizeDialog $calc $TimeoutSeconds
+            try { foreach ($k in $want.Keys) { $null = Invoke-HkzBeamPartDialog $dialog $k $want[$k] $TimeoutSeconds } }
+            catch { Stop-HkzInputDialog $dialog; throw }
+            Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
+            $dialog = Open-HkzBeamSizeDialog $calc $TimeoutSeconds
+            try {
+                foreach ($k in $want.Keys) {
+                    $now = Invoke-HkzBeamPartDialog $dialog $k '' $TimeoutSeconds
+                    if ($now -cne $want[$k]) { throw (New-HkzError "the least depth of '$k' shows '$now', not '$($want[$k])'") }
+                }
+            } finally { Stop-HkzInputDialog $dialog }
+        } finally {
+            if ([HomesKZ.Native]::IsWindow($calc.Hwnd)) { try { Close-HkzWindow $calc } catch { Write-Verbose "could not close '梁せい計算': $_" } }
+        }
+        [pscustomobject]@{ MinDepth = $want }
+    } finally { Exit-HkzLock $lock }
+}
+
 <#
 .SYNOPSIS
 Runs 許容応力度計算 and reads the counts of its result list.
@@ -4618,7 +4754,16 @@ function Invoke-HkzAllowableStressCalc {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens['計算']
         $procId = $main.ProcessId
         $null = Invoke-HkzPress (Get-HkzButtonLoose $main '計算実行').Hwnd
-        $check = Wait-HkzWindow -Title '入力不備チェック' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds
+        try { $check = Wait-HkzWindow -Title '入力不備チェック' -ProcessId $procId -TimeoutSeconds $TimeoutSeconds }
+        catch {
+            # After 「見付面積の計算が行えませんでした。…」 the window of progress stays,
+            # with no button (docs/survey-results.md 52).
+            $err = $_
+            if (Test-HkzTextHas $err.Exception.Message $script:RoofAreaNotice) {
+                foreach ($w in @(Get-HkzTopWindow -Title '許容応力度計算中' -ProcessId $procId)) { try { Close-HkzWindow $w } catch { Write-Verbose "could not close '$($w.Title)': $_" } }
+            }
+            throw $err
+        }
         # With no caution, the window has no 【注意】 at all, nor its text or
         # table (Ver.5.20, docs/survey-results.md 38 and 39; its height grows with
         # the errors: 769 x 294 for 4, 769 x 402 for 8): 0 then.
@@ -8082,5 +8227,5 @@ function Get-HkzIfcBeam {
     }
 }
 
-Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Add-HkzBeam, Remove-HkzBeam, Set-HkzBeamLevel, Switch-HkzBeamJoint, Get-HkzIfcBeam, Get-HkzColumn, Set-HkzColumnBuckling, Add-HkzColumn, Remove-HkzAtticStorage, Add-HkzBoardWall, Move-HkzOpening, Resize-HkzOpening, Add-HkzDimensionPoint, Set-HkzSiteCondition, Add-HkzHorizontalBrace, Add-HkzAdditionalLoad
+Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Set-HkzBeamMinDepth, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Add-HkzBeam, Remove-HkzBeam, Set-HkzBeamLevel, Switch-HkzBeamJoint, Get-HkzIfcBeam, Get-HkzColumn, Set-HkzColumnBuckling, Add-HkzColumn, Remove-HkzAtticStorage, Add-HkzBoardWall, Move-HkzOpening, Resize-HkzOpening, Add-HkzDimensionPoint, Set-HkzSiteCondition, Add-HkzHorizontalBrace, Add-HkzAdditionalLoad
 

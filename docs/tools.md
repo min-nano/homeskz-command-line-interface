@@ -12,7 +12,7 @@
 | `Set-HkzLoadSetting` | `-DeadLoadPattern`: 部位 → 荷重パターン の hashtable、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `DeadLoadPattern` |
 | `Set-HkzExternalForce` | `-AverageHeight`: 建物の最高高さと軒高さの平均（m）、`-TerrainCategory`: 地表面粗度区分 1〜4（Ⅰ〜Ⅳ。#64）（どちらか 1 つ以上。高さが未設定の新しいデータでは `-AverageHeight` も要る）、`-ProcessId`、`-TimeoutSeconds` | `AverageHeight`・`TerrainCategory`（HomesKZ2 が保った値） |
 | `Set-HkzSiteCondition` | `-SeismicZone`: 地震地域係数 Z（1.0・0.9・0.8・0.7 はラジオ、ほかは任意入力。小数 2 桁まで）、`-WindSpeed`: 基準風速 V0（m/s、一覧の値）、`-SnowDepth`: 垂直積雪量（cm）（どれか 1 つ以上。#64）、`-ProcessId`、`-TimeoutSeconds` | 指定した項目（開き直して確かめた値） |
-| `Set-HkzRoofSetting` | `-RoofingSpec`: 屋根葺き材の仕様、`-UpliftCapacity`: 短期許容引き上げ荷重（N/㎡）、`-Pitch`: 検定に使う屋根勾配（寸。#67）、`-VergeEnd`・`-VergeTop`: 屋根面ピーク風力係数の「けらば先端」「けらば頂部」（`存在する`・`存在しない`。#84）（どれか 1 つ以上）、`-ProcessId`、`-TimeoutSeconds` | `RoofingSpec`・`UpliftCapacity`・`Pitch`・`VergeEnd`・`VergeTop` |
+| `Set-HkzRoofSetting` | `-RoofingSpec`: 屋根葺き材の仕様、`-UpliftCapacity`: 短期許容引き上げ荷重（N/㎡）、`-Pitch`: 検定に使う屋根勾配（寸。#67）、`-VergeEnd`・`-VergeTop`: 屋根面ピーク風力係数の「けらば先端」「けらば頂部」（`存在する`・`存在しない`。#84）（どれか 1 つ以上）、`-ProcessId`、`-TimeoutSeconds` | `RoofingSpec`・`UpliftCapacity`・`Pitch`・`VergeEnd`・`VergeTop` のうち指定したもの |
 | `Set-HkzFoundationSpec` | `-ShearRebarTie`: `フックあり`・`ユニット鉄筋等`・`設計者判断`・`フックなし`、`-BearingCapacity`: 地盤の長期許容応力度 qa（kN/㎡）、`-SlabRebarShort`・`-SlabRebarLong`: 底盤の補強筋の径（`D13` など）、`-SlabRebarShortPitch`・`-SlabRebarLongPitch`: そのピッチ（mm）、`-BeamWidth`: 基礎梁幅 b・`-AboveGroundHeight`: 地上高さ Dg（立上りの高さ）・`-SlabThickness`: 底盤厚 d・`-SlabAboveGround`: 底盤地上高さ dh・`-EmbedmentDepth`: 根入れ深さ Df（外周部）・`-CoverAboveGround`: かぶり厚さ dt（立上がり部分）・`-CoverInGround`: かぶり厚さ fdt（接地部分）（mm。#71）、`-ProcessId`、`-TimeoutSeconds`（どれか 1 つ以上を指定） | 指定した項目の、開き直して読んだ値 |
 | `Set-HkzClearHeight` | `-Storey1`・`-Storey2`・`-Storey3`: 1〜3 階の横架材間内法寸法（mm。どれか 1 つ以上。建物に無い階は `ArgumentException`）、`-ProcessId`、`-TimeoutSeconds` | `Storey1`・`Storey2`・`Storey3`（開き直して読んだ値） |
 | `Set-HkzDesignerInfo` | `-Line1`・`-Line2`: 幅の広い 2 行（事務所名・登録番号・氏名など）、`-PostalCode`、`-Address`、`-Phone`、`-Url`（省略した欄はそのまま。改行は不可）、`-ShowInFooter`・`-HideInFooter`（省略するとそのまま）、`-ProcessId`、`-TimeoutSeconds` | 6 つの欄の値と `ShowInFooter` |
@@ -37,6 +37,7 @@
 | `Add-HkzHorizontalBrace` | `-Storey`、`-Point`: 火打構面の角の点（x1, y1, x2, y2, …。3 点以上、順に。#68）、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`Point`・`Added` |
 | `Add-HkzAdditionalLoad` | `-Storey`: 1〜3、`-Kind`: `Line`（線荷重 N/m）・`Point`（点荷重 N）、`-Load`: 追加荷重（0 以外、±10,000,000 まで、小数 3 桁まで）、`-Member`: 荷重を受ける部材 1〜3（①〜③）、`-SeismicLayer`: 地震力に算入する層 `A`・`B`・`C`（Ａ〜Ｃ）、`-Point`: x1, y1, x2, y2（線）・x, y（点）、`-ProcessId`、`-TimeoutSeconds`。塔屋の重さなど（#66） | 指定の値と `MemberText`・`SeismicLayerText`（選んだラジオの文。階によって指す部材・層が変わる）・`Added` |
 | `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`・`屋根`（#67）、`-Plan`: `梁伏図` の伏図 `2階床`（既定）・`3階床`・`3階小屋`（伏図ごとに 1 回。3 階建てでは 3 つとも、2 階建てでは 2階床 と 3階床（2 階の小屋）が要る。#65）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |
+| `Set-HkzBeamMinDepth` | `-MinDepth`: 部位と、梁せいの最低値（mm の数値か `'無し'`）。`@{ '軒桁' = 120; '胴差' = 120 }`、`-ProcessId`、`-TimeoutSeconds`（既定 120） | `MinDepth` |
 | `Invoke-HkzBeamCalc` | `-ResetManualDepth`（手入力の梁せいをリセット。省略すると残す）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Total`・`NG`・`OverRatio`（検定結果一覧の件数。一覧が無いデータでは空）・`ManualDepth`・`Title` |
 | `Export-HkzBeamReport` | `-Path`: .pdf の絶対パス、`-Report`: `計算書`（既定）・`計算結果一覧表`、`-All`（計算書を「すべて印刷」で）、`-Force`（計算書では前回の分割の `<名前>_N.pdf` も消す）、`-ProcessId`、`-TimeoutSeconds`（既定 1200） | `Path`・`Length`・`Paths`（書かれた全てのファイル。計算書が分割されたときは `<名前>_2.pdf` などが続く） |
 | `Invoke-HkzAllowableStressCalc` | `-CautionsChecked`（「設計者にて注意項目を確認済」をオンにする）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Errors`・`Cautions`（入力不備チェックの件数）・`CautionItems`（注意の項目: `Number`・`Text`・`Place`）・`Total`・`NG`・`OverRatio`・`Title` |
@@ -68,6 +69,8 @@ Close-HkzProject -DiscardChanges                    # 保存せずに HomesKZ2 �
 ## 3 階建て
 
 HomesKZ2 は、建築基準法・住宅性能表示の計算と「確認申請」の画面を 2 階建て以下に限っています。3 階建てでは `Invoke-HkzCalc`・`Export-HkzReport`・`Export-HkzPermitReport`・`Get-HkzColumn`・`Set-HkzColumnBuckling` は、「…3階建て建物では、[許容応力度計算]オプションの計算書を確認申請時に添付ください。」の例外になります。計算と帳票は `Invoke-HkzAllowableStressCalc`・`Export-HkzAllowableStressReport` を使います（調査 44）。
+
+IFC から読み込んだデータでは、軒桁と胴差の梁せいの最低値が未設定です。`Set-HkzBeamMinDepth -MinDepth @{ '軒桁' = 120; '胴差' = 120 }` のように入れてから計算します（#69）。［梁せい計算］→［樹種・断面寸法（全体）］の部位のパネルをダブルクリックして「部位設定」を開き、「せい（自動算定の最低値）」を選びます。使えるのは、垂木・根太を除く 11 の部位です。樹種・材料・幅は変えません。計算済みのデータでは結果がリセットされます（調査 52）。
 
 梁せい計算（`Invoke-HkzBeamCalc`・`Export-HkzBeamReport`）は、3 階建てでは許容応力度計算の側の 2階床伏図の［梁せい計算］で行います（#82。調査 52）。この窓には［検定結果一覧］が無いので `Total`・`NG`・`OverRatio` は空です。帳票は、許容応力度計算が済んでいないと「先に許容応力度計算を実行してください。…」の例外になります。`Invoke-HkzBeamCalc` → `Invoke-HkzAllowableStressCalc` → `Export-HkzBeamReport` の順に行います。許容応力度計算が済んだ後の `Invoke-HkzBeamCalc` は「許容応力度計算済みです。…」の例外になります（図を編集すると結果がリセットされ、また計算できる）。3 階建ての計算書は 10 分ほどかかることがあります（梁 68 本で 9 分 40 秒）。
 
@@ -171,7 +174,7 @@ IFC に求められること:
 
 読み直すと、屋根勾配（`Set-HkzRoofSetting -Pitch`。0 に戻る）・横架材間内法寸法・構造区画・線荷重・勝ち負け・梁せいの自動算定値は消えるか、IFC の値に戻ります。読み込んだ後に設定し直してください。固定荷重、平均高さ・粗度区分、地震地域係数・風速・積雪、屋根葺き材、基礎の仕様・寸法、軒桁・胴差の梁せい最低値は残りました（調査 52。3 階建ての同じ IFC を読み直して確認。#85）。屋根の違う IFC に替えると、屋根面ピーク風力係数も未設定に戻ります。
 
-陸屋根は、勾配 0 の `IfcSlab`（`.ROOF.`）を屋根の階（`RF`）に所属させてください（#84）。下の階（3 階建てなら `3F`）に所属させると、建物の形によって「見付面積の計算が行えませんでした。…」が出て、許容応力度計算に進めません。`Import-HkzIfc` は、この案内が出たら OK で読込を終え、警告します。読み込んだ後に `Set-HkzRoofSetting -RoofingSpec … -UpliftCapacity … -Pitch 0 -VergeEnd 存在しない -VergeTop 存在しない` のように、屋根面ピーク風力係数も入れます（該当するかは設計者が判断してください）。
+陸屋根は、勾配 0 の `IfcSlab`（`.ROOF.`）を屋根の階（`RF`）に所属させてください（#84）。下の階（3 階建てなら `3F`）に所属させると、建物の形によって「見付面積の計算が行えませんでした。…」が出て、許容応力度計算に進めません。`Set-HkzExternalForce` も「最上階全体が母屋下がりの範囲に含まれています。…」の例外になります。`Import-HkzIfc` は、この案内が出たら OK で読込を終え、警告します。読み込んだ後に `Set-HkzRoofSetting -RoofingSpec … -UpliftCapacity … -Pitch 0 -VergeEnd 存在しない -VergeTop 存在しない` のように、屋根面ピーク風力係数も入れます（該当するかは設計者が判断してください）。
 
 - 上書き・追加の確認は出ず、**選択中のプラン（物件を開いた直後はプラン1）の内容が IFC の内容に置き換わります**。2 階建ての物件に平屋の IFC（`-Storeys 1`）を読み込んでも警告は無く、2 階・3 階は使えなくなりました。
 - 読み込んだ後のデータは保存されていません。残すなら `Save-HkzProject`、戻すなら保存せずに閉じて（`Close-HkzProject -DiscardChanges`）開き直します。
@@ -374,7 +377,7 @@ IFC から読み込んだだけのデータで「入力不備チェック」に�
 - 入れた後、OK の前に各欄を読み直します（選び直しは 3 回まで）。指定しなかった欄は変えません。
 - 計算結果のある物件では、OK の後に「構造計算結果がリセットされました。」などが出ます。`Set-HkzLoadSetting`・`Set-HkzExternalForce`・`Set-HkzRoofSetting` も、この知らせは OK で閉じて続けます（それまでは例外になっていた。Ver.5.20 の実機確認）。`Set-HkzDesignerInfo` も同じです。ボタンが OK だけの知らせ（梁せい計算・構造計算・許容応力度計算の結果のリセット）は、窓の題名によらず文で探して OK で閉じます（OK の前から出ていたものも）。結果のリセットの知らせは文に含まれる言葉で見分けます（ボタンが OK だけのとき）。知らせが OK で 3 回閉じなければ例外にします。OK の後に出たメッセージ（OK・キャンセル・いいえのボタンがあり、題名が「ホームズ君」「ホームズ君「構造EX」」「ホームズ君構造EX」の窓か、文があり進行状況のバーが無く、メッセージのボタンだけのクラス #32770 の窓）が 2 秒残れば HomesKZ2 の答えとみなして閉じ、例外にします。ボタンの無い窓は待ちません。OK の前から出ていたメッセージは、ボタンが OK だけで、コマンドが閉じてよいとする文（`Set-HkzFoundationSpec` の基礎梁の緊結の注意など。Ver.5.20 で OK の前に出たことがある）のときだけ閉じます。ほかの問いには答えませんが、それのために入力の画面が 2 秒入力を受け付けないとき、または入力の画面が隠れた後、時間切れまでそれが残って主の窓が入力を受け付けないときは、閉じて例外にします。例外にするときに入力の画面がまだ出ていれば、入力を受け付けるようになるのを 2 秒まで待ってキャンセルし（受け付けなければ、入力の画面が残ることを例外の文に書きます）、隠れた後なら、変更は済んでいるかもしれないことを例外の文に書きます。主の窓が入力を受け付け、知らせもメッセージも無い状態が 1 秒続いたら終わりです。主の窓が無くなったら（HomesKZ2 が落ちたら）すぐに例外にします。入力の画面が隠れた後か、知らせに答えた直後の時間切れは、1 度だけ 3 秒延ばします。時間内に終わらなければ、出ているメッセージを閉じてその文を、無ければ入力の画面が閉じないのか主の窓が入力を受け付けないのかと開いている窓を、例外に書きます。
 - 軒桁・胴差の梁せい最低値は、コマンドでは入れられません（「樹種・断面寸法（全体）」は描画されたパネルで、欄を読めない）。HomesKZ2 で一度、値の入った物件の「樹種・断面寸法（全体）」で「現在の設定を既定値とする」をオンにして OK すると、その後に作る新しいデータ（IFC 読込を含む）に既定値が入り、この不備は出ません（survey-results.md 13）。既定値は `C:\HomesKZ\Def2\` に保存されます。
-- 耐力壁は図の編集のコマンド（`Add-HkzBoardWall`・`Set-HkzBrace`）で入れます。IFC から読み込んだデータのモジュール（ﾓｼﾞｭｰﾙ幅）は、X・Y を合わせて最も多い通り芯の間隔になり（調査 39）、910 mm でないと図の位置の換算が合いません。まだ入れられないもの: 荷重の単位荷重の数値（#70。欄に入れた値は残らない）、梁せい最低値（#69）、7.0 倍超の壁の扱い（#72）、塔屋（#66）、吹抜け（#68）。どの入力不備が残っているかは `Invoke-HkzAllowableStressCalc` の例外に書かれます（調査 26: 表のセルを 1 つずつ Ctrl+C で読む）。
+- 耐力壁は図の編集のコマンド（`Add-HkzBoardWall`・`Set-HkzBrace`）で入れます。IFC から読み込んだデータのモジュール（ﾓｼﾞｭｰﾙ幅）は、X・Y を合わせて最も多い通り芯の間隔になり（調査 39）、910 mm でないと図の位置の換算が合いません。まだ入れられないもの: 荷重の単位荷重の数値（#70。欄に入れた値は残らない）、7.0 倍超の壁の扱い（#72）、塔屋（#66）、吹抜け（#68）。どの入力不備が残っているかは `Invoke-HkzAllowableStressCalc` の例外に書かれます（調査 26: 表のセルを 1 つずつ Ctrl+C で読む）。
 
 ## 梁せい計算と許容応力度計算
 
