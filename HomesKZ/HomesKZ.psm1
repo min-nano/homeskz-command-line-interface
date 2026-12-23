@@ -2140,7 +2140,7 @@ function Get-HkzIfcStoreyName([string]$Path) {
     }
 }
 
-# The spacings (mm, in the file's units) between the lines of the IfcGrid of an
+# The spacings (mm, whether the file is in mm or metres) between the lines of the IfcGrid of an
 # IFC file, for each direction: @{ U = @(...); V = @(...) }. Only straight lines
 # (IfcPolyline of 2 points or more, IfcLine) of one direction; a direction that cannot
 # be read has none.
@@ -2181,8 +2181,12 @@ function Get-HkzIfcGridSpacing([string]$Path) {
         $len = [Math]::Sqrt($dx * $dx + $dy * $dy)
         if ($len -eq 0) { continue }
         $at = @($lines | ForEach-Object { ($_[1] * $dx - $_[0] * $dy) / $len } | Sort-Object)
-        $out[$k] = @(for ($i = 1; $i -lt $at.Count; $i++) { [Math]::Round($at[$i] - $at[$i - 1], 1) })
+        $out[$k] = @(for ($i = 1; $i -lt $at.Count; $i++) { $at[$i] - $at[$i - 1] })
     }
+    # Metres when no span reaches 100 (of mm, none is that short), else mm. Rounded in mm only.
+    $max = (@(0) + $out.U + $out.V | Measure-Object -Maximum).Maximum
+    $scale = if ($max -lt 100) { 1000 } else { 1 }
+    foreach ($k in 'U', 'V') { $out[$k] = @($out[$k] | ForEach-Object { [Math]::Round($_ * $scale, 1) }) }
     return $out
 }
 
@@ -2406,10 +2410,8 @@ function Import-HkzIfc {
     # (docs/survey-results.md 52): told here, as the drawing does not tell it.
     try {
         $spacing = Get-HkzIfcGridSpacing $Path
-        $spans = @(@($spacing.U) + @($spacing.V) | Where-Object { $_ -gt 0.5 })
-        # In metres, or mm.
-        $scale = if ($spans.Count -gt 0 -and ($spans | Measure-Object -Maximum).Maximum -lt 100) { 1000 } else { 1 }
-        $odd = @($spans | Where-Object { [Math]::Abs($_ * $scale - 910) -gt 1 } | ForEach-Object { $_ * $scale } | Sort-Object -Unique)
+        # Not two lines at one place (0.5 mm).
+        $odd = @(@($spacing.U) + @($spacing.V) | Where-Object { $_ -gt 0.5 -and [Math]::Abs($_ - 910) -gt 1 } | Sort-Object -Unique)
         if ($odd.Count -gt 0) { Write-Warning "the grid lines of the IFC are not all 910 mm apart ($($odd -join ', ') mm): the commands that click a drawing (Add-HkzBeam, Set-HkzBrace, ...) would click another place beyond those spans. Give the IFC a grid line every 910 mm to use them" }
     } catch { Write-Verbose "could not read the spacing of the grid lines: $_" }
     # An upper bound of the rows of the entity table (one per element and per

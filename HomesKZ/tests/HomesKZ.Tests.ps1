@@ -616,6 +616,24 @@ Describe 'the spacing of the grid lines of an IFC (#86)' {
         $r.V | Should -Be $v
     }
 
+    It 'reads a file in metres as mm' {
+        $f = Join-Path $TestDrive 'metre.ifc'
+        $n = 10
+        $refs = @{ U = @(); V = @() }
+        $lines = foreach ($k in 'U', 'V') {
+            foreach ($d in '0.', '0.91', '1.82', '2.275') {
+                $a, $b = if ($k -eq 'U') { "($d,-1.)", "($d,5.)" } else { "(-1.,$d)", "(5.,$d)" }
+                "#$n=IFCCARTESIANPOINT($a);"; "#$($n + 1)=IFCCARTESIANPOINT($b);"
+                "#$($n + 2)=IFCPOLYLINE((#$n,#$($n + 1)));"; "#$($n + 3)=IFCGRIDAXIS('a',#$($n + 2),.T.);"
+                $refs[$k] += "#$($n + 3)"; $n += 4
+            }
+        }
+        Set-Content -LiteralPath $f -Value ($lines + "#5=IFCGRID('g',`$,`$,`$,`$,`$,`$,($($refs.U -join ',')),($($refs.V -join ',')),`$);")
+        $r = & $script:Module { param($p) Get-HkzIfcGridSpacing $p } $f
+        $r.U | Sort-Object | Should -Be @(455, 910, 910)
+        $r.V | Sort-Object | Should -Be @(455, 910, 910)
+    }
+
     It 'reads none from a file without a grid' {
         $f = Join-Path $TestDrive 'nogrid.ifc'
         Set-Content -LiteralPath $f -Value 'ISO-10303-21;'
