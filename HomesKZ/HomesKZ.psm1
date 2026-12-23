@@ -499,7 +499,8 @@ function Set-HkzTableChoice($Window, [string]$Group, [string]$Item, [int]$MaxRow
         # differs also when the table does not move (444 px at its end, survey 47).
         $diff = [HomesKZ.Native]::ImageDiffLeft($before, $after, [HomesKZ.Native]::ClientWidth($table.Hwnd), $ctx.X - 75)
         Write-Verbose "pixels changed by the turn (without the last column): $diff"
-        $shifted = $diff -gt 20
+        # -1: an image could not be read; taken as moved (the turns end at $MaxRows).
+        $shifted = $diff -lt 0 -or $diff -gt 20
         $moved += $step
     }
     Write-Verbose "scrolled $moved notches over '$Group'"
@@ -2281,7 +2282,7 @@ function Import-HkzIfc {
     if ($gridCount -gt 1) { throw (New-Object System.ArgumentException "the IFC has $gridCount IfcGrid: HomesKZ2 reads one only") }
     # An upper bound of the rows of the entity table (one per element and per
     # storey): every product has a placement.
-    $placements = @(Select-String -LiteralPath $Path -Pattern '=\s*IFCLOCALPLACEMENT\(' -AllMatches).Count
+    $placements = @(Select-String -LiteralPath $Path -Pattern '=\s*IFCLOCALPLACEMENT\s*\(' -AllMatches | ForEach-Object Matches).Count
 
     if (-not $Beams) {
         $n = @(Select-String -LiteralPath $Path -Pattern '=\s*IFCBEAM\s*\(' -AllMatches | ForEach-Object Matches).Count
