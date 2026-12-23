@@ -649,6 +649,14 @@ Describe 'the spacing of the grid lines of an IFC (#86)' {
     }
 }
 
+Describe 'the scaling of the display (#6)' {
+    It 'keeps a new PowerShell not DPI-aware, also after UI Automation is used' {
+        $psd1 = Join-Path (Split-Path -Parent $PSScriptRoot) 'HomesKZ.psd1'
+        $out = powershell -NoProfile -ExecutionPolicy Bypass -Command "Import-Module '$psd1'; `$null = [System.Windows.Automation.AutomationElement]::RootElement.Current.Name; [HomesKZ.Native]::DpiUnaware; [HomesKZ.Native]::KeepDpiUnaware()"
+        @($out) | Should -Be @('True', 'True')
+    }
+}
+
 Describe 'Set-HkzBeamMinDepth (#69)' {
     It 'looks for HomesKZ2 with <value>' -ForEach @(@{ value = 120 }, @{ value = '120mm' }, @{ value = '無し' }) {
         { Set-HkzBeamMinDepth -MinDepth @{ '軒桁' = $value; '胴差' = 120 } -ProcessId 1 } | Should -Throw '*no main window*'

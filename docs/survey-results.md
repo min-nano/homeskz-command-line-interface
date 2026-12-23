@@ -2369,3 +2369,11 @@ bea57f2 の `Import-HkzIfc -Beams` を、`-Beams` なしの読込と、`Export-H
 - 陸屋根の 3 階建ての通し（918d563）: 読込 → `Set-HkzLoadSetting` → `Set-HkzExternalForce` → `Set-HkzRoofSetting`（1 回で全て）→ `Set-HkzFoundationSpec` → `Set-HkzBeamMinDepth` → `Invoke-HkzAutoInput 構造区画` → `Add-HkzBoardWall`（各階 4 枚、1 枚 約 30 秒）→ `Invoke-HkzAutoInput 基礎伏図 -Replace` → `Invoke-HkzBeamCalc` → `Invoke-HkzAllowableStressCalc -CautionsChecked`。手の操作なしで計算が終わった（約 9 分。不備 0、注意 2、検定 1250 件、NG 30 件）
 
 通しの確認（`scripts/e2e-vm.ps1`。65cb3b9、2 階建てと 3 階建てのサンプルの複製、47 分）: 86 手順のうち 84 が合格。失敗は、前からの耐震等級の帳票（サンプルの基礎の入力）と、many3.ifc を読んだ後の `Export-HkzIfc -AllowUncalculated`（「IFCファイルの出力に失敗しました。エラー詳細：オブジェクト参照がオブジェクト インスタンスに設定されていません。」）。後者は、HomesKZ2 を起動し直した同じ順番のやり直しでは 2 回とも成功し、条件は分からない。3 階建てのサンプルの計算と計算書の出力の直後の状態では、やり直していない
+
+表示倍率 125 %（#5・#6。cff384f、2026-12-24。サインアウトは不要）:
+
+- HomesKZ2 は倍率に対応していないアプリで、内部は 96 DPI のまま。PowerShell も始めは同じ扱いで、部品は 100 % と同じ大きさに見えるが、UI Automation を使った時点で扱いが変わり（`GetProcessDpiAwareness` が 0 → 1）、その後は 1.25 倍に見える
+- そのため、扱いが変わるまでの `Open-HkzProject`・`Set-HkzClearHeight`・`Invoke-HkzCalc 壁量計算`・`Set-HkzRoofSetting` は通り、その後の `Get-HkzGridLine`・`Set-HkzBeamMinDepth`・`Invoke-HkzBeamCalc` は部品を見つけられずに例外になった（残った窓は無い）。先に `inspect-vm.ps1` を実行すると、始めのコマンドも失敗する
+- 1.25 倍に見えるときの値（100 % → 125 %）: ボタン 110×49 → 138×61、110×61 → 138×76、150×47 → 188×59、57×56 → 71×70。パネル 130×522 → 163×653、170×523 → 213×654。位置も 1.25 倍（22,472 → 28,590。丸めで 1 px 前後ずれる）。メニューの画面の窓は 1172×738 → 1378×854
+- `Import-HkzIfc` は、box.ifc（34 秒）も many3.ifc の `-Beams`（185 秒、梁 27 本）も成功した。表の行の間隔は 25 px（扱いが変わった後）・20 px（固定したとき）で、どちらも行を読めた。many3.ifc の梁の入った階は数えていない
+- UI Automation を使う前に `SetProcessDpiAwareness(0)` を呼ぶと扱いが固定され、上のコマンドが全て通った。図の操作も、100 % 以外を断る検査を外した写しで `Get-HkzBeam`・`Switch-HkzBeamJoint`・`Undo-HkzEdit`・`Set-HkzBrace` が通り、勝ち負けの切り替えで変わる画素の数は 100 % と同じだった

@@ -15,6 +15,11 @@ if (-not ('HomesKZ.Native' -as [type])) {
     Add-Type -Path (Join-Path $PSScriptRoot 'Native.cs') `
         -ReferencedAssemblies Accessibility, UIAutomationClient, UIAutomationTypes, WindowsBase
 }
+# Before UI Automation is used: the sizes and places are those of 100 % at every
+# scaling of the display (#6). Too late if this PowerShell used it before.
+if (-not [HomesKZ.Native]::KeepDpiUnaware() -and [HomesKZ.Native]::SystemDpi() -ne 96) {
+    Write-Warning 'the display is not at 100 %, and this PowerShell is DPI-aware already: the commands will not find the buttons of HomesKZ2. Start a new PowerShell and import HomesKZ first'
+}
 
 # How long a press, a menu command or a selection is waited for. One that opens
 # a modal dialog does not return until the dialog closes; it is left running in
@@ -1557,10 +1562,10 @@ $script:EditNotices = @('梁せい計算の結果がリセットされました�
 # Top (the grid numbers at the edges), HPage, VPage, HMax, VMax (of the scroll
 # bars) and Width and Height (pixels).
 function Get-HkzPlanView($Main) {
-    # Only 100 % (96 DPI) is surveyed: at other scalings the pixels of the
-    # drawing and those this process reads may not agree (#6).
+    # The pixels of the drawing and those this process reads agree at 100 % (96 DPI),
+    # or at any scaling while this process is not DPI-aware (seen at 125 %, #6).
     $dpi = [HomesKZ.Native]::SystemDpi()
-    if ($dpi -ne 96) { throw (New-Object System.NotImplementedException "the drawings are surveyed at 100 % (96 DPI) only; this display is at $dpi DPI") }
+    if ($dpi -ne 96 -and -not [HomesKZ.Native]::DpiUnaware) { throw (New-Object System.NotSupportedException "this PowerShell is DPI-aware and the display is at $dpi DPI, not 96 (100 %): start a new PowerShell and import HomesKZ first") }
     $kids = @(Get-HkzChild $Main.Hwnd)
     $found = @()
     foreach ($g in @($kids | Where-Object { $_.Visible -and $_.Class -like '*SCROLLBAR*' } | Group-Object { $_.Parent })) {

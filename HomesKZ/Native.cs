@@ -352,6 +352,26 @@ public static class Native {
         }
         finally { if (set) SetThreadDpiAwarenessContext(old); }
     }
+    [DllImport("shcore.dll")] static extern int SetProcessDpiAwareness(int value);
+    [DllImport("shcore.dll")] static extern int GetProcessDpiAwareness(IntPtr process, out int value);
+    static bool dpiUnaware;
+    // True once this process is kept not DPI-aware (KeepDpiUnaware).
+    public static bool DpiUnaware { get { return dpiUnaware; } }
+    // Keeps this process not DPI-aware, as HomesKZ2 is: Windows then tells both the
+    // same pixels (those of 100 %) at every scaling. Without it, UI Automation makes
+    // the process DPI-aware when first used, and every size read after that is
+    // scaled (Ver.5.20 at 125 %, docs/survey-results.md 53). It can be set once in a
+    // process, before anything else set it; false when that came too late.
+    public static bool KeepDpiUnaware() {
+        try {
+            int hr = SetProcessDpiAwareness(0);   // PROCESS_DPI_UNAWARE; E_ACCESSDENIED: set already
+            int now;
+            dpiUnaware = (hr == 0 || hr == unchecked((int)0x80070005)) && GetProcessDpiAwareness(IntPtr.Zero, out now) == 0 && now == 0;
+        }
+        catch (DllNotFoundException) { dpiUnaware = false; }
+        catch (EntryPointNotFoundException) { dpiUnaware = false; }
+        return dpiUnaware;
+    }
     [DllImport("user32.dll", SetLastError=true)] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
     [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
     [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
