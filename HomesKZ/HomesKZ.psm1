@@ -7379,7 +7379,11 @@ HomesKZ2 decides the part (床小梁, 床大梁, 胴差, 軒桁, 小屋梁) from
 and that of the beams around it can change; the depth is computed by
 Invoke-HkzBeamCalc.
 
-Returns Plan, FromX, FromY, ToX, ToY, Offset, End, Part and Width (mm).
+Returns Plan, FromX, FromY, ToX, ToY, Offset, End, Part, Width (mm) and
+SnapsToRoof: whether 「端部を屋根に吸着する」 of the window is on (HomesKZ2 has it on
+at first; $null: not read). It is left as it is. Its effect was not checked: with a
+roof entered, the ends may be at another height than Offset, so check them in the
+IFC (Export-HkzIfc, Get-HkzIfcBeam).
 Part and Width are $null, with a warning, where another beam was there before.
 
 .PARAMETER Plan
@@ -7468,6 +7472,8 @@ function Add-HkzBeam {
                 Set-HkzRadio $dialog $r[0].Text
             }
             Set-HkzRadio $dialog $(if ($Offset -gt 0) { '上に' } else { '下に' })
+            # Only told, not changed: what it does to the beam was not checked.
+            $snaps = try { Test-HkzOn $dialog '端部を屋根に吸着する' } catch { $null }
             $e = @(Get-HkzChild $dialog.Hwnd | Where-Object { $_.Visible -and ($_.Class -ceq 'Edit' -or $_.Class -like '*.EDIT.*') })
             if ($e.Count -ne 1) { throw (New-HkzError "expected 1 edit box (mm) in '$title', found $($e.Count)") }
             Set-HkzEditText $e[0].Hwnd ([string][Math]::Abs($Offset)) '配置高さ (mm)'
@@ -7489,7 +7495,7 @@ function Add-HkzBeam {
             Write-Warning "another beam was already at grid ($($at[0]), $($at[1])) of the plan ${Plan}: Part and Width of the added beam are not read"
             $b = [pscustomobject]@{ Part = $null; Width = $null }
         }
-        [pscustomobject]@{ Plan = $Plan; FromX = $FromX; FromY = $FromY; ToX = $ToX; ToY = $ToY; Offset = $Offset; End = $End; Part = $b.Part; Width = $b.Width }
+        [pscustomobject]@{ Plan = $Plan; FromX = $FromX; FromY = $FromY; ToX = $ToX; ToY = $ToY; Offset = $Offset; End = $End; Part = $b.Part; Width = $b.Width; SnapsToRoof = $snaps }
     } finally { Exit-HkzLock $lock }
 }
 
