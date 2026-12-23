@@ -7700,6 +7700,7 @@ function Switch-HkzBeamJoint {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
+    $script:PlanClicked = $false
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzFramingPlan (Get-HkzMainWindow $ProcessId) $Plan $TimeoutSeconds
@@ -7732,6 +7733,10 @@ function Switch-HkzBeamJoint {
         Write-Verbose "pixels changed: $changed"
         if ($changed -eq 0) { throw (New-Object System.ArgumentException "nothing changed at grid ($GridX, $GridY) of the plan ${Plan}: no joint or end of a beam there") }
         [pscustomobject]@{ Plan = $Plan; GridX = $GridX; GridY = $GridY }
+    } catch {
+        # A click counts on: running the command again would change the joint further.
+        if (-not $script:PlanClicked -or $_.Exception -is [System.ArgumentException]) { throw }
+        throw (New-HkzError "$($_.Exception.Message) (after the click: the joint may have been changed; look at the drawing, and Undo-HkzEdit undoes it)")
     } finally { Exit-HkzLock $lock }
 }
 
