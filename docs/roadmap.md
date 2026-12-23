@@ -24,7 +24,7 @@
 ## その他の未確認の操作
 
 - [ ] 図の編集（#24）の残り: 「壁材種」の表の行の名前は読めない（`-Row` は数で指定。最後の行の選択は Ver.5.20 で確認済み）（`Get-HkzGridLine`・`Remove-HkzBearingWall`・`Set-HkzBrace`・`Undo-HkzEdit`・`Add-HkzColumn`・`Add-HkzBoardWall`・`Move-HkzOpening`・`Resize-HkzOpening`・`Add-HkzDimensionPoint` は Ver.5.20 で確認済み）
-- [ ] 梁（#26）の残り: 1 本ずつの入力・削除（`Add-HkzBeam`・`Remove-HkzBeam`）と IFC からの読込（`Import-HkzIfc -Beams`）は、梁・桁だけを確認済み（#79。Ver.5.20）。屋根を入れた後の「端部を屋根に吸着する」の効き方は未確認。母屋の部分は扱えない。［1階床］は［梁せい計算］が無効で扱えない（調査 36）。平屋は未確認（ `Get-HkzGridLine` の［自動］の制限で確かめられなかった）。天端の高さと梁の一覧は、画面では読めないので IFC から読む（`Get-HkzIfcBeam`。図の表示は基準からの差で、IFC の Top の差と一致）（`Get-HkzBeam`・`Set-HkzBeamLevel`・`Get-HkzIfcBeam` は Ver.5.20 で確認済み）
+- [ ] 梁（#26）の残り: 1 本ずつの入力・削除（`Add-HkzBeam`・`Remove-HkzBeam`）と IFC からの読込（`Import-HkzIfc -Beams`）は、梁・桁だけを確認済み（#79。Ver.5.20）。「端部を屋根に吸着する」は寄棟の屋根では効かなかった（調査 50）。ほかの屋根の形は未確認。母屋の部分は扱えない。［1階床］は［梁せい計算］が無効で扱えない（調査 36）。平屋は未確認（ `Get-HkzGridLine` の［自動］の制限で確かめられなかった）。天端の高さと梁の一覧は、画面では読めないので IFC から読む（`Get-HkzIfcBeam`。図の表示は基準からの差で、IFC の Top の差と一致）（`Get-HkzBeam`・`Set-HkzBeamLevel`・`Get-HkzIfcBeam` は Ver.5.20 で確認済み）
 - [ ] `Import-HkzIfc` の既存のデータのプランへの読み込み（#3）の残り: プランの切り替えのコマンド（今のプランが窓から読めない）、プラン4・5（選択中のプランへの読み込み `-IntoCurrentPlan` は、プラン1・プラン2 で Ver.5.20 で確認済み）
 - [ ] 画像ボタンの値（パネルの大きさ・ボタンの大きさ・位置）が、画面の表示倍率（DPI）によって変わるかを確認する（#6）。窓の大きさでは変わらない（調査 33。docs/tools.md「実行環境」）
 - [ ] その他の計算と帳票（#7）。接合部（柱頭柱脚）と耐震等級の計算・帳票は Ver.5.20 で確認済み。住宅性能表示の壁量計算・壁の配置・床倍率・接合部も Ver.5.20 で確認済み（壁の配置は［偏心率］［四分割法］［両方］とも確認）。［横架材］［基礎］は伏図に移るだけで、専用の画面は無い

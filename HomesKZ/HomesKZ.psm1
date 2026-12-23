@@ -2126,14 +2126,15 @@ function Get-HkzIfcStoreyName([string]$Path) {
 
 # The parts that HomesKZ2 chooses itself at first in the entity table of
 # 「IFC読込設定」, by the name the row shows: that of the type of the element, else its
-# own (docs/survey-results.md 48). Only names that were seen to do so.
+# own (docs/survey-results.md 48, 50). Only names that were seen to do so.
 $script:IfcNamedParts = @{
-    IFCMEMBER = '梁|母屋|棟木|隅木|谷木|火打|筋かい'
-    IFCSLAB   = '屋根'
-    IFCBEAM   = '梁|母屋|土台'
+    IFCMEMBER   = '梁|桁|胴差|大引|土台|母屋|棟木|隅木|谷木|火打|筋かい'
+    IFCSLAB     = '屋根'
+    IFCCOVERING = '屋根'
+    IFCBEAM     = '梁|桁|胴差|大引|土台|母屋|棟木|隅木|谷木'
 }
 # Names of IfcSlab, IfcCovering and IfcMember that were seen to be left unread.
-$script:IfcUnreadParts = '垂木|床版|基礎底盤'
+$script:IfcUnreadParts = '垂木|頭つなぎ|根太|束|柱|方杖|破風|鼻隠し|貫|まぐさ|窓台|野地板|床|土間|バルコニー|基礎|天井|外壁'
 
 # Writes a copy of the IFC file $Path into $Folder for reading its beams, and
 # returns its path, the number of its IfcBeam (Beams) and of those that
@@ -2146,8 +2147,7 @@ $script:IfcUnreadParts = '垂木|床版|基礎底盤'
 # (ISO 8859-1 maps each byte to one character). Dropped: the names of the elements
 # changed so that HomesKZ2 may have taken as a part (Japanese or not decoded, and
 # not seen to be left unread). Rows: the rows expected for the Unnamed beams
-# (those of one type share a row; the table has a heading for each storey, so at
-# most one row for a type in a storey).
+# (the table has one row for each name in a storey; docs/survey-results.md 50).
 function New-HkzBeamIfc([string]$Path, [string]$Folder) {
     $enc = [System.Text.Encoding]::GetEncoding(28591)
     # Not ReadAllText, which takes a file with a byte order mark as UTF-8.
@@ -2159,15 +2159,11 @@ function New-HkzBeamIfc([string]$Path, [string]$Folder) {
     }
     $map = Read-HkzStepFile $Path
     $typeName = @{}   # element -> the name of its type
-    $typeOf = @{}     # element -> its type
     foreach ($e in @($map.Values | Where-Object { $_.Type -ceq 'IFCRELDEFINESBYTYPE' })) {
         $f = ConvertFrom-HkzStepArgument $e.Args
         if ($f.Count -lt 6 -or -not $map.ContainsKey([string]$f[5])) { continue }
         $t = ConvertFrom-HkzStepArgument $map[[string]$f[5]].Args
-        foreach ($o in @($f[4])) {
-            $typeOf[[string]$o] = [string]$f[5]
-            if ($t.Count -gt 2 -and $t[2]) { $typeName[[string]$o] = [string]$t[2] }
-        }
+        if ($t.Count -gt 2 -and $t[2]) { foreach ($o in @($f[4])) { $typeName[[string]$o] = [string]$t[2] } }
     }
     $storeyOf = @{}   # element -> the storey that contains it
     foreach ($e in @($map.Values | Where-Object { $_.Type -ceq 'IFCRELCONTAINEDINSPATIALSTRUCTURE' })) {
@@ -2187,7 +2183,7 @@ function New-HkzBeamIfc([string]$Path, [string]$Folder) {
             $beams++
             if (-not $named.ContainsKey($id)) {
                 $unnamed++
-                $row = if ($typeOf.ContainsKey($id)) { "$($typeOf[$id]) $($storeyOf[$id])" } else { $id }
+                $row = if ($name) { "$($storeyOf[$id]) $name" } else { $id }
                 $rows[$row] = $true
             }
         } elseif (-not $named.ContainsKey($id) -and $name -match '[^\x00-\x7F]' -and $name -cnotmatch $script:IfcUnreadParts) {
@@ -2287,9 +2283,8 @@ warning tells that the file has IfcBeam.
 HomesKZ2 is given a copy of the file, in a temporary folder, in which the
 IfcSlab, IfcCovering and IfcMember whose name is not known to tell a part are IfcBuildingElementProxy: the entity table does not tell which
 rows are beams otherwise. Throws, before anything is read, if more rows were
-set than the file has such IfcBeam; warns if fewer were (beams of one type share
-a row), or if more were than the types in each storey and the
-beams without a type make. Warns with the names
+set than the file has such IfcBeam; warns if fewer were (beams of one name
+in a storey share a row), or if more were than the names in each storey make. Warns with the names
 left out that HomesKZ2 may read without -Beams (Japanese names that were not
 tried). Throws if the file says it is not IFC2X3.
 The shape of a beam must be its section (width x depth) extruded along it.
@@ -2420,10 +2415,10 @@ function Import-HkzIfc {
         if ($Beams) {
             $want = $copy.Unnamed
             if ($counts.Unread -gt $want) { throw (New-HkzError "set $($counts.Unread) rows of the entity table to 梁・桁, but the IFC has $want IfcBeam whose name tells no part: nothing was read") }
-            # Beams of one type share a row. More rows than that: another element
+            # Beams of one name in a storey share a row. More rows: another element
             # that HomesKZ2 did not take as a part by its name may be among them.
             if ($counts.Unread -gt $copy.Rows) { Write-Warning "set $($counts.Unread) rows of the entity table to 梁・桁, but $($copy.Rows) were expected: another element (such as an IfcSlab or IfcMember) may have been read as a beam. Check the beams read (Export-HkzIfc, Get-HkzIfcBeam)" }
-            elseif ($counts.Unread -lt $want) { Write-Warning "set $($counts.Unread) rows of the entity table to 梁・桁, for $want IfcBeam whose name tells no part (beams of one type share a row). Check the beams read (Export-HkzIfc, Get-HkzIfcBeam)" }
+            elseif ($counts.Unread -lt $want) { Write-Warning "set $($counts.Unread) rows of the entity table to 梁・桁, for $want IfcBeam whose name tells no part (beams of one name, that of the type if any, share a row in a storey). Check the beams read (Export-HkzIfc, Get-HkzIfcBeam)" }
         }
         $null = Invoke-HkzButton $set 'OK'
         } catch { $err = $_; & $cancelSet; throw $err }
@@ -7381,9 +7376,8 @@ Invoke-HkzBeamCalc.
 
 Returns Plan, FromX, FromY, ToX, ToY, Offset, End, Part, Width (mm) and
 SnapsToRoof: whether 「端部を屋根に吸着する」 of the window is on (HomesKZ2 has it on
-at first; $null: not read). It is left as it is. Its effect was not checked: with a
-roof entered, the ends may be at another height than Offset, so check them in the
-IFC (Export-HkzIfc, Get-HkzIfcBeam).
+at first; $null: not read). It is left as it is. Under a hip roof (寄棟) the ends
+were at Offset with it on and off; other roofs were not tried.
 Part and Width are $null, with a warning, where another beam was there before.
 
 .PARAMETER Plan
@@ -7472,7 +7466,7 @@ function Add-HkzBeam {
                 Set-HkzRadio $dialog $r[0].Text
             }
             Set-HkzRadio $dialog $(if ($Offset -gt 0) { '上に' } else { '下に' })
-            # Only told, not changed: what it does to the beam was not checked.
+            # Only told, not changed: it did not move the ends (docs/survey-results.md 50).
             $snaps = try { Test-HkzOn $dialog '端部を屋根に吸着する' } catch { $null }
             $e = @(Get-HkzChild $dialog.Hwnd | Where-Object { $_.Visible -and ($_.Class -ceq 'Edit' -or $_.Class -like '*.EDIT.*') })
             if ($e.Count -ne 1) { throw (New-HkzError "expected 1 edit box (mm) in '$title', found $($e.Count)") }

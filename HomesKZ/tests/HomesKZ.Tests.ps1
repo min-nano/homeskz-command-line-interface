@@ -673,7 +673,7 @@ Describe 'Import-HkzIfc -Beams' {
         $null = New-Item -ItemType Directory -Path $d
         $lines = @(
             'ISO-10303-21;', 'HEADER;', "FILE_SCHEMA(('IFC2X3'));", 'ENDSEC;', 'DATA;'
-            "#1=IFCMEMBER('a',#90,'\X2\59275F15\X0\',`$,`$,#91,#92,`$);"           # 大引
+            "#1=IFCMEMBER('a',#90,'\X2\88C552A0\X0\',`$,`$,#91,#92,`$);"           # 装加 (not tried)
             "#2=IFCCOVERING('b',#90,'C1',`$,`$,#91,#92,`$,.ROOFING.);"
             "#3=IFCBEAM('c',#90,'B1',`$,`$,#91,#92,`$);"
             "#4=IFCBEAM('d',#90,'B2',`$,`$,#91,#92,`$);"
@@ -683,10 +683,10 @@ Describe 'Import-HkzIfc -Beams' {
         )
         [System.IO.File]::WriteAllText($f, ($lines -join "`n"))
         $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
-        $r.Dropped | Should -Be @([string][char]0x5927 + [char]0x5F15)
+        $r.Dropped | Should -Be @([string][char]0x88C5 + [char]0x52A0)
         $r.Unnamed | Should -Be 3
         $r.Rows | Should -Be 2
-        # A type on two storeys: a row under each.
+        # A name on two storeys: a row under each.
         [System.IO.File]::WriteAllText($f, (($lines + @(
                         "#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('h',#90,`$,`$,(#3),#80);"
                         "#9=IFCRELCONTAINEDINSPATIALSTRUCTURE('i',#90,`$,`$,(#4,#5),#81);")) -join "`n"))
@@ -695,9 +695,41 @@ Describe 'Import-HkzIfc -Beams' {
         # The same names as raw Shift_JIS bytes are not decoded: told too.
         $sjis = [byte[]](0x95, 0xEA, 0x89, 0xAE)
         $enc = [System.Text.Encoding]::GetEncoding(28591)
-        [System.IO.File]::WriteAllText($f, ($lines -join "`n").Replace('\X2\59275F15\X0\', $enc.GetString($sjis)), $enc)
+        [System.IO.File]::WriteAllText($f, ($lines -join "`n").Replace('\X2\88C552A0\X0\', $enc.GetString($sjis)), $enc)
         $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
         $r.Dropped.Count | Should -Be 1
+    }
+
+    It 'takes <name> of <type> as a part: <kept>' -ForEach @(
+        @{ type = 'IFCMEMBER'; name = '大引'; kept = $true }
+        @{ type = 'IFCMEMBER'; name = '軒桁'; kept = $true }
+        @{ type = 'IFCBEAM'; name = '胴差'; kept = $true }
+        @{ type = 'IFCBEAM'; name = '大引'; kept = $true }
+        @{ type = 'IFCCOVERING'; name = '屋根'; kept = $true }
+        @{ type = 'IFCCOVERING'; name = '天井'; kept = $false }
+        @{ type = 'IFCSLAB'; name = '野地板'; kept = $false }
+        @{ type = 'IFCMEMBER'; name = '頭つなぎ'; kept = $false }
+    ) {
+        $f = Join-Path $TestDrive 'part.ifc'
+        $d = Join-Path $TestDrive 'part'
+        $null = New-Item -ItemType Directory -Path $d -Force
+        $last = if ($type -in 'IFCSLAB', 'IFCCOVERING') { ',$' } else { '' }
+        [System.IO.File]::WriteAllText($f, "ISO-10303-21;`nHEADER;`nENDSEC;`nDATA;`n#1=$type('a',#2,'$name',`$,`$,#3,#4,`$$last);")
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $after = & $script:Module { param($p) Read-HkzStepFile $p } $r.Path
+        $after['#1'].Type | Should -Be $(if ($kept) { $type } else { 'IFCBUILDINGELEMENTPROXY' })
+        $r.Unnamed | Should -Be 0
+        $r.Dropped.Count | Should -Be 0
+    }
+
+    It 'expects one row for the beams of one name in a storey' {
+        $f = Join-Path $TestDrive 'same.ifc'
+        $d = Join-Path $TestDrive 'same'
+        $null = New-Item -ItemType Directory -Path $d
+        [System.IO.File]::WriteAllText($f, "ISO-10303-21;`nHEADER;`nENDSEC;`nDATA;`n#1=IFCBEAM('a',#2,'B1',`$,`$,#3,#4,`$);`n#5=IFCBEAM('b',#2,'B1',`$,`$,#3,#4,`$);")
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Unnamed | Should -Be 2
+        $r.Rows | Should -Be 1
     }
 
     It 'keeps the bytes of a file with a byte order mark' {
