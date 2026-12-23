@@ -25,6 +25,7 @@
 
 - [ ] 通り芯の間隔が 910 mm でない所がある物件での、図の編集のコマンドの位置（#88）。今は `Import-HkzIfc` が警告するだけ
 - [ ] 図の編集（#24）の残り: 「壁材種」の表の行の名前は読めない（`-Row` は数で指定。最後の行の選択は Ver.5.20 で確認済み）（`Get-HkzGridLine`・`Remove-HkzBearingWall`・`Set-HkzBrace`・`Undo-HkzEdit`・`Add-HkzColumn`・`Add-HkzBoardWall`・`Move-HkzOpening`・`Resize-HkzOpening`・`Add-HkzDimensionPoint` は Ver.5.20 で確認済み）
+- [ ] `Switch-HkzBeamJoint`（勝ち負け、#81）を、`2階小屋`・`3階小屋`・3 階建ての `2階床`・平屋の `2階床` で確認する。2 階建ての `2階床` と 3 階建ての `3階床` は Ver.5.20 で確認済み（調査 52）
 - [ ] 梁（#26）の残り: 1 本ずつの入力・削除（`Add-HkzBeam`・`Remove-HkzBeam`）と IFC からの読込（`Import-HkzIfc -Beams`）は、梁・桁だけを確認済み（#79。Ver.5.20）。「端部を屋根に吸着する」は寄棟の屋根では効かなかった（調査 50）。ほかの屋根の形は未確認。母屋の部分は扱えない。［1階床］は［梁せい計算］が無効で扱えない（調査 36）。平屋の小屋梁は `2階床` で確認済み（調査 53）。天端の高さと梁の一覧は、画面では読めないので IFC から読む（`Get-HkzIfcBeam`。図の表示は基準からの差で、IFC の Top の差と一致）（`Get-HkzBeam`・`Set-HkzBeamLevel`・`Get-HkzIfcBeam` は Ver.5.20 で確認済み）
 - [ ] `Import-HkzIfc` の既存のデータのプランへの読み込み（#3）の残り: プランの切り替えのコマンド（今のプランが窓から読めない）（選択中のプランへの読み込み `-IntoCurrentPlan` は、プラン 1〜5 で Ver.5.20 で確認済み）
 - [ ] 画像ボタンの値（パネルの大きさ・ボタンの大きさ・位置）が、画面の表示倍率（DPI）によって変わるかを確認する（#6）。窓の大きさでは変わらない（調査 33。docs/tools.md「実行環境」）

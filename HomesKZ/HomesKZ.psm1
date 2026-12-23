@@ -7670,6 +7670,8 @@ middle of a long beam).
 
 .PARAMETER Plan
 The framing plan: 2階小屋 or 2階床 (1 or 2 storeys); 3階小屋, 3階床 or 2階床 (3 storeys).
+Seen working on Ver.5.20: 2階床 of 2 storeys and 3階床 of 3 storeys; the others are not
+verified (docs/roadmap.md).
 
 .PARAMETER GridX
 The place across, as a grid number (Get-HkzGridLine): the crossing of the
