@@ -34,7 +34,7 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
   10. With -Project3 (a copy of a 3-storey project): Open-HkzProject; the
       calculations of 建築基準法 and 住宅性能表示 and 確認申請 must be refused (HomesKZ2 has
       none for 3 storeys); 許容応力度計算 and its report, Export-HkzIfc and Get-HkzIfcBeam,
-      Set-HkzClearHeight -Storey3; then many3.ifc with -Beams and
+      Set-HkzClearHeight -Storey3; then, after closing and opening it again, many3.ifc with -Beams and
       without -Storeys, Set-HkzLoadSetting, and its beams at every level in the IFC exported;
       Close-HkzProject -DiscardChanges
 
@@ -220,6 +220,9 @@ if ($opened) {
         # new data), before the roof: with it, 屋根関連設定 needs 屋根面ピーク風力係数 (survey 40).
         $null = Invoke-Step 'Set-HkzRoofSetting' { Set-HkzRoofSetting -RoofingSpec 'e2e' -UpliftCapacity 2000 -Pitch 4 }
         $null = Invoke-Step 'Invoke-HkzAutoInput 屋根' { Invoke-HkzAutoInput 屋根 }
+        # 屋根面ピーク風力係数 (#84) can be chosen now that there is a roof.
+        $null = Invoke-Step 'Set-HkzRoofSetting -VergeEnd -VergeTop' { Set-HkzRoofSetting -VergeEnd 存在しない -VergeTop 存在しない }
+        $null = Invoke-Step 'Set-HkzBeamMinDepth' { Set-HkzBeamMinDepth -MinDepth @{ '軒桁' = 120; '胴差' = 120 } }
         $null = Invoke-Step 'Invoke-HkzAutoInput 構造区画' { Invoke-HkzAutoInput 構造区画 }
         $null = Invoke-Step 'Invoke-HkzAutoInput 基礎伏図' { Invoke-HkzAutoInput 基礎伏図 }
         $null = Invoke-Step 'Set-HkzFoundationSpec' { Set-HkzFoundationSpec -ShearRebarTie フックあり -BearingCapacity 50 -SlabRebarShort D16 -SlabRebarShortPitch 200 -SlabRebarLong D13 -SlabRebarLongPitch 150 }
@@ -271,6 +274,14 @@ if ($Project3 -and -not (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinu
             ($tops | ForEach-Object { "$($_.Name): $($_.Count)" }) -join ', '
         }
         $null = Invoke-Step '3 storeys: Set-HkzClearHeight -Storey3' { Set-HkzClearHeight -Storey3 2700 }
+        # In a new HomesKZ2: Export-HkzIfc fails on an IFC with beams read after a 伏図 of
+        # other data was shown (docs/survey-results.md 53).
+        $null = Invoke-Step '3 storeys: Close-HkzProject and Open-HkzProject' {
+            $null = Close-HkzProject -DiscardChanges
+            $until = [DateTime]::UtcNow.AddSeconds(30)
+            while ((Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 500 }
+            Open-HkzProject -Path $Project3
+        }
         $many3 = Invoke-Step '3 storeys: Import-HkzIfc -Beams without -Storeys' {
             $r = Import-HkzIfc -Path (Join-Path $root 'HomesKZ\tests\fixtures\many3.ifc') -Beams -DiscardChanges -TimeoutSeconds 600
             if ($r.Storeys -ne 3) { throw "read as $($r.Storeys) storeys" }

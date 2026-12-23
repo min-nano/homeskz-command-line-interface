@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Add-HkzAdditionalLoad', 'Add-HkzBeam', 'Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Add-HkzHorizontalBrace', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBeam', 'Remove-HkzBearingWall', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Set-HkzSiteCondition', 'Undo-HkzEdit')
+            Should -Be @('Add-HkzAdditionalLoad', 'Add-HkzBeam', 'Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Add-HkzHorizontalBrace', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBeam', 'Remove-HkzBearingWall', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBeamMinDepth', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Set-HkzSiteCondition', 'Switch-HkzBeamJoint', 'Undo-HkzEdit')
     }
 
     It 'has a valid manifest' {
@@ -283,6 +283,7 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzFoundationSpec'; params = @{ ShearRebarTie = 'フックあり'; AboveGroundHeight = 400; SlabThickness = 250; SlabAboveGround = 50; CoverAboveGround = 50; CoverInGround = 70; BeamWidth = 150; EmbedmentDepth = 300 } }
         @{ name = 'Set-HkzExternalForce'; params = @{ TerrainCategory = 2 } }
         @{ name = 'Set-HkzRoofSetting'; params = @{ Pitch = 4 } }
+        @{ name = 'Set-HkzRoofSetting'; params = @{ VergeEnd = '存在しない'; VergeTop = '存在する' } }
         @{ name = 'Set-HkzSiteCondition'; params = @{ SeismicZone = 1.0; WindSpeed = 34; SnowDepth = 30 } }
         @{ name = 'Set-HkzSiteCondition'; params = @{ SeismicZone = 1.2 } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '屋根' } }
@@ -294,6 +295,7 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzClearHeight'; params = @{ Storey3 = 2700 } }
         @{ name = 'Add-HkzAdditionalLoad'; params = @{ Storey = 3; Kind = 'Point'; Load = 3000; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '構造区画' } }
+        @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '基礎伏図'; Replace = $true } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図' } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図'; Plan = '3階床' } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図'; Plan = '3階小屋' } }
@@ -601,6 +603,79 @@ Describe 'Import-HkzIfc' {
         Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
         { Import-HkzIfc -Path $ifc -IntoCurrentPlan -ProcessId 1 } | Should -Throw '*no main window*'
         & $script:Module { $script:IfcIntoCurrent } | Should -Be '現在のデータの選択中のプランに読み込む'
+    }
+}
+
+Describe 'the spacing of the grid lines of an IFC (#86)' {
+    It 'reads the spacings of <file>' -ForEach @(
+        @{ file = 'box.ifc'; u = @(9100); v = @(7280) }
+        @{ file = 'many3.ifc'; u = @(3640, 3640, 3640, 3640); v = @(3640, 3640, 3640) }
+    ) {
+        $r = & $script:Module { param($p) Get-HkzIfcGridSpacing $p } (Join-Path $PSScriptRoot "fixtures\$file")
+        $r.U | Should -Be $u
+        $r.V | Should -Be $v
+    }
+
+    It 'reads a file in metres as mm' {
+        $f = Join-Path $TestDrive 'metre.ifc'
+        $n = 10
+        $refs = @{ U = @(); V = @() }
+        $lines = foreach ($k in 'U', 'V') {
+            foreach ($d in '0.', '0.91', '1.82', '2.275') {
+                $a, $b = if ($k -eq 'U') { "($d,-1.)", "($d,5.)" } else { "(-1.,$d)", "(5.,$d)" }
+                "#$n=IFCCARTESIANPOINT($a);"; "#$($n + 1)=IFCCARTESIANPOINT($b);"
+                "#$($n + 2)=IFCPOLYLINE((#$n,#$($n + 1)));"; "#$($n + 3)=IFCGRIDAXIS('a',#$($n + 2),.T.);"
+                $refs[$k] += "#$($n + 3)"; $n += 4
+            }
+        }
+        Set-Content -LiteralPath $f -Value ($lines + "#5=IFCGRID('g',`$,`$,`$,`$,`$,`$,($($refs.U -join ',')),($($refs.V -join ',')),`$);")
+        $r = & $script:Module { param($p) Get-HkzIfcGridSpacing $p } $f
+        $r.U | Sort-Object | Should -Be @(455, 910, 910)
+        $r.V | Sort-Object | Should -Be @(455, 910, 910)
+    }
+
+    It 'reads none from a file without a grid' {
+        $f = Join-Path $TestDrive 'nogrid.ifc'
+        Set-Content -LiteralPath $f -Value 'ISO-10303-21;'
+        $r = & $script:Module { param($p) Get-HkzIfcGridSpacing $p } $f
+        $r.U.Count | Should -Be 0
+        $r.V.Count | Should -Be 0
+    }
+
+    It 'warns when a spacing is not 910 mm, before it looks for HomesKZ2' {
+        $w = $null
+        try { Import-HkzIfc -Path (Join-Path $PSScriptRoot 'fixtures\box.ifc') -ProcessId 1 -WarningVariable w -WarningAction SilentlyContinue } catch { $null = $_ }
+        @($w | Where-Object { "$_" -like '*not all 910 mm apart (7280, 9100 mm)*' }).Count | Should -Be 1
+    }
+}
+
+Describe 'the scaling of the display (#6)' {
+    It 'keeps a new PowerShell not DPI-aware, also after UI Automation is used' {
+        $psd1 = Join-Path (Split-Path -Parent $PSScriptRoot) 'HomesKZ.psd1'
+        $out = powershell -NoProfile -ExecutionPolicy Bypass -Command "Import-Module '$psd1'; `$null = [System.Windows.Automation.AutomationElement]::RootElement.Current.Name; [HomesKZ.Native]::DpiUnaware; [HomesKZ.Native]::KeepDpiUnaware()"
+        @($out) | Should -Be @('True', 'True')
+    }
+}
+
+Describe 'Set-HkzBeamMinDepth (#69)' {
+    It 'looks for HomesKZ2 with <value>' -ForEach @(@{ value = 120 }, @{ value = '120mm' }, @{ value = '無し' }) {
+        { Set-HkzBeamMinDepth -MinDepth @{ '軒桁' = $value; '胴差' = 120 } -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'refuses <why>' -ForEach @(
+        @{ why = 'no part'; depth = @{} }
+        @{ why = 'a part without a depth'; depth = @{ '垂木' = 120 } }
+        @{ why = 'an unknown part'; depth = @{ '梁' = 120 } }
+        @{ why = 'another value'; depth = @{ '軒桁' = '未設定' } }
+    ) {
+        { Set-HkzBeamMinDepth -MinDepth $depth -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+}
+
+Describe 'Switch-HkzBeamJoint (#81)' {
+    It 'looks for HomesKZ2, and has no 1階床' {
+        { Switch-HkzBeamJoint -Plan 3階床 -GridX 41 -GridY 28 -ProcessId 1 } | Should -Throw '*no main window*'
+        { Switch-HkzBeamJoint -Plan 1階床 -GridX 41 -GridY 28 -ProcessId 1 } | Should -Throw
     }
 }
 
