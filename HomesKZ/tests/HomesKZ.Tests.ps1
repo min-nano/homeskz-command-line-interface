@@ -622,6 +622,7 @@ Describe 'Import-HkzIfc -Beams' {
         $path = Join-Path $PSScriptRoot 'fixtures\many3.ifc'
         $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $path "$TestDrive"
         $r.Beams | Should -Be 27
+        $r.Unnamed | Should -Be 27
         $before = & $script:Module { param($p) Read-HkzStepFile $p } $path
         $after = & $script:Module { param($p) Read-HkzStepFile $p } $r.Path
         $after.Count | Should -Be $before.Count
@@ -638,16 +639,43 @@ Describe 'Import-HkzIfc -Beams' {
         }
     }
 
+    It 'keeps the elements whose name, or that of their type, tells HomesKZ2 the part' {
+        $f = Join-Path $TestDrive 'named.ifc'
+        $d = Join-Path $TestDrive 'named'
+        $null = New-Item -ItemType Directory -Path $d
+        $lines = @(
+            'ISO-10303-21;', 'HEADER;', 'ENDSEC;', 'DATA;'
+            "#1=IFCMEMBER('a',#90,'\X2\6BCD5C4B\X0\',`$,`$,#91,#92,`$);"           # 母屋
+            "#2=IFCMEMBER('b',#90,'\X2\57826728\X0\',`$,`$,#91,#92,`$);"           # 垂木
+            "#3=IFCMEMBER('c',#90,'M1',`$,`$,#91,#92,`$);"                            # its type: 母屋
+            "#4=IFCSLAB('d',#90,'\X2\5C4B6839\X0\',`$,`$,#91,#92,`$,.ROOF.);"      # 屋根
+            "#5=IFCMEMBER('e',#90,'\X2\6BCD5C4B\X0\',`$,`$,#91,#92,`$);"           # its type: T
+            "#6=IFCBEAM('f',#90,'\X2\5C0F5C4B6881\X0\',`$,`$,#91,#92,`$);"         # 小屋梁
+            "#7=IFCBEAM('g',#90,'B1',`$,`$,#91,#92,`$);"
+            "#8=IFCMEMBERTYPE('h',#90,'\X2\6BCD5C4B\X0\',`$,`$,`$,`$,`$,`$,.PURLIN.);"
+            "#9=IFCMEMBERTYPE('i',#90,'T',`$,`$,`$,`$,`$,`$,.PURLIN.);"
+            "#10=IFCRELDEFINESBYTYPE('j',#90,`$,`$,(#3),#8);"
+            "#11=IFCRELDEFINESBYTYPE('k',#90,`$,`$,(#5),#9);"
+        )
+        [System.IO.File]::WriteAllText($f, ($lines -join "`n"))
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Beams | Should -Be 2
+        $r.Unnamed | Should -Be 1
+        $after = & $script:Module { param($p) Read-HkzStepFile $p } $r.Path
+        @(1..7 | ForEach-Object { $after["#$_"].Type }) | Should -Be @('IFCMEMBER', 'IFCBUILDINGELEMENTPROXY', 'IFCMEMBER', 'IFCSLAB', 'IFCBUILDINGELEMENTPROXY', 'IFCBEAM', 'IFCBEAM')
+    }
+
     It 'keeps names with quotes, brackets and bytes that are not ASCII' {
         $enc = [System.Text.Encoding]::GetEncoding(28591)
         $f = Join-Path $TestDrive 'src.ifc'
         $d = Join-Path $TestDrive 'copy'
         $null = New-Item -ItemType Directory -Path $d
         $name = "a''b);,(" + [char]0x8F + [char]0xB0
-        [System.IO.File]::WriteAllText($f, "#1=IFCSLAB('g',#2,'$name',`$,`$,#3,#4,`$,.FLOOR.);`n#5=IFCBEAM('h',#2,'x',`$,`$,#3,#4,`$);", $enc)
+        $head = "ISO-10303-21;`nHEADER;`nENDSEC;`nDATA;`n"
+        [System.IO.File]::WriteAllText($f, $head + "#1=IFCSLAB('g',#2,'$name',`$,`$,#3,#4,`$,.FLOOR.);`n#5=IFCBEAM('h',#2,'x',`$,`$,#3,#4,`$);", $enc)
         $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
         $r.Beams | Should -Be 1
-        [System.IO.File]::ReadAllText($r.Path, $enc) | Should -BeExactly "#1=IFCBUILDINGELEMENTPROXY('g',#2,'$name',`$,`$,#3,#4,`$,`$);`n#5=IFCBEAM('h',#2,'x',`$,`$,#3,#4,`$);"
+        [System.IO.File]::ReadAllText($r.Path, $enc) | Should -BeExactly ($head + "#1=IFCBUILDINGELEMENTPROXY('g',#2,'$name',`$,`$,#3,#4,`$,`$);`n#5=IFCBEAM('h',#2,'x',`$,`$,#3,#4,`$);")
     }
 }
 

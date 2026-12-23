@@ -2124,29 +2124,58 @@ function Get-HkzIfcStoreyName([string]$Path) {
     }
 }
 
+# The parts that HomesKZ2 chooses itself at first in the entity table of
+# 「IFC読込設定」, by the name the row shows: that of the type of the element, else its
+# own (docs/survey-results.md 48). Only names that were seen to do so.
+$script:IfcNamedParts = @{
+    IFCMEMBER = '梁|母屋|棟木|隅木|谷木|火打|筋かい'
+    IFCSLAB   = '屋根'
+    IFCBEAM   = '梁|母屋|土台'
+}
+
 # Writes a copy of the IFC file $Path into $Folder for reading its beams, and
-# returns its path and the number of its IfcBeam. The entity table of
+# returns its path, the number of its IfcBeam (Beams) and of those that
+# HomesKZ2 does not take as a part by their name (Unnamed). The entity table of
 # 「IFC読込設定」 does not tell the type of a row, but shows 「読み込まない」 at first
-# for IfcBeam, IfcSlab, IfcCovering and IfcMember only (docs/survey-results.md
-# 4, 8), which are not read then. In the copy the last three are
-# IfcBuildingElementProxy, which the table leaves out: the rows left at
-# 「読み込まない」 are the beams. The bytes of the rest are kept (ISO 8859-1 maps
-# each byte to one character).
+# only for IfcBeam, IfcSlab, IfcCovering and IfcMember whose names tell no part
+# (docs/survey-results.md 4, 8, 48), which are not read then. In the copy those
+# of the last three are IfcBuildingElementProxy, which the table leaves out: the
+# rows left at 「読み込まない」 are the beams. The bytes of the rest are kept
+# (ISO 8859-1 maps each byte to one character).
 function New-HkzBeamIfc([string]$Path, [string]$Folder) {
+    $map = Read-HkzStepFile $Path
+    $typeName = @{}   # element -> the name of its type
+    foreach ($e in @($map.Values | Where-Object { $_.Type -ceq 'IFCRELDEFINESBYTYPE' })) {
+        $f = ConvertFrom-HkzStepArgument $e.Args
+        if ($f.Count -lt 6 -or -not $map.ContainsKey([string]$f[5])) { continue }
+        $t = ConvertFrom-HkzStepArgument $map[[string]$f[5]].Args
+        if ($t.Count -gt 2 -and $t[2]) { foreach ($o in @($f[4])) { $typeName[[string]$o] = [string]$t[2] } }
+    }
+    $named = @{}
+    $beams = 0; $unnamed = 0
+    foreach ($id in $map.Keys) {
+        $type = $map[$id].Type
+        if (-not $script:IfcNamedParts.ContainsKey($type)) { continue }
+        $f = ConvertFrom-HkzStepArgument $map[$id].Args
+        $name = if ($typeName.ContainsKey($id)) { $typeName[$id] } elseif ($f.Count -gt 2) { [string]$f[2] } else { '' }
+        if ($name -cmatch $script:IfcNamedParts[$type]) { $named[$id] = $true }
+        if ($type -ceq 'IFCBEAM') { $beams++; if (-not $named.ContainsKey($id)) { $unnamed++ } }
+    }
     $enc = [System.Text.Encoding]::GetEncoding(28591)
     $text = [System.IO.File]::ReadAllText($Path, $enc)
-    $rx = [regex]"(=\s*)IFC(SLAB|COVERING|MEMBER)\s*\(((?:'(?:[^']|'')*'|[^;'])*)\)(\s*;)"
+    $rx = [regex]"(#\d+)(\s*=\s*)IFC(SLAB|COVERING|MEMBER)\s*\(((?:'(?:[^']|'')*'|[^;'])*)\)(\s*;)"
     $text = $rx.Replace($text, [System.Text.RegularExpressions.MatchEvaluator] {
             param($m)
+            if ($named.ContainsKey($m.Groups[1].Value)) { return $m.Value }
             # The 9th attribute: CompositionType, where IfcSlab and IfcCovering
             # have their PredefinedType and IfcMember has none.
-            $a = $m.Groups[3].Value
-            if ($m.Groups[2].Value -cne 'MEMBER') { $a = $a.Substring(0, $a.LastIndexOf(',')) }
-            $m.Groups[1].Value + 'IFCBUILDINGELEMENTPROXY(' + $a + ',$)' + $m.Groups[4].Value
+            $a = $m.Groups[4].Value
+            if ($m.Groups[3].Value -cne 'MEMBER') { $a = $a.Substring(0, $a.LastIndexOf(',')) }
+            $m.Groups[1].Value + $m.Groups[2].Value + 'IFCBUILDINGELEMENTPROXY(' + $a + ',$)' + $m.Groups[5].Value
         })
     $copy = Join-Path $Folder ([System.IO.Path]::GetFileName($Path))
     [System.IO.File]::WriteAllText($copy, $text, $enc)
-    return [pscustomobject]@{ Path = $copy; Beams = [regex]::Matches($text, '=\s*IFCBEAM\s*\(').Count }
+    return [pscustomobject]@{ Path = $copy; Beams = $beams; Unnamed = $unnamed }
 }
 
 # The number of storeys to read from the storey names $Names of the IFC and
@@ -2220,15 +2249,16 @@ warning (Ver.5.20). The data is not saved: Save-HkzProject keeps it, closing
 without saving drops it.
 
 .PARAMETER Beams
-Read the IfcBeam elements as 「梁・桁」. Without it, only those that HomesKZ2
-sets to 「梁・桁」 itself (such as beams with a type) are read, and a warning tells
-that the file has IfcBeam. HomesKZ2
-is given a copy of the file, in a temporary folder, in which IfcSlab,
-IfcCovering and IfcMember (which are not read either way) are
-IfcBuildingElementProxy: the entity table does not tell which rows are beams
-otherwise. Throws, before anything is read, if more rows were set than the
-file has IfcBeam; warns if fewer were (beams with a type are 梁・桁 at first,
-those of one type in one row).
+Read the IfcBeam elements as 「梁・桁」. HomesKZ2 chooses the part of an element
+itself when its name (that of its type, if it has one) tells it, such as 小屋梁,
+土台 or 母屋: those keep that part. Without -Beams, only those are read, and a
+warning tells that the file has IfcBeam.
+HomesKZ2 is given a copy of the file, in a temporary folder, in which the
+IfcSlab, IfcCovering and IfcMember whose name tells no part (which are not read
+either way) are IfcBuildingElementProxy: the entity table does not tell which
+rows are beams otherwise. Throws, before anything is read, if more rows were
+set than the file has such IfcBeam; warns if fewer were (beams of one type share
+a row).
 The shape of a beam must be its section (width x depth) extruded along it.
 The plan (伏図) a beam goes to is that of the storey that contains it
 (IfcRelContainedInSpatialStructure): the beams of the top roof must be in the
@@ -2286,7 +2316,7 @@ function Import-HkzIfc {
 
     if (-not $Beams) {
         $n = @(Select-String -LiteralPath $Path -Pattern '=\s*IFCBEAM\s*\(' -AllMatches | ForEach-Object Matches).Count
-        if ($n -gt 0) { Write-Warning "the IFC has $n IfcBeam: without -Beams, only those that HomesKZ2 takes as beams itself (such as beams with a type) are read" }
+        if ($n -gt 0) { Write-Warning "the IFC has $n IfcBeam: without -Beams, only those whose name (that of the type, if any) tells HomesKZ2 the part, such as 小屋梁, are read" }
     }
 
     $lock = Enter-HkzLock
@@ -2354,10 +2384,10 @@ function Import-HkzIfc {
         if ($grids -lt 1) { throw (New-HkzError 'no IfcGrid row in the entity table') }
         Write-Verbose "IfcGrid rows set to 通り芯: $grids"
         if ($Beams) {
-            if ($counts.Unread -gt $beamCount) { throw (New-HkzError "set $($counts.Unread) rows of the entity table to 梁・桁, but the IFC has $beamCount IfcBeam: nothing was read") }
-            # Beams with a type, or a name such as 「木梁:小屋梁:…」, are 梁・桁 at first,
-            # those of one type in one row (docs/survey-results.md 46).
-            if ($counts.Unread -lt $beamCount) { Write-Warning "set $($counts.Unread) rows of the entity table to 梁・桁, for $beamCount IfcBeam: the others should be rows that HomesKZ2 set to 梁・桁 itself (beams with a type share a row). Check the beams read (Export-HkzIfc, Get-HkzIfcBeam)" }
+            $want = $copy.Unnamed
+            if ($counts.Unread -gt $want) { throw (New-HkzError "set $($counts.Unread) rows of the entity table to 梁・桁, but the IFC has $want IfcBeam whose name tells no part: nothing was read") }
+            # Beams of one type share a row.
+            if ($counts.Unread -lt $want) { Write-Warning "set $($counts.Unread) rows of the entity table to 梁・桁, for $want IfcBeam whose name tells no part (beams of one type share a row). Check the beams read (Export-HkzIfc, Get-HkzIfcBeam)" }
         }
         $null = Invoke-HkzButton $set 'OK'
         } catch { $err = $_; & $cancelSet; throw $err }
