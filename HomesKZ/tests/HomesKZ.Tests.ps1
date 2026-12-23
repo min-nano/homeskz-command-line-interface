@@ -661,8 +661,43 @@ Describe 'Import-HkzIfc -Beams' {
         $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
         $r.Beams | Should -Be 2
         $r.Unnamed | Should -Be 1
+        $r.Rows | Should -Be 1
+        $r.Dropped.Count | Should -Be 0
         $after = & $script:Module { param($p) Read-HkzStepFile $p } $r.Path
         @(1..7 | ForEach-Object { $after["#$_"].Type }) | Should -Be @('IFCMEMBER', 'IFCBUILDINGELEMENTPROXY', 'IFCMEMBER', 'IFCSLAB', 'IFCBUILDINGELEMENTPROXY', 'IFCBEAM', 'IFCBEAM')
+    }
+
+    It 'tells the names left out that HomesKZ2 may read, and the rows of the beams' {
+        $f = Join-Path $TestDrive 'dropped.ifc'
+        $d = Join-Path $TestDrive 'dropped'
+        $null = New-Item -ItemType Directory -Path $d
+        $lines = @(
+            'ISO-10303-21;', 'HEADER;', "FILE_SCHEMA(('IFC2X3'));", 'ENDSEC;', 'DATA;'
+            "#1=IFCMEMBER('a',#90,'\X2\59275F15\X0\',`$,`$,#91,#92,`$);"           # 大引
+            "#2=IFCCOVERING('b',#90,'C1',`$,`$,#91,#92,`$,.ROOFING.);"
+            "#3=IFCBEAM('c',#90,'B1',`$,`$,#91,#92,`$);"
+            "#4=IFCBEAM('d',#90,'B2',`$,`$,#91,#92,`$);"
+            "#5=IFCBEAM('e',#90,'B3',`$,`$,#91,#92,`$);"
+            "#6=IFCBEAMTYPE('f',#90,'TB1',`$,`$,`$,`$,`$,`$,.BEAM.);"
+            "#7=IFCRELDEFINESBYTYPE('g',#90,`$,`$,(#3,#4),#6);"
+        )
+        [System.IO.File]::WriteAllText($f, ($lines -join "`n"))
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Dropped | Should -Be @([string][char]0x5927 + [char]0x5F15)
+        $r.Unnamed | Should -Be 3
+        $r.Rows | Should -Be 2
+        # The same names as raw Shift_JIS bytes are not decoded: told too.
+        $sjis = [byte[]](0x95, 0xEA, 0x89, 0xAE)
+        $enc = [System.Text.Encoding]::GetEncoding(28591)
+        [System.IO.File]::WriteAllText($f, ($lines -join "`n").Replace('\X2\59275F15\X0\', $enc.GetString($sjis)), $enc)
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Dropped.Count | Should -Be 1
+    }
+
+    It 'rejects a schema other than IFC2X3' {
+        $f = Join-Path $TestDrive 'ifc4.ifc'
+        [System.IO.File]::WriteAllText($f, "ISO-10303-21;`nHEADER;`nFILE_SCHEMA(('IFC4'));`nENDSEC;`nDATA;`n#1=IFCBEAM('a',#2,'B1',`$,`$,#3,#4,`$,.BEAM.);")
+        { & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $TestDrive } | Should -Throw '*IFC2X3*'
     }
 
     It 'keeps names with quotes, brackets and bytes that are not ASCII' {
