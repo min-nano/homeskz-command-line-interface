@@ -608,6 +608,10 @@ $script:ManualDepthNotice = '手入力した梁せいが算定で求めた梁せ
 # On going to another plan after 梁せい計算, the plans whose computed depths changed (docs/survey-results.md 52).
 $script:AutoDepthNotice = '以下の伏図の横架材で梁せい自動算定結果が変わりました。'
 
+# While an IFC is read, and in 許容応力度計算: the wind areas cannot be computed, such
+# as with a flat roof in the storey below it (docs/survey-results.md 52, #84).
+$script:RoofAreaNotice = '見付面積の計算が行えませんでした'
+
 $script:PassingNotices = @('構造EXVer.5.11より、『グレー本2025年版』に準拠しました。')
 
 # The message boxes of HomesKZ2 shown now (title 「ホームズ君「構造EX」」 or
@@ -2496,6 +2500,7 @@ function Import-HkzIfc {
         # After OK: 「建物概要」, then the message 「IFCファイルを読み込みました。」. Any
         # other message is a failure (such as a height that is not accepted).
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        $area = ''   # the text of $script:RoofAreaNotice, when it came
         while ($true) {
             if ([DateTime]::UtcNow -gt $deadline) { throw (New-HkzError "the IFC was not read within $TimeoutSeconds s") }
             Start-Sleep -Milliseconds 500
@@ -2505,6 +2510,8 @@ function Import-HkzIfc {
             if ($messages.Count -eq 0) { continue }
             $text = $messages[0].Text
             if ($text.StartsWith('IFCファイルを読み込みました。')) { $null = Invoke-HkzButton $messages[0] 'OK'; break }
+            # HomesKZ2 goes on reading after this one (docs/survey-results.md 52).
+            if ($text.StartsWith($script:RoofAreaNotice, [StringComparison]::Ordinal)) { $area = $text -replace '\s+', ' '; $null = Invoke-HkzButton $messages[0] 'OK'; continue }
             if ($text.EndsWith('を保存しますか？')) {
                 # The data open now has changes that are not saved.
                 if ($DiscardChanges) { $null = Invoke-HkzButton $messages[0] 'いいえ(&N)'; Write-Verbose "discarded: $text"; continue }
@@ -2516,6 +2523,7 @@ function Import-HkzIfc {
             Start-Sleep -Milliseconds 300; & $cancelSet   # such as 「高さ設定が未設定の箇所があります。」: the settings stay open
             throw (New-HkzError "HomesKZ2 says: $text")
         }
+        if ($area) { Write-Warning "HomesKZ2 says: $area The IFC was read, but 許容応力度計算 stops with the same message. Put the roof (IfcSlab .ROOF.) in the storey of the roof (RF), not in the storey below it, and read the IFC again" }
         [pscustomobject]@{
             Path    = $Path
             Storeys = $count
@@ -3684,10 +3692,17 @@ The roof pitch (寸, such as 4 for 4寸) of 「①②③の検定に使用する
 It must be that of the roof of the CAD input (Invoke-HkzAutoInput 屋根), or
 許容応力度計算 has the input error 「屋根関連設定で設定された屋根勾配とCAD入力された屋根の
 勾配が一致しません。」. HomesKZ2 refuses OK while the specification and the uplift
-load are empty: give them too in new data. Once the CAD input has roofs,
+load are empty: give them too in new data. Once the building has roofs,
 HomesKZ2 refuses OK until 「屋根面ピーク風力係数」 is set (「屋根面ピーク風力係数で
-未設定の項目があります。…」, thrown; survey 40): set this before
-Invoke-HkzAutoInput 屋根.
+未設定の項目があります。…」, thrown; survey 40): give -VergeEnd and -VergeTop too.
+
+.PARAMETER VergeEnd
+Whether the roofs have 「けらば先端」 of 「屋根面ピーク風力係数」: 存在する or 存在しない.
+Chosen for every roof pitch that the dialog lists. The building must have a
+roof already (an ArgumentException is thrown if not, and nothing is changed).
+
+.PARAMETER VergeTop
+The same for 「けらば頂部」.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -3704,6 +3719,10 @@ function Set-HkzRoofSetting {
         [double]$UpliftCapacity,
         [ValidateRange(0, 20)]
         [double]$Pitch,
+        [ValidateSet('存在する', '存在しない')]
+        [string]$VergeEnd,
+        [ValidateSet('存在する', '存在しない')]
+        [string]$VergeTop,
         [int]$ProcessId,
         [ValidateRange(1, 3600)]
         [int]$TimeoutSeconds = 120
@@ -3713,11 +3732,19 @@ function Set-HkzRoofSetting {
     if ($PSBoundParameters.ContainsKey('RoofingSpec')) { $fields['仕様：'] = $RoofingSpec }
     if ($PSBoundParameters.ContainsKey('UpliftCapacity')) { $fields['短期許容引き上げ荷重：'] = $UpliftCapacity.ToString([System.Globalization.CultureInfo]::InvariantCulture) }
     if ($PSBoundParameters.ContainsKey('Pitch')) { $fields['屋根勾配'] = $Pitch.ToString([System.Globalization.CultureInfo]::InvariantCulture) }
-    if ($fields.Count -eq 0) { throw (New-Object System.ArgumentException 'Give at least one of -RoofingSpec, -UpliftCapacity and -Pitch.') }
+    # Column of 「屋根面ピーク風力係数」 -> choice.
+    $peaks = [ordered]@{}
+    if ($PSBoundParameters.ContainsKey('VergeEnd')) { $peaks['けらば先端'] = $VergeEnd }
+    if ($PSBoundParameters.ContainsKey('VergeTop')) { $peaks['けらば頂部'] = $VergeTop }
+    if ($fields.Count + $peaks.Count -eq 0) { throw (New-Object System.ArgumentException 'Give at least one of -RoofingSpec, -UpliftCapacity, -Pitch, -VergeEnd and -VergeTop.') }
     $lock = Enter-HkzLock
     try {
         $dialog = (Open-HkzInputDialog $ProcessId '計算' '屋根関連設定' '屋根関連設定' $TimeoutSeconds)[0]
         try {
+            if ($peaks.Count -gt 0) {
+                $columns = Get-HkzRoofPeakCombo $dialog
+                foreach ($k in $peaks.Keys) { foreach ($c in $columns[$k]) { Set-HkzComboItem $c $peaks[$k] $k } }
+            }
             # The labels cover their edit boxes: take the edit box on each label's line.
             foreach ($k in $fields.Keys) {
                 $edit = Get-HkzEditOnLine $dialog (Get-HkzLabelLoose $dialog $k)
@@ -3729,16 +3756,49 @@ function Set-HkzRoofSetting {
         } catch { Stop-HkzInputDialog $dialog; throw }
         Close-HkzInputDialog $dialog $script:ResetNotices $TimeoutSeconds
         $out = [ordered]@{ RoofingSpec = $RoofingSpec; UpliftCapacity = $UpliftCapacity }
-        if ($PSBoundParameters.ContainsKey('Pitch')) {
-            # Read back the pitch HomesKZ2 kept (it may show 4 as 「4.0」).
+        if ($PSBoundParameters.ContainsKey('Pitch') -or $peaks.Count -gt 0) {
+            # Read back what HomesKZ2 kept (it may show the pitch 4 as 「4.0」).
             $dialog = (Open-HkzInputDialog $ProcessId '計算' '屋根関連設定' '屋根関連設定' $TimeoutSeconds)[0]
-            try { $kept = [HomesKZ.Native]::Text((Get-HkzEditOnLine $dialog (Get-HkzLabelLoose $dialog '屋根勾配'))) } finally { Stop-HkzInputDialog $dialog }
+            try {
+                $kept = [HomesKZ.Native]::Text((Get-HkzEditOnLine $dialog (Get-HkzLabelLoose $dialog '屋根勾配')))
+                if ($peaks.Count -gt 0) {
+                    $columns = Get-HkzRoofPeakCombo $dialog
+                    foreach ($k in $peaks.Keys) {
+                        foreach ($c in $columns[$k]) {
+                            $i = [HomesKZ.Native]::ComboCur($c)
+                            $now = if ($i -ge 0) { @([HomesKZ.Native]::ComboItems($c))[$i] } else { '' }
+                            if ($now -cne $peaks[$k]) { throw (New-HkzError "「$k」 of 「屋根関連設定」 shows '$now', not '$($peaks[$k])'") }
+                        }
+                    }
+                }
+            } finally { Stop-HkzInputDialog $dialog }
+        }
+        if ($peaks.Contains('けらば先端')) { $out.VergeEnd = $VergeEnd }
+        if ($peaks.Contains('けらば頂部')) { $out.VergeTop = $VergeTop }
+        if ($PSBoundParameters.ContainsKey('Pitch')) {
             $v = 0.0
             if (-not [double]::TryParse($kept, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v) -or [Math]::Abs($v - $Pitch) -gt 0.005) { throw (New-HkzError "「屋根勾配」 of 「屋根関連設定」 shows '$kept', not $Pitch") }
             $out.Pitch = $v
         }
         [pscustomobject]$out
     } finally { Exit-HkzLock $lock }
+}
+
+# The combo boxes of 「屋根面ピーク風力係数」 of 「屋根関連設定」 that can be used, one per
+# roof pitch, by column: two columns of 5, 「けらば先端」 on the left and 「けらば頂部」 on
+# the right; those of no roof are disabled (docs/survey-results.md 52).
+function Get-HkzRoofPeakCombo($Dialog) {
+    $combos = @(Get-HkzChild $Dialog.Hwnd | Where-Object {
+            $_.Visible -and $_.Class -like '*COMBOBOX*' -and $_.Enabled -and
+            (@([HomesKZ.Native]::ComboItems($_.Hwnd)) -join '/') -ceq '未設定/存在する/存在しない'
+        })
+    if ($combos.Count -eq 0) { throw (New-Object System.ArgumentException '「屋根面ピーク風力係数」 cannot be chosen: the building has no roof yet (read an IFC with a roof, or Invoke-HkzAutoInput 屋根). Nothing was changed') }
+    $lefts = @($combos | ForEach-Object { $_.Rect[0] } | Sort-Object -Unique)
+    if ($lefts.Count -ne 2) { throw (New-HkzError "expected 2 columns of 「屋根面ピーク風力係数」, found $($lefts.Count)") }
+    return @{
+        'けらば先端' = @($combos | Where-Object { $_.Rect[0] -eq $lefts[0] } | ForEach-Object Hwnd)
+        'けらば頂部' = @($combos | Where-Object { $_.Rect[0] -eq $lefts[1] } | ForEach-Object Hwnd)
+    }
 }
 
 <#
@@ -3999,11 +4059,9 @@ REPLACES the roofs entered or edited by hand; answers OK to 「手入力・編�
 message for 1.5 s, then closes 「屋根(手入力・編集)」. If 「屋根(自動生成)」 stays
 open (not surveyed), it is left as it is and an error is thrown. The roofs
 made cannot be read (the plan does not change: docs/survey-results.md 40).
-Run Set-HkzRoofSetting first: with roofs, HomesKZ2 refuses OK of 「屋根関連設定」
-until the peak wind pressure coefficients of the roof (屋根面ピーク風力係数) are
-set, which the command does not do
-(docs/survey-results.md 39). Set the same pitch in 「屋根関連設定」
-(Set-HkzRoofSetting -Pitch).
+With roofs, HomesKZ2 refuses OK of 「屋根関連設定」 until the peak wind pressure
+coefficients of the roof (屋根面ピーク風力係数) are set: run Set-HkzRoofSetting with
+-VergeEnd and -VergeTop after this, and with the same pitch (-Pitch).
 
 .PARAMETER Target
 構造区画, 基礎伏図, 梁伏図 or 屋根.

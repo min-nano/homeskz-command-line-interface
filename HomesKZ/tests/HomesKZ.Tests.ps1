@@ -283,6 +283,7 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzFoundationSpec'; params = @{ ShearRebarTie = 'フックあり'; AboveGroundHeight = 400; SlabThickness = 250; SlabAboveGround = 50; CoverAboveGround = 50; CoverInGround = 70; BeamWidth = 150; EmbedmentDepth = 300 } }
         @{ name = 'Set-HkzExternalForce'; params = @{ TerrainCategory = 2 } }
         @{ name = 'Set-HkzRoofSetting'; params = @{ Pitch = 4 } }
+        @{ name = 'Set-HkzRoofSetting'; params = @{ VergeEnd = '存在しない'; VergeTop = '存在する' } }
         @{ name = 'Set-HkzSiteCondition'; params = @{ SeismicZone = 1.0; WindSpeed = 34; SnowDepth = 30 } }
         @{ name = 'Set-HkzSiteCondition'; params = @{ SeismicZone = 1.2 } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '屋根' } }
