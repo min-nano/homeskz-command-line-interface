@@ -2348,7 +2348,7 @@ bea57f2 の `Import-HkzIfc -Beams` を、`-Beams` なしの読込と、`Export-H
 | 所属階（3200／5950／8700） | 入る伏図 |
 | --- | --- |
 | 2F／3F／RF、2B／3B／RF | 2階床に 3200、3階床に 5950、3階小屋に 8700 |
-| 1F／2F／RF | 5950 の梁が、2750 上げた梁として 2階床に入り、3階床は空。3200 の梁は 2階床に出ない（1階床は見ていない） |
+| 1F／2F／RF | 5950 の梁が、2750 上げた梁として 2階床に入り、3階床は空。3200 の梁は 1階床にも 2階床にも見えないが、`Export-HkzIfc` には 12 本とも出る |
 
 ## 通り芯と原点（#86）
 
@@ -2362,3 +2362,8 @@ bea57f2 の `Import-HkzIfc -Beams` を、`-Beams` なしの読込と、`Export-H
 # 調査 53（2026-12-23、Ver.5.20。未確認のまま残っていた項目）
 
 - プラン 4・5（#3）: プラン 2〜5 を順に作り、4 と 5 に box.ifc を `Import-HkzIfc -IntoCurrentPlan` で読んだ（29 秒・25 秒）。どちらも box.ifc の内容になり、プラン 1・2・3 の IFC は読む前と同じ。プラン 3 を作った時点で計算の状態は「未」になる（調査 38 と同じ）
+- 平屋の小屋梁（#26。910 mm の IFC、`-Plan 2階床`）: `Get-HkzBeam`・`Set-HkzBeamLevel -Offset 100`（天端 3200 → 3300）・`Add-HkzBeam`・`Remove-HkzBeam` と、それぞれの直後の `Undo-HkzEdit`（図の画素の差 0）は想定どおり。`2階小屋` は「平屋では2階小屋伏図は入力できません。」の例外。足した梁は、梁せい計算の前は `Depth` が空で、`Export-HkzIfc` に出ない。`Export-HkzIfc` の後の `Undo-HkzEdit` は、図の画面から離れているので「expected 1 drawing … found 0」の例外
+- 線荷重・点荷重（#66。2 階建てのサンプルの複製）: 1 階に線荷重 5000 N/m を 3.64 m、2 階に点荷重 20000 N を足し、許容応力度計算の計算書「5.3.6」を前後で比べた。重量 Wi は 1 階が 18.20 kN、2 階が 20.00 kN 増え、足した荷重と一致した。地震力 QEi も増えた（2 階 34.17 → 40.33 kN、1 階 66.40 → 75.95 kN）
+- 設計者情報: 一度も設定していないデータで［計算書印刷］を押すと「設計者情報が未設定です。設定を行いますか？…」が出て、［はい］で開く窓に 1 行目を入れて OK した後は出ない。IFC を読んだだけのデータの `Set-HkzDesignerInfo` は「壁量計算や柱の小径判定のための条件が未設定です。…」の例外になる（コマンドで設定した後の確認ではない）
+- 知らないメッセージ（#12）: IFC から読んだ 3 階建ての `Export-HkzAllowableStressReport` が「建物及び設計概要が未設定です。」を閉じて例外にした。「建物及び設計概要」と「1.1 建築物の概要」の窓が残った。ほかに窓の残った例外は無い
+- 陸屋根の 3 階建ての通し（918d563）: 読込 → `Set-HkzLoadSetting` → `Set-HkzExternalForce` → `Set-HkzRoofSetting`（1 回で全て）→ `Set-HkzFoundationSpec` → `Set-HkzBeamMinDepth` → `Invoke-HkzAutoInput 構造区画` → `Add-HkzBoardWall`（各階 4 枚、1 枚 約 30 秒）→ `Invoke-HkzAutoInput 基礎伏図 -Replace` → `Invoke-HkzBeamCalc` → `Invoke-HkzAllowableStressCalc -CautionsChecked`。手の操作なしで計算が終わった（約 9 分。不備 0、注意 2、検定 1250 件、NG 30 件）

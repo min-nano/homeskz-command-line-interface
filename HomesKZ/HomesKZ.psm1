@@ -4928,6 +4928,7 @@ function Export-HkzAllowableStressReport {
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens['計算']
         $procId = $main.ProcessId
+        $before = @(Get-HkzTopWindow -ProcessId $procId | ForEach-Object { $_.Hwnd })
         $null = Invoke-HkzPress (Get-HkzButtonLoose $main '計算書印刷').Hwnd
         $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
         $unread = 0
@@ -4956,6 +4957,13 @@ function Export-HkzAllowableStressReport {
             if ($msg.Count -eq 0) { $unread = 0; continue }
             if (++$unread -lt 4) { continue }
             Close-HkzMessage $msg[0]
+            # 「建物及び設計概要が未設定です。」 leaves its windows to fill in open
+            # (docs/survey-results.md 53): closed, the one on top first.
+            Start-Sleep -Milliseconds 500
+            foreach ($w in @(Get-HkzTopWindow -ProcessId $procId | Where-Object { $before -notcontains $_.Hwnd })) {
+                if (-not [HomesKZ.Native]::IsWindow($w.Hwnd) -or -not [HomesKZ.Native]::IsWindowVisible($w.Hwnd)) { continue }
+                try { Close-HkzWindow $w } catch { Write-Warning "could not close '$($w.Title)' (close it on the screen before the next command): $($_.Exception.Message)" }
+            }
             throw (New-HkzError "HomesKZ2 says: $($msg[0].Text)")
         }
         $null = Invoke-HkzButton $dialog 'PDF出力'
