@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBearingWall', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Undo-HkzEdit')
+            Should -Be @('Add-HkzAdditionalLoad', 'Add-HkzBeam', 'Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Add-HkzHorizontalBrace', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBeam', 'Remove-HkzBearingWall', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Set-HkzSiteCondition', 'Undo-HkzEdit')
     }
 
     It 'has a valid manifest' {
@@ -280,10 +280,23 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzRoofSetting'; params = @{ RoofingSpec = 'test'; UpliftCapacity = 2000 } }
         @{ name = 'Set-HkzFoundationSpec'; params = @{ ShearRebarTie = 'フックあり' } }
         @{ name = 'Set-HkzFoundationSpec'; params = @{ BearingCapacity = 50; SlabRebarShort = 'D16'; SlabRebarShortPitch = 200 } }
+        @{ name = 'Set-HkzFoundationSpec'; params = @{ ShearRebarTie = 'フックあり'; AboveGroundHeight = 400; SlabThickness = 250; SlabAboveGround = 50; CoverAboveGround = 50; CoverInGround = 70; BeamWidth = 150; EmbedmentDepth = 300 } }
+        @{ name = 'Set-HkzExternalForce'; params = @{ TerrainCategory = 2 } }
+        @{ name = 'Set-HkzRoofSetting'; params = @{ Pitch = 4 } }
+        @{ name = 'Set-HkzSiteCondition'; params = @{ SeismicZone = 1.0; WindSpeed = 34; SnowDepth = 30 } }
+        @{ name = 'Set-HkzSiteCondition'; params = @{ SeismicZone = 1.2 } }
+        @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '屋根' } }
+        @{ name = 'Add-HkzHorizontalBrace'; params = @{ Storey = 1; Point = @(10, 10, 12, 10, 12, 12, 10, 12) } }
+        @{ name = 'Add-HkzAdditionalLoad'; params = @{ Storey = 1; Kind = 'Line'; Load = 5000; Member = 3; SeismicLayer = 'A'; Point = @(10, 10, 12, 10) } }
+        @{ name = 'Add-HkzAdditionalLoad'; params = @{ Storey = 1; Kind = 'Point'; Load = 3000; Member = 2; SeismicLayer = 'C'; Point = @(10, 10) } }
         @{ name = 'Set-HkzDesignerInfo'; params = @{ Line1 = '（仮称）設計事務所'; PostalCode = '000-0000' } }
         @{ name = 'Set-HkzClearHeight'; params = @{ Storey1 = 2800 } }
+        @{ name = 'Set-HkzClearHeight'; params = @{ Storey3 = 2700 } }
+        @{ name = 'Add-HkzAdditionalLoad'; params = @{ Storey = 3; Kind = 'Point'; Load = 3000; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '構造区画' } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図' } }
+        @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図'; Plan = '3階床' } }
+        @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図'; Plan = '3階小屋' } }
     ) {
         { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
     }
@@ -294,15 +307,35 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Set-HkzFoundationSpec'; why = 'an unknown tie'; params = @{ ShearRebarTie = 'なし' } }
         @{ name = 'Set-HkzFoundationSpec'; why = 'no setting'; params = @{} }
         @{ name = 'Set-HkzFoundationSpec'; why = 'a bar that is not D..'; params = @{ SlabRebarLong = '13' } }
+        @{ name = 'Set-HkzFoundationSpec'; why = 'a size of 0'; params = @{ SlabThickness = 0 } }
+        @{ name = 'Set-HkzExternalForce'; why = 'no setting'; params = @{} }
+        @{ name = 'Set-HkzExternalForce'; why = 'a terrain category of 5'; params = @{ TerrainCategory = 5 } }
+        @{ name = 'Set-HkzRoofSetting'; why = 'no setting'; params = @{} }
+        @{ name = 'Set-HkzSiteCondition'; why = 'no setting'; params = @{} }
+        @{ name = 'Set-HkzSiteCondition'; why = 'a zone factor of 3'; params = @{ SeismicZone = 3 } }
+        @{ name = 'Set-HkzSiteCondition'; why = 'a zone factor with 3 decimals'; params = @{ SeismicZone = 0.125 } }
+        @{ name = 'Add-HkzAdditionalLoad'; why = 'storey 4'; params = @{ Storey = 4; Kind = 'Point'; Load = 1; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }
+        @{ name = 'Add-HkzHorizontalBrace'; why = 'two corners'; params = @{ Storey = 1; Point = @(10, 10, 12, 10) } }
+        @{ name = 'Add-HkzHorizontalBrace'; why = 'an odd count'; params = @{ Storey = 1; Point = @(10, 10, 12, 10, 12) } }
+        @{ name = 'Add-HkzAdditionalLoad'; why = 'one point for a line'; params = @{ Storey = 1; Kind = 'Line'; Load = 5000; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }
+        @{ name = 'Add-HkzAdditionalLoad'; why = 'two points for a point load'; params = @{ Storey = 1; Kind = 'Point'; Load = 5000; Member = 1; SeismicLayer = 'A'; Point = @(10, 10, 12, 10) } }
+        @{ name = 'Add-HkzAdditionalLoad'; why = 'a load of 0'; params = @{ Storey = 1; Kind = 'Point'; Load = 0; Member = 1; SeismicLayer = 'A'; Point = @(10, 10) } }
+        @{ name = 'Add-HkzAdditionalLoad'; why = 'a member 4'; params = @{ Storey = 1; Kind = 'Point'; Load = 1; Member = 4; SeismicLayer = 'A'; Point = @(10, 10) } }
         @{ name = 'Set-HkzDesignerInfo'; why = 'a line feed'; params = @{ Line1 = "a`nb" } }
         @{ name = 'Set-HkzClearHeight'; why = 'no storey'; params = @{} }
         @{ name = 'Set-HkzDesignerInfo'; why = 'both -ShowInFooter and -HideInFooter'; params = @{ ShowInFooter = $true; HideInFooter = $true } }
         @{ name = 'Invoke-HkzAutoInput'; why = 'an unknown target'; params = @{ Target = '伏図' } }
+        @{ name = 'Invoke-HkzAutoInput'; why = '-Plan without 梁伏図'; params = @{ Target = '構造区画'; Plan = '3階床' } }
     ) {
         $err = $null
         try { & $name @params -ProcessId 1 } catch { $err = $_ }
         $err | Should -Not -BeNullOrEmpty
         "$err" | Should -Not -BeLike '*no main window*'
+    }
+
+    It 'tells the framing plans, which have the same buttons, by the status bar (#65)' {
+        $screens = & $script:Module { $script:InputScreens }
+        foreach ($plan in '2階床', '3階床', '3階小屋') { $screens["${plan}伏図"].Status | Should -Be "【${plan}伏図】" }
     }
 
     It 'never shows the input screens with a text button' {
@@ -529,11 +562,204 @@ Describe 'Import-HkzIfc' {
         { Import-HkzIfc -Path $ifc -Storeys $_ -ProcessId 1 } | Should -Throw '*no main window*'
     }
 
+    It 'reads <storeys> storeys from <file> without -Storeys' -ForEach @(
+        @{ file = 'box.ifc'; storeys = 1 }
+        @{ file = 'box2.ifc'; storeys = 2 }
+        @{ file = 'box3.ifc'; storeys = 3 }
+    ) {
+        $path = Join-Path $PSScriptRoot "fixtures\$file"
+        & $script:Module { param($p) Resolve-HkzIfcStorey @(Get-HkzIfcStoreyName $p) $null } $path | Should -Be $storeys
+    }
+
+    It 'decodes the storey names of the IFC' {
+        $ifc = Join-Path $TestDrive 'names.ifc'
+        Set-Content -LiteralPath $ifc -Value "#1=IFCBUILDINGSTOREY('a',#2,'\X2\00310046\X0\','d,e',$,#3,$,$,.ELEMENT.,450.);"
+        & $script:Module { param($p) @(Get-HkzIfcStoreyName $p) } $ifc | Should -Be '1F'
+    }
+
+    It 'takes the number of storeys from -Levels' {
+        & $script:Module { Resolve-HkzIfcStorey @() @{ '3階小屋梁天端' = 'R' } } | Should -Be 3
+        & $script:Module { Resolve-HkzIfcStorey @('FD', '1F', 'RF') @{ '2階小屋梁天端' = 'R' } } | Should -Be 2
+    }
+
+    It 'does not guess when only some storeys are there: <names>' -ForEach @(
+        @{ names = @('FD', '1F', '2F', 'RF') }
+        @{ names = @('FD', '1F', '2B', '2F', '3F', 'RF') }
+    ) {
+        { & $script:Module { param($n) Resolve-HkzIfcStorey $n $null } $names } | Should -Throw '*-Storeys*'
+    }
+
+    It 'warns of the storeys that are left out' {
+        $path = Join-Path $PSScriptRoot 'fixtures\box3.ifc'
+        $w = $null
+        try { Import-HkzIfc -Path $path -Storeys 1 -ProcessId 1 -WarningVariable w -WarningAction SilentlyContinue } catch { "$_" | Should -BeLike '*no main window*' }
+        "$w" | Should -BeLike '*2B, 2F, 3B, 3F*'
+    }
+
     It 'takes -IntoCurrentPlan (#3)' {
         $ifc = Join-Path $TestDrive 'a.ifc'
         Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
         { Import-HkzIfc -Path $ifc -IntoCurrentPlan -ProcessId 1 } | Should -Throw '*no main window*'
         & $script:Module { $script:IfcIntoCurrent } | Should -Be '現在のデータの選択中のプランに読み込む'
+    }
+}
+
+Describe 'Import-HkzIfc -Beams' {
+    It 'rejects a file without beams before it looks for HomesKZ2' {
+        { Import-HkzIfc (Join-Path $PSScriptRoot 'fixtures\box.ifc') -Beams -ProcessId 1 } | Should -Throw '*no IfcBeam*'
+    }
+
+    It 'rejects a file with two grids before it looks for HomesKZ2' {
+        $f = Join-Path $TestDrive 'grids.ifc'
+        $text = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures\box.ifc'))
+        $grid = [regex]::Match($text, '(?m)^#\d+=IFCGRID\(.*$').Value.TrimEnd("`r")
+        $grid | Should -Not -BeNullOrEmpty
+        [System.IO.File]::WriteAllText($f, $text.Replace($grid, "$grid`n" + ($grid -replace '^#\d+', '#999999')))
+        { Import-HkzIfc $f -ProcessId 1 } | Should -Throw '*2 IfcGrid*'
+    }
+
+    It 'gives HomesKZ2 a copy whose rows left unread are the beams only' {
+        $path = Join-Path $PSScriptRoot 'fixtures\many3.ifc'
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $path "$TestDrive"
+        $r.Beams | Should -Be 27
+        $r.Unnamed | Should -Be 27
+        $before = & $script:Module { param($p) Read-HkzStepFile $p } $path
+        $after = & $script:Module { param($p) Read-HkzStepFile $p } $r.Path
+        $after.Count | Should -Be $before.Count
+        foreach ($id in $before.Keys) {
+            $b = $before[$id]; $a = $after[$id]
+            if ($b.Type -cin @('IFCSLAB', 'IFCCOVERING', 'IFCMEMBER')) {
+                $a.Type | Should -Be 'IFCBUILDINGELEMENTPROXY'
+                $x = & $script:Module { param($t) ConvertFrom-HkzStepArgument $t } $b.Args
+                $y = & $script:Module { param($t) ConvertFrom-HkzStepArgument $t } $a.Args
+                $y.Count | Should -Be 9
+                $y[8] | Should -BeNullOrEmpty
+                ($y[0..7] -join '|') | Should -Be ($x[0..7] -join '|')
+            } elseif ($a.Type -cne $b.Type -or $a.Args -cne $b.Args) { throw "$id changed" }
+        }
+    }
+
+    It 'keeps the elements whose name, or that of their type, tells HomesKZ2 the part' {
+        $f = Join-Path $TestDrive 'named.ifc'
+        $d = Join-Path $TestDrive 'named'
+        $null = New-Item -ItemType Directory -Path $d
+        $lines = @(
+            'ISO-10303-21;', 'HEADER;', 'ENDSEC;', 'DATA;'
+            "#1=IFCMEMBER('a',#90,'\X2\6BCD5C4B\X0\',`$,`$,#91,#92,`$);"           # 母屋
+            "#2=IFCMEMBER('b',#90,'\X2\57826728\X0\',`$,`$,#91,#92,`$);"           # 垂木
+            "#3=IFCMEMBER('c',#90,'M1',`$,`$,#91,#92,`$);"                            # its type: 母屋
+            "#4=IFCSLAB('d',#90,'\X2\5C4B6839\X0\',`$,`$,#91,#92,`$,.ROOF.);"      # 屋根
+            "#5=IFCMEMBER('e',#90,'\X2\6BCD5C4B\X0\',`$,`$,#91,#92,`$);"           # its type: T
+            "#6=IFCBEAM('f',#90,'\X2\5C0F5C4B6881\X0\',`$,`$,#91,#92,`$);"         # 小屋梁
+            "#7=IFCBEAM('g',#90,'B1',`$,`$,#91,#92,`$);"
+            "#8=IFCMEMBERTYPE('h',#90,'\X2\6BCD5C4B\X0\',`$,`$,`$,`$,`$,`$,.PURLIN.);"
+            "#9=IFCMEMBERTYPE('i',#90,'T',`$,`$,`$,`$,`$,`$,.PURLIN.);"
+            "#10=IFCRELDEFINESBYTYPE('j',#90,`$,`$,(#3),#8);"
+            "#11=IFCRELDEFINESBYTYPE('k',#90,`$,`$,(#5),#9);"
+        )
+        [System.IO.File]::WriteAllText($f, ($lines -join "`n"))
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Beams | Should -Be 2
+        $r.Unnamed | Should -Be 1
+        $r.Rows | Should -Be 1
+        $r.Dropped.Count | Should -Be 0
+        $after = & $script:Module { param($p) Read-HkzStepFile $p } $r.Path
+        @(1..7 | ForEach-Object { $after["#$_"].Type }) | Should -Be @('IFCMEMBER', 'IFCBUILDINGELEMENTPROXY', 'IFCMEMBER', 'IFCSLAB', 'IFCBUILDINGELEMENTPROXY', 'IFCBEAM', 'IFCBEAM')
+    }
+
+    It 'tells the names left out that HomesKZ2 may read, and the rows of the beams' {
+        $f = Join-Path $TestDrive 'dropped.ifc'
+        $d = Join-Path $TestDrive 'dropped'
+        $null = New-Item -ItemType Directory -Path $d
+        $lines = @(
+            'ISO-10303-21;', 'HEADER;', "FILE_SCHEMA(('IFC2X3'));", 'ENDSEC;', 'DATA;'
+            "#1=IFCMEMBER('a',#90,'\X2\88C552A0\X0\',`$,`$,#91,#92,`$);"           # 装加 (not tried)
+            "#2=IFCCOVERING('b',#90,'C1',`$,`$,#91,#92,`$,.ROOFING.);"
+            "#3=IFCBEAM('c',#90,'B1',`$,`$,#91,#92,`$);"
+            "#4=IFCBEAM('d',#90,'B2',`$,`$,#91,#92,`$);"
+            "#5=IFCBEAM('e',#90,'B3',`$,`$,#91,#92,`$);"
+            "#6=IFCBEAMTYPE('f',#90,'TB1',`$,`$,`$,`$,`$,`$,.BEAM.);"
+            "#7=IFCRELDEFINESBYTYPE('g',#90,`$,`$,(#3,#4),#6);"
+        )
+        [System.IO.File]::WriteAllText($f, ($lines -join "`n"))
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Dropped | Should -Be @([string][char]0x88C5 + [char]0x52A0)
+        $r.Unnamed | Should -Be 3
+        $r.Rows | Should -Be 2
+        # A name on two storeys: a row under each.
+        [System.IO.File]::WriteAllText($f, (($lines + @(
+                        "#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('h',#90,`$,`$,(#3),#80);"
+                        "#9=IFCRELCONTAINEDINSPATIALSTRUCTURE('i',#90,`$,`$,(#4,#5),#81);")) -join "`n"))
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Rows | Should -Be 3
+        # The same names as raw Shift_JIS bytes are not decoded: told too.
+        $sjis = [byte[]](0x95, 0xEA, 0x89, 0xAE)
+        $enc = [System.Text.Encoding]::GetEncoding(28591)
+        [System.IO.File]::WriteAllText($f, ($lines -join "`n").Replace('\X2\88C552A0\X0\', $enc.GetString($sjis)), $enc)
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Dropped.Count | Should -Be 1
+    }
+
+    It 'takes <name> of <type> as a part: <kept>' -ForEach @(
+        @{ type = 'IFCMEMBER'; name = '大引'; kept = $true }
+        @{ type = 'IFCMEMBER'; name = '軒桁'; kept = $true }
+        @{ type = 'IFCBEAM'; name = '胴差'; kept = $true }
+        @{ type = 'IFCBEAM'; name = '大引'; kept = $true }
+        @{ type = 'IFCCOVERING'; name = '屋根'; kept = $true }
+        @{ type = 'IFCCOVERING'; name = '天井'; kept = $false }
+        @{ type = 'IFCSLAB'; name = '野地板'; kept = $false }
+        @{ type = 'IFCMEMBER'; name = '頭つなぎ'; kept = $false }
+    ) {
+        $f = Join-Path $TestDrive 'part.ifc'
+        $d = Join-Path $TestDrive 'part'
+        $null = New-Item -ItemType Directory -Path $d -Force
+        $last = if ($type -in 'IFCSLAB', 'IFCCOVERING') { ',$' } else { '' }
+        [System.IO.File]::WriteAllText($f, "ISO-10303-21;`nHEADER;`nENDSEC;`nDATA;`n#1=$type('a',#2,'$name',`$,`$,#3,#4,`$$last);")
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $after = & $script:Module { param($p) Read-HkzStepFile $p } $r.Path
+        $after['#1'].Type | Should -Be $(if ($kept) { $type } else { 'IFCBUILDINGELEMENTPROXY' })
+        $r.Unnamed | Should -Be 0
+        $r.Dropped.Count | Should -Be 0
+    }
+
+    It 'expects one row for the beams of one name in a storey' {
+        $f = Join-Path $TestDrive 'same.ifc'
+        $d = Join-Path $TestDrive 'same'
+        $null = New-Item -ItemType Directory -Path $d
+        [System.IO.File]::WriteAllText($f, "ISO-10303-21;`nHEADER;`nENDSEC;`nDATA;`n#1=IFCBEAM('a',#2,'B1',`$,`$,#3,#4,`$);`n#5=IFCBEAM('b',#2,'B1',`$,`$,#3,#4,`$);")
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Unnamed | Should -Be 2
+        $r.Rows | Should -Be 1
+    }
+
+    It 'keeps the bytes of a file with a byte order mark' {
+        $f = Join-Path $TestDrive 'bom.ifc'
+        $d = Join-Path $TestDrive 'bom'
+        $null = New-Item -ItemType Directory -Path $d
+        $name = [string][char]0x571F + [char]0x53F0   # 土台
+        [System.IO.File]::WriteAllText($f, "ISO-10303-21;`nHEADER;`nENDSEC;`nDATA;`n#1=IFCBEAM('a',#2,'$name',`$,`$,#3,#4,`$);", (New-Object System.Text.UTF8Encoding $true))
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Unnamed | Should -Be 0
+        [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($r.Path)) | Should -BeExactly ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($f)))
+    }
+
+    It 'rejects a schema other than IFC2X3' {
+        $f = Join-Path $TestDrive 'ifc4.ifc'
+        [System.IO.File]::WriteAllText($f, "ISO-10303-21;`nHEADER;`nFILE_SCHEMA(('IFC4'));`nENDSEC;`nDATA;`n#1=IFCBEAM('a',#2,'B1',`$,`$,#3,#4,`$,.BEAM.);")
+        { & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $TestDrive } | Should -Throw '*IFC2X3*'
+    }
+
+    It 'keeps names with quotes, brackets and bytes that are not ASCII' {
+        $enc = [System.Text.Encoding]::GetEncoding(28591)
+        $f = Join-Path $TestDrive 'src.ifc'
+        $d = Join-Path $TestDrive 'copy'
+        $null = New-Item -ItemType Directory -Path $d
+        $name = "a''b);,(" + [char]0x8F + [char]0xB0
+        $head = "ISO-10303-21;`nHEADER;`nENDSEC;`nDATA;`n"
+        [System.IO.File]::WriteAllText($f, $head + "#1=IFCSLAB('g',#2,'$name',`$,`$,#3,#4,`$,.FLOOR.);`n#5=IFCBEAM('h',#2,'x',`$,`$,#3,#4,`$);", $enc)
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Beams | Should -Be 1
+        [System.IO.File]::ReadAllText($r.Path, $enc) | Should -BeExactly ($head + "#1=IFCBUILDINGELEMENTPROXY('g',#2,'$name',`$,`$,#3,#4,`$,`$);`n#5=IFCBEAM('h',#2,'x',`$,`$,#3,#4,`$);")
     }
 }
 
@@ -592,6 +818,23 @@ Describe 'messages' {
         }
         [int](& $script:Module { Get-HkzMainWindow }).Hwnd | Should -Be 5
         @(& $script:Module { Get-HkzMessage 1 } | ForEach-Object { [int]$_.Hwnd }) | Should -Be @(6)
+    }
+
+    It 'waits while one HomesKZ2 has two main windows, not for two HomesKZ2' {
+        $script:asked = 0
+        Mock -ModuleName HomesKZ Start-Sleep { }
+        Mock -ModuleName HomesKZ Test-HkzDialogClass { $false }
+        Mock -ModuleName HomesKZ Get-HkzTopWindow {
+            $script:asked++
+            $t = 'ホームズ君「構造EX」 Ver5.20 - [a]'
+            [pscustomobject]@{ Hwnd = [IntPtr]5; Title = $t; ProcessId = 7 }
+            if ($script:asked -lt 3) { [pscustomobject]@{ Hwnd = [IntPtr]6; Title = $t; ProcessId = 7 } }
+        }
+        [int](& $script:Module { Get-HkzMainWindow }).Hwnd | Should -Be 5
+        Mock -ModuleName HomesKZ Get-HkzTopWindow {
+            foreach ($id in 7, 8) { [pscustomobject]@{ Hwnd = [IntPtr]$id; Title = 'ホームズ君「構造EX」 Ver5.20 - [a]'; ProcessId = $id } }
+        }
+        { & $script:Module { Get-HkzMainWindow } } | Should -Throw '*2 HomesKZ2 main windows*'
     }
 
     It 'closes and leaves out 一括印刷を完了しました left from before, unless asked for it' {
@@ -752,6 +995,13 @@ Describe 'Native' {
         [HomesKZ.Native]::ImageDiff($null, [byte[]]@(1, 2, 3, 4)) | Should -Be -1
     }
 
+    It 'sums the colors of an image around a point without the fourth byte' {
+        # 2 x 2 pixels.
+        $img = [byte[]]@(1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255)
+        [HomesKZ.Native]::ImageSum($img, 2, 0, 0, 1) | Should -Be 78
+        [HomesKZ.Native]::ImageSum($img, 2, 1, 0, 0) | Should -Be 15
+    }
+
     It 'reads the image of a window and tells when it changes' {
         # A form of its own, not layered (the form above is transparent), off the screen.
         $f = New-Object System.Windows.Forms.Form
@@ -859,6 +1109,8 @@ Describe 'drawings (#24)' {
         @{ name = 'Set-HkzBrace'; params = @{ Storey = 1; GridX = 41; GridY = 28; Type = 'ダブル' } }
         @{ name = 'Undo-HkzEdit'; params = @{} }
         @{ name = 'Get-HkzBeam'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28 } }
+        @{ name = 'Get-HkzBeam'; params = @{ Plan = '3階小屋'; GridX = 41.5; GridY = 28 } }
+        @{ name = 'Set-HkzBeamLevel'; params = @{ Plan = '3階床'; GridX = 41.5; GridY = 28; Offset = -100 } }
         @{ name = 'Set-HkzBeamLevel'; params = @{ Plan = '2階床'; GridX = 41.5; GridY = 28; Offset = -100 } }
         @{ name = 'Get-HkzColumn'; params = @{ Storey = 1; GridX = 41; GridY = 28 } }
         @{ name = 'Set-HkzColumnBuckling'; params = @{ Storey = 1; GridX = 41; GridY = 28; Length = 2700 } }
@@ -911,6 +1163,49 @@ Describe 'drawings (#24)' {
     }
 }
 
+Describe 'Add-HkzBeam and Remove-HkzBeam (#79)' {
+    It 'rejects the points <x1>,<y1> - <x2>,<y2>' -ForEach @(
+        @{ x1 = 41.25; y1 = 28; x2 = 43; y2 = 28 }
+        @{ x1 = 41; y1 = 28; x2 = 41; y2 = 28 }
+    ) {
+        { Add-HkzBeam -Plan 2階床 -FromX $x1 -FromY $y1 -ToX $x2 -ToY $y2 -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'takes half grid points, then looks for HomesKZ2' {
+        { Add-HkzBeam -Plan 2階床 -FromX 41.5 -FromY 28 -ToX 41.5 -ToY 30.5 -ProcessId 1 } | Should -Throw '*no main window*'
+        { Remove-HkzBeam -Plan 3階小屋 -GridX 41.5 -GridY 28 -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'looks for the beam <x1>,<y1> - <x2>,<y2> at <at>' -ForEach @(
+        @{ x1 = 45; y1 = 36; x2 = 45; y2 = 37; at = @(45, 36.25) }
+        @{ x1 = 45; y1 = 36; x2 = 41; y2 = 36; at = @(44.75, 36) }
+        @{ x1 = 1; y1 = 1; x2 = 1.5; y2 = 1; at = @(1.25, 1) }
+    ) {
+        & $script:Module { param($a, $b, $c, $d) Get-HkzBeamCheckPoint $a $b $c $d } $x1 $y1 $x2 $y2 | Should -Be $at
+    }
+}
+
+Describe 'the image of a table without its last column' {
+    It 'counts the pixels left of the column only' {
+        $a = New-Object byte[] 32   # 4 x 2 pixels
+        $b = New-Object byte[] 32
+        $b[4] = 1; $b[12] = 1; $b[16] = 1   # (1, 0), (3, 0), (0, 1)
+        [HomesKZ.Native]::ImageDiffLeft($a, $b, 4, 3) | Should -Be 2
+        [HomesKZ.Native]::ImageDiffLeft($a, $null, 4, 3) | Should -Be -1
+    }
+}
+
+Describe 'the check point of a slanted beam' {
+    It 'is away from the grid lines on <x1>,<y1> - <x2>,<y2>' -ForEach @(
+        @{ x1 = 44; y1 = 36; x2 = 45; y2 = 37 }
+        @{ x1 = 41; y1 = 28; x2 = 45; y2 = 28.5 }
+        @{ x1 = 45; y1 = 37; x2 = 44.5; y2 = 34 }
+    ) {
+        $at = & $script:Module { param($a, $b, $c, $d) Get-HkzBeamCheckPoint $a $b $c $d } $x1 $y1 $x2 $y2
+        foreach ($v in $at) { [Math]::Abs($v * 2 - [Math]::Round($v * 2)) / 2 | Should -BeGreaterThan 0.205 }   # 7 px at 1/100
+    }
+}
+
 Describe 'Get-HkzIfcBeam' {
     BeforeAll { $script:Beams = @(Get-HkzIfcBeam (Join-Path $PSScriptRoot 'fixtures\beams.ifc')) }
 
@@ -952,6 +1247,14 @@ Describe 'Get-HkzIfcBeam' {
         $m = @(Get-HkzIfcBeam $f)
         $m.Count | Should -Be 2
         $m[0].Length | Should -Be ($script:Beams[0].Length * 1000)
+    }
+
+    It 'reads the beams of scripts/New-HkzTestIfc.ps1 (a section along the beam)' {
+        $b = @(Get-HkzIfcBeam (Join-Path $PSScriptRoot 'fixtures\many3.ifc'))
+        $b.Count | Should -Be 27
+        @($b | ForEach-Object Width | Sort-Object -Unique) | Should -Be 120
+        @($b | ForEach-Object Depth | Sort-Object -Unique) | Should -Be 240
+        @($b | ForEach-Object Top | Sort-Object -Unique) | Should -Be @(3200, 5950, 8700)
     }
 
     It 'rejects a file that is not IFC' {

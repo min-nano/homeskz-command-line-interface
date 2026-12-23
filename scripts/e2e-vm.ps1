@@ -10,7 +10,8 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
       Get-HkzGridLine; with -Brace, Set-HkzBrace ダブル there and Undo-HkzEdit; with
       -Wall, Remove-HkzBearingWall there and Undo-HkzEdit (the drawing is as before); with
       -Beam, Get-HkzBeam there, Set-HkzBeamLevel -100 and +100, each undone, and
-      Get-HkzBeam again (the same)
+      Get-HkzBeam again (the same); with -NewBeam, Add-HkzBeam there, Remove-HkzBeam, and
+      Undo-HkzEdit of both
    2. Set-HkzClearHeight -Storey1 2800, Invoke-HkzCalc, Export-HkzReport (壁量計算) into -OutDir
    3. Invoke-HkzCalc, Export-HkzReport -Calculation 偏心率, 四分割法 and both, then 柱小径
       (with -PaperAuto, also -PlanScale 1/100 and then 自動)
@@ -24,12 +25,18 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
    6. Import-HkzIfc box.ifc (a self-made IFC2x3 of HomesKZ/tests/fixtures)
    7. Close-HkzProject without -DiscardChanges must refuse (the IFC data is not saved)
       then the inputs of 許容応力度計算: Set-HkzLoadSetting, Set-HkzExternalForce,
-      Set-HkzRoofSetting, Invoke-HkzAutoInput 構造区画 and 基礎伏図, Set-HkzFoundationSpec
-      (with qa and the slab),
-      Invoke-HkzAutoInput 梁伏図; Invoke-HkzAllowableStressCalc must report the input errors left
+      Set-HkzExternalForce -TerrainCategory, Set-HkzSiteCondition, Set-HkzRoofSetting (with the
+      pitch), Invoke-HkzAutoInput 屋根, Invoke-HkzAutoInput 構造区画 and 基礎伏図, Set-HkzFoundationSpec
+      (with qa and the slab, then the sizes); Invoke-HkzAllowableStressCalc must report the input errors left
    8. Import-HkzIfc box2.ifc -Storeys 2, box3.ifc -Storeys 3, many3.ifc -Storeys 3
       (its entity table scrolls), each discarding the data before
    9. Close-HkzProject -DiscardChanges
+  10. With -Project3 (a copy of a 3-storey project): Open-HkzProject; the
+      calculations of 建築基準法 and 住宅性能表示 and 確認申請 must be refused (HomesKZ2 has
+      none for 3 storeys); 許容応力度計算 and its report, Export-HkzIfc and Get-HkzIfcBeam,
+      Set-HkzClearHeight -Storey3; then many3.ifc with -Beams and
+      without -Storeys, Set-HkzLoadSetting, and its beams at every level in the IFC exported;
+      Close-HkzProject -DiscardChanges
 
 HomesKZ2 must not be running when it starts. Prints one line per step and
 exits 1 if a step failed. Do not commit the PDF and IFC it writes (CONTRIBUTING.md).
@@ -50,9 +57,13 @@ param(
     [string]$Wall,
     # A beam of the project: 'plan,gridX,gridY' such as '2階床,41.5,28' (plan 2階小屋, 2階床 or 1階床).
     [string]$Beam,
+    # Where a beam can be added: 'plan,fromX,fromY,toX,toY' such as '2階床,45,36,45,37' (no beam there).
+    [string]$NewBeam,
     # The paper of 柱小径 (#8): -PlanScale 1/100, then 自動. HomesKZ2 keeps the paper
     # of a PDF for every project (C:\HomesKZ\Def2): only when the plan scale is 自動 there.
-    [switch]$PaperAuto
+    [switch]$PaperAuto,
+    # A copy of a 3-storey project, for the steps of 3 storeys (10 above).
+    [string]$Project3
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -113,6 +124,17 @@ if ($opened) {
             if ($script:beamBefore -and ((& $same $b) -cne (& $same $script:beamBefore))) { throw "the beam reads otherwise: $(& $same $b)" }
             $b
         }
+    }
+    if ($NewBeam) {
+        $p = $NewBeam -split ','
+        $n = @($p[1..4] | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) })
+        $added = Invoke-Step 'Add-HkzBeam' { Add-HkzBeam -Plan $p[0] -FromX $n[0] -FromY $n[1] -ToX $n[2] -ToY $n[3] }
+        if ($added) {
+            # A quarter of the beam from its start: not where another crosses its middle.
+            $gone = Invoke-Step 'Remove-HkzBeam' { Remove-HkzBeam -Plan $p[0] -GridX ($n[0] + ($n[2] - $n[0]) / 4) -GridY ($n[1] + ($n[3] - $n[1]) / 4) }
+            if ($gone) { $null = Invoke-Step 'Undo-HkzEdit (beam removed)' { Undo-HkzEdit } }
+            $null = Invoke-Step 'Undo-HkzEdit (beam added)' { Undo-HkzEdit }
+        } else { & $undoAfterFailure }
     }
     $null = Invoke-Step 'Set-HkzClearHeight' { Set-HkzClearHeight -Storey1 2800 }
     $null = Invoke-Step 'Invoke-HkzCalc' { Invoke-HkzCalc }
@@ -190,11 +212,19 @@ if ($opened) {
             }
         }
         $null = Invoke-Step 'Set-HkzExternalForce' { Set-HkzExternalForce -AverageHeight 3.5 }
-        $null = Invoke-Step 'Set-HkzRoofSetting' { Set-HkzRoofSetting -RoofingSpec 'e2e' -UpliftCapacity 2000 }
+        # The terrain category (#64): Ⅱ, then back to Ⅲ (that of new data).
+        $null = Invoke-Step 'Set-HkzExternalForce -TerrainCategory' { Set-HkzExternalForce -TerrainCategory 2; Set-HkzExternalForce -TerrainCategory 3 }
+        $null = Invoke-Step 'Set-HkzSiteCondition' { Set-HkzSiteCondition -SeismicZone 0.9 -WindSpeed 34 -SnowDepth 40 }
+        $null = Invoke-Step 'Set-HkzSiteCondition -SeismicZone (任意入力)' { Set-HkzSiteCondition -SeismicZone 1.2 }
+        # The same pitch in 屋根関連設定 as the roof of the CAD input (#67, survey 39: 寄棟 4.0 寸 in
+        # new data), before the roof: with it, 屋根関連設定 needs 屋根面ピーク風力係数 (survey 40).
+        $null = Invoke-Step 'Set-HkzRoofSetting' { Set-HkzRoofSetting -RoofingSpec 'e2e' -UpliftCapacity 2000 -Pitch 4 }
+        $null = Invoke-Step 'Invoke-HkzAutoInput 屋根' { Invoke-HkzAutoInput 屋根 }
         $null = Invoke-Step 'Invoke-HkzAutoInput 構造区画' { Invoke-HkzAutoInput 構造区画 }
         $null = Invoke-Step 'Invoke-HkzAutoInput 基礎伏図' { Invoke-HkzAutoInput 基礎伏図 }
         $null = Invoke-Step 'Set-HkzFoundationSpec' { Set-HkzFoundationSpec -ShearRebarTie フックあり -BearingCapacity 50 -SlabRebarShort D16 -SlabRebarShortPitch 200 -SlabRebarLong D13 -SlabRebarLongPitch 150 }
-        $null = Invoke-Step 'Invoke-HkzAutoInput 梁伏図' { Invoke-HkzAutoInput 梁伏図 }
+        # The sizes (#71): the cautions of 基礎梁の地上高さ and the covers, and the slab of input error 127 (survey 38).
+        $null = Invoke-Step 'Set-HkzFoundationSpec sizes' { Set-HkzFoundationSpec -AboveGroundHeight 400 -SlabThickness 250 -SlabAboveGround 50 -EmbedmentDepth 300 -CoverAboveGround 50 -CoverInGround 70 }
         # Input errors are left (耐力壁 and others, docs/survey-results.md 13): the command must say so.
         $null = Invoke-Step 'Invoke-HkzAllowableStressCalc reports input errors' {
             try { $null = Invoke-HkzAllowableStressCalc; throw 'calculated although input errors were expected' }
@@ -216,4 +246,49 @@ if ($opened) {
 if (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue) {
     $null = Invoke-Step 'Close-HkzProject' { Close-HkzProject -DiscardChanges }
 }
+# HomesKZ2 can still be listed for a moment after Close-HkzProject.
+if ($Project3) {
+    $until = [DateTime]::UtcNow.AddSeconds(30)
+    while ((Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 500 }
+}
+if ($Project3 -and -not (Get-Process -Name HomesKZ2 -ErrorAction SilentlyContinue)) {
+    $opened = Invoke-Step 'Open-HkzProject (3 storeys)' { Open-HkzProject -Path $Project3 }
+    if ($opened) {
+        # HomesKZ2 has no 建築基準法, 住宅性能表示 nor 確認申請 for 3 storeys: it says so (docs/survey-results.md 44).
+        $refused = {
+            param([scriptblock]$Body)
+            try { $null = & $Body } catch { if ($_.Exception.Message -like '*3階建て建物では*') { return 'refused by HomesKZ2' }; throw }
+            throw 'done although HomesKZ2 has none for 3 storeys'
+        }
+        foreach ($c in '壁量計算', '性能表示壁量計算') { $null = Invoke-Step "3 storeys: Invoke-HkzCalc $c is refused" { & $refused { Invoke-HkzCalc -Calculation $c } } }
+        $null = Invoke-Step '3 storeys: Export-HkzPermitReport is refused' { & $refused { Export-HkzPermitReport -Path (Join-Path $OutDir 's3-permit.pdf') -Force } }
+        $null = Invoke-Step '3 storeys: Invoke-HkzAllowableStressCalc' { Invoke-HkzAllowableStressCalc -TimeoutSeconds 900 }
+        $null = Invoke-Step '3 storeys: Export-HkzAllowableStressReport' { Export-HkzAllowableStressReport -Path (Join-Path $OutDir 's3-stress.pdf') -Force -TimeoutSeconds 2400 }
+        $null = Invoke-Step '3 storeys: Export-HkzIfc' { Export-HkzIfc -Path (Join-Path $OutDir 's3.ifc') -Force }
+        $null = Invoke-Step '3 storeys: Get-HkzIfcBeam' {
+            $tops = @(Get-HkzIfcBeam -Path (Join-Path $OutDir 's3.ifc') | Group-Object Top | Sort-Object { [double]$_.Name })
+            if ($tops.Count -lt 3) { throw "beams at $($tops.Count) levels only" }
+            ($tops | ForEach-Object { "$($_.Name): $($_.Count)" }) -join ', '
+        }
+        $null = Invoke-Step '3 storeys: Set-HkzClearHeight -Storey3' { Set-HkzClearHeight -Storey3 2700 }
+        $many3 = Invoke-Step '3 storeys: Import-HkzIfc -Beams without -Storeys' {
+            $r = Import-HkzIfc -Path (Join-Path $root 'HomesKZ\tests\fixtures\many3.ifc') -Beams -DiscardChanges -TimeoutSeconds 600
+            if ($r.Storeys -ne 3) { throw "read as $($r.Storeys) storeys" }
+            $r
+        }
+        if ($many3) {
+            $null = Invoke-Step '3 storeys: Set-HkzLoadSetting' { Set-HkzLoadSetting -DeadLoadPattern @{ '屋根' = '屋根（瓦）' } }
+            $null = Invoke-Step '3 storeys: Invoke-HkzAutoInput 構造区画' { Invoke-HkzAutoInput 構造区画 }
+            $null = Invoke-Step '3 storeys: the beams of every level' {
+                $ifc = Join-Path $OutDir 's3-many.ifc'
+                $null = Export-HkzIfc -Path $ifc -AllowUncalculated -Force
+                $tops = @(Get-HkzIfcBeam -Path $ifc | Group-Object Top | Sort-Object { [double]$_.Name })
+                $text = ($tops | ForEach-Object { "$($_.Name): $($_.Count)" }) -join ', '
+                foreach ($t in 3200, 5950, 8700) { if (@($tops | Where-Object { [Math]::Abs([double]$_.Name - $t) -lt 1 }).Count -eq 0) { throw "no beam with its top at $t mm (tops: $text)" } }
+                $text
+            }
+        }
+        $null = Invoke-Step 'Close-HkzProject (3 storeys)' { Close-HkzProject -DiscardChanges }
+    }
+} elseif ($Project3) { $script:failed++; Write-Information -InformationAction Continue 'FAIL  3 storeys: HomesKZ2 is still running' }
 if ($script:failed) { exit 1 }
