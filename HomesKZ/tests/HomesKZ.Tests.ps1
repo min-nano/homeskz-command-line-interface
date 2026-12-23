@@ -604,6 +604,38 @@ Describe 'Import-HkzIfc' {
     }
 }
 
+Describe 'the spacing of the grid lines of an IFC (#86)' {
+    It 'reads the spacings of <file>' -ForEach @(
+        @{ file = 'box.ifc'; u = @(9100); v = @(7280) }
+        @{ file = 'many3.ifc'; u = @(3640, 3640, 3640, 3640); v = @(3640, 3640, 3640) }
+    ) {
+        $r = & $script:Module { param($p) Get-HkzIfcGridSpacing $p } (Join-Path $PSScriptRoot "fixtures\$file")
+        $r.U | Should -Be $u
+        $r.V | Should -Be $v
+    }
+
+    It 'reads none from a file without a grid' {
+        $f = Join-Path $TestDrive 'nogrid.ifc'
+        Set-Content -LiteralPath $f -Value 'ISO-10303-21;'
+        $r = & $script:Module { param($p) Get-HkzIfcGridSpacing $p } $f
+        $r.U.Count | Should -Be 0
+        $r.V.Count | Should -Be 0
+    }
+
+    It 'warns when a spacing is not 910 mm, before it looks for HomesKZ2' {
+        $w = $null
+        try { Import-HkzIfc -Path (Join-Path $PSScriptRoot 'fixtures\box.ifc') -ProcessId 1 -WarningVariable w -WarningAction SilentlyContinue } catch { $null = $_ }
+        @($w | Where-Object { "$_" -like '*not all 910 mm apart (7280, 9100 mm)*' }).Count | Should -Be 1
+    }
+}
+
+Describe 'Switch-HkzBeamJoint (#81)' {
+    It 'looks for HomesKZ2, and has no 1階床' {
+        { Switch-HkzBeamJoint -Plan 3階床 -GridX 41 -GridY 28 -ProcessId 1 } | Should -Throw '*no main window*'
+        { Switch-HkzBeamJoint -Plan 1階床 -GridX 41 -GridY 28 -ProcessId 1 } | Should -Throw
+    }
+}
+
 Describe 'Import-HkzIfc -Beams' {
     It 'rejects a file without beams before it looks for HomesKZ2' {
         { Import-HkzIfc (Join-Path $PSScriptRoot 'fixtures\box.ifc') -Beams -ProcessId 1 } | Should -Throw '*no IfcBeam*'

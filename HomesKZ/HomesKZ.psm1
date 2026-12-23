@@ -605,6 +605,9 @@ $script:RepeatedNotices = @('一括印刷を完了しました。')
 # (only OK; broken into lines, so compared without white space. Ver.5.20, #32).
 $script:ManualDepthNotice = '手入力した梁せいが算定で求めた梁せいに満たない梁があります。'
 
+# On going to another plan after 梁せい計算, the plans whose computed depths changed (docs/survey-results.md 52).
+$script:AutoDepthNotice = '以下の伏図の横架材で梁せい自動算定結果が変わりました。'
+
 $script:PassingNotices = @('構造EXVer.5.11より、『グレー本2025年版』に準拠しました。')
 
 # The message boxes of HomesKZ2 shown now (title 「ホームズ君「構造EX」」 or
@@ -620,7 +623,7 @@ function Get-HkzMessage([int]$ProcessId, [switch]$IncludeRepeated) {
         $text = (@(Get-HkzChild $w.Hwnd | Where-Object { Test-HkzLabel $_ } | ForEach-Object Text) -join ' ').Trim()
         $flatText = $text -replace '\s', ''   # line breaks ignored
         $passing = @($script:PassingNotices | Where-Object { $flatText.Contains($_) }).Count -gt 0
-        $manual = $flatText.StartsWith($script:ManualDepthNotice, [StringComparison]::Ordinal)
+        $manual = $flatText.StartsWith($script:ManualDepthNotice, [StringComparison]::Ordinal) -or $flatText.StartsWith($script:AutoDepthNotice, [StringComparison]::Ordinal)
         if ($manual) {
             $buttons = @(Get-HkzChild $w.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
             if ($buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
@@ -2133,6 +2136,52 @@ function Get-HkzIfcStoreyName([string]$Path) {
     }
 }
 
+# The spacings (mm, in the file's units) between the lines of the IfcGrid of an
+# IFC file, for each direction: @{ U = @(...); V = @(...) }. Only straight lines
+# (IfcPolyline of 2 points or more, IfcLine) of one direction; a direction that cannot
+# be read has none.
+function Get-HkzIfcGridSpacing([string]$Path) {
+    $text = [System.IO.File]::ReadAllText($Path)
+    $out = @{ U = @(); V = @() }
+    $grid = [regex]::Match($text, "=\s*IFCGRID\s*\(((?:'(?:[^']|'')*'|[^;'])*)\)\s*;")
+    if (-not $grid.Success) { return $out }
+    # The entities of some references, with one pass over the text.
+    $find = {
+        param($Refs)
+        $ids = @($Refs | Where-Object { $_ -match '^#\d+$' } | ForEach-Object { $_.Substring(1) } | Sort-Object -Unique)
+        $map = @{}
+        if ($ids.Count -eq 0) { return $map }
+        foreach ($m in [regex]::Matches($text, "#($($ids -join '|'))\s*=\s*(\w+)\s*\(((?:'(?:[^']|'')*'|[^;'])*)\)\s*;")) {
+            $map['#' + $m.Groups[1].Value] = [pscustomobject]@{ Type = $m.Groups[2].Value.ToUpperInvariant(); Args = (ConvertFrom-HkzStepArgument $m.Groups[3].Value) }
+        }
+        return $map
+    }
+    $g = ConvertFrom-HkzStepArgument $grid.Groups[1].Value
+    if ($g.Count -lt 9) { return $out }
+    foreach ($k in 'U', 'V') {
+        $refs = @($g[$(if ($k -eq 'U') { 7 } else { 8 })])
+        $axes = & $find $refs
+        $curves = & $find @($axes.Values | ForEach-Object { $_.Args[1] })
+        $points = & $find @($curves.Values | Where-Object { $_.Type -ceq 'IFCPOLYLINE' } | ForEach-Object { @($_.Args[0]) })
+        $lines = @()
+        foreach ($c in $curves.Values) {
+            if ($c.Type -cne 'IFCPOLYLINE') { $lines = @(); break }
+            $ends = @(@($c.Args[0])[0], @($c.Args[0])[-1])
+            if (-not $points.ContainsKey($ends[0]) -or -not $points.ContainsKey($ends[1])) { $lines = @(); break }
+            $a = @($points[$ends[0]].Args[0]); $b = @($points[$ends[1]].Args[0])
+            $lines += , @([double]$a[0], [double]$a[1], [double]$b[0], [double]$b[1])
+        }
+        if ($lines.Count -lt 2) { continue }
+        # The distance of each line from the origin, across the first line.
+        $dx = $lines[0][2] - $lines[0][0]; $dy = $lines[0][3] - $lines[0][1]
+        $len = [Math]::Sqrt($dx * $dx + $dy * $dy)
+        if ($len -eq 0) { continue }
+        $at = @($lines | ForEach-Object { ($_[1] * $dx - $_[0] * $dy) / $len } | Sort-Object)
+        $out[$k] = @(for ($i = 1; $i -lt $at.Count; $i++) { [Math]::Round($at[$i] - $at[$i - 1], 1) })
+    }
+    return $out
+}
+
 # The parts that HomesKZ2 chooses itself at first in the entity table of
 # 「IFC読込設定」, by the name the row shows: that of the type of the element, else its
 # own (docs/survey-results.md 48, 50). Only names that were seen to do so.
@@ -2348,6 +2397,17 @@ function Import-HkzIfc {
     # HomesKZ2 takes one only (「通り芯として読み込めるエンティティは１つだけです。」).
     $gridCount = @(Select-String -LiteralPath $Path -Pattern '=\s*IFCGRID\s*\(' -AllMatches | ForEach-Object Matches).Count
     if ($gridCount -gt 1) { throw (New-Object System.ArgumentException "the IFC has $gridCount IfcGrid: HomesKZ2 reads one only") }
+    # HomesKZ2 numbers the grid lines one by one, whatever lies between them, while
+    # the commands that click the drawings take every number as 910 mm
+    # (docs/survey-results.md 52): told here, as the drawing does not tell it.
+    try {
+        $spacing = Get-HkzIfcGridSpacing $Path
+        $spans = @(@($spacing.U) + @($spacing.V) | Where-Object { $_ -gt 0.5 })
+        # In metres, or mm.
+        $scale = if ($spans.Count -gt 0 -and ($spans | Measure-Object -Maximum).Maximum -lt 100) { 1000 } else { 1 }
+        $odd = @($spans | Where-Object { [Math]::Abs($_ * $scale - 910) -gt 1 } | ForEach-Object { $_ * $scale } | Sort-Object -Unique)
+        if ($odd.Count -gt 0) { Write-Warning "the grid lines of the IFC are not all 910 mm apart ($($odd -join ', ') mm): the commands that click a drawing (Add-HkzBeam, Set-HkzBrace, ...) would click another place beyond those spans. Give the IFC a grid line every 910 mm to use them" }
+    } catch { Write-Verbose "could not read the spacing of the grid lines: $_" }
     # An upper bound of the rows of the entity table (one per element and per
     # storey): every product has a placement.
     $placements = @(Select-String -LiteralPath $Path -Pattern '=\s*IFCLOCALPLACEMENT\s*\(' -AllMatches | ForEach-Object Matches).Count
@@ -4150,6 +4210,9 @@ ratio of its list (0.90 by default). Closes 「検定結果一覧」 and 「梁�
 A 3-storey building has no 伏図 梁せい算定: the same window of 2階床伏図 of
 許容応力度計算 is used, which has no ［検定結果一覧］ (Total, NG and OverRatio are
 $null; the checks are those of Invoke-HkzAllowableStressCalc).
+
+Once 許容応力度計算 is done, HomesKZ2 refuses it (「許容応力度計算済みです。(梁せい計算は
+許容応力度計算に含まれます）」, thrown): an edit of the plans resets that result.
 
 HomesKZ2 resets the results of 基礎 and 許容応力度計算 when it runs 梁せい計算.
 A message instead of the end (such as 「軒桁・胴差の梁せい最低値が未設定です。」 or
@@ -7362,8 +7425,11 @@ A click does one step, by where it is (Ver.5.20, docs/survey-results.md 52):
 HomesKZ2 shows the state only in the drawing: it is not returned. Export-HkzIfc
 (after 梁せい計算) and Get-HkzIfcBeam tell it: an end that goes through reaches
 beyond the crossing by half the width of the other beam, one that does not
-stops short of it by as much. Undo-HkzEdit undoes one run. The results of
-梁せい計算 and 許容応力度計算 are reset.
+stops short of it by as much. Undo-HkzEdit undoes one run, until another plan
+is shown. The results of 梁せい計算 and 許容応力度計算 are reset.
+
+Do not let an end of a 甲乙梁 go through: 許容応力度計算 then has input errors (such
+as 「端部が勝ちとなっている甲乙梁が存在します。」).
 
 Throws an ArgumentException if the drawing did not change (no beam there, or the
 middle of a long beam).
