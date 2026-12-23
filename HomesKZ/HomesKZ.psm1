@@ -7380,6 +7380,7 @@ and that of the beams around it can change; the depth is computed by
 Invoke-HkzBeamCalc.
 
 Returns Plan, FromX, FromY, ToX, ToY, Offset, End, Part and Width (mm).
+Part and Width are $null, with a warning, where another beam was there before.
 
 .PARAMETER Plan
 The framing plan: 2階小屋 or 2階床 (1 or 2 storeys); 3階小屋, 3階床 or 2階床 (3 storeys).
@@ -7484,6 +7485,9 @@ function Add-HkzBeam {
         if ($old) {
             [HomesKZ.Native]::PostMove($view.Hwnd, $check[0], $check[1])
             if ((Compare-HkzPlanImage $image (Get-HkzPlanImage $view)) -eq 0) { throw (New-HkzError 'the drawing did not change after the clicks: no beam was added') }
+            # The click may read the beam that was there before (at another height).
+            Write-Warning "another beam was already at grid ($($at[0]), $($at[1])) of the plan ${Plan}: Part and Width of the added beam are not read"
+            $b = [pscustomobject]@{ Part = $null; Width = $null }
         }
         [pscustomobject]@{ Plan = $Plan; FromX = $FromX; FromY = $FromY; ToX = $ToX; ToY = $ToY; Offset = $Offset; End = $End; Part = $b.Part; Width = $b.Width }
     } finally { Exit-HkzLock $lock }
