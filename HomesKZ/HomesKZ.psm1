@@ -2146,10 +2146,12 @@ $script:IfcUnreadParts = '垂木|床版|基礎底盤'
 # (ISO 8859-1 maps each byte to one character). Dropped: the names of the elements
 # changed so that HomesKZ2 may have taken as a part (Japanese or not decoded, and
 # not seen to be left unread). Rows: the rows expected for the Unnamed beams
-# (those of one type share a row).
+# (those of one type share a row; the table has a heading for each storey, so at
+# most one row for a type in a storey).
 function New-HkzBeamIfc([string]$Path, [string]$Folder) {
     $enc = [System.Text.Encoding]::GetEncoding(28591)
-    $text = [System.IO.File]::ReadAllText($Path, $enc)
+    # Not ReadAllText, which takes a file with a byte order mark as UTF-8.
+    $text = $enc.GetString([System.IO.File]::ReadAllBytes($Path))
     # The attributes of the elements are those of IFC2X3.
     $schema = [regex]::Match($text, "FILE_SCHEMA\s*\(\s*\(\s*'([^']*)'")
     if ($schema.Success -and $schema.Groups[1].Value -notmatch '^\s*IFC2X3') {
@@ -2167,6 +2169,11 @@ function New-HkzBeamIfc([string]$Path, [string]$Folder) {
             if ($t.Count -gt 2 -and $t[2]) { $typeName[[string]$o] = [string]$t[2] }
         }
     }
+    $storeyOf = @{}   # element -> the storey that contains it
+    foreach ($e in @($map.Values | Where-Object { $_.Type -ceq 'IFCRELCONTAINEDINSPATIALSTRUCTURE' })) {
+        $f = ConvertFrom-HkzStepArgument $e.Args
+        if ($f.Count -gt 5) { foreach ($o in @($f[4])) { $storeyOf[[string]$o] = [string]$f[5] } }
+    }
     $named = @{}
     $beams = 0; $unnamed = 0
     $rows = @{}; $dropped = @{}
@@ -2180,7 +2187,7 @@ function New-HkzBeamIfc([string]$Path, [string]$Folder) {
             $beams++
             if (-not $named.ContainsKey($id)) {
                 $unnamed++
-                $row = if ($typeOf.ContainsKey($id)) { $typeOf[$id] } else { $id }
+                $row = if ($typeOf.ContainsKey($id)) { "$($typeOf[$id]) $($storeyOf[$id])" } else { $id }
                 $rows[$row] = $true
             }
         } elseif (-not $named.ContainsKey($id) -and $name -match '[^\x00-\x7F]' -and $name -cnotmatch $script:IfcUnreadParts) {
@@ -2198,7 +2205,7 @@ function New-HkzBeamIfc([string]$Path, [string]$Folder) {
             $m.Groups[1].Value + $m.Groups[2].Value + 'IFCBUILDINGELEMENTPROXY(' + $a + ',$)' + $m.Groups[5].Value
         })
     $copy = Join-Path $Folder ([System.IO.Path]::GetFileName($Path))
-    [System.IO.File]::WriteAllText($copy, $text, $enc)
+    [System.IO.File]::WriteAllBytes($copy, $enc.GetBytes($text))
     return [pscustomobject]@{ Path = $copy; Beams = $beams; Unnamed = $unnamed; Rows = $rows.Count; Dropped = @($dropped.Keys | Sort-Object) }
 }
 
@@ -2281,7 +2288,8 @@ HomesKZ2 is given a copy of the file, in a temporary folder, in which the
 IfcSlab, IfcCovering and IfcMember whose name is not known to tell a part are IfcBuildingElementProxy: the entity table does not tell which
 rows are beams otherwise. Throws, before anything is read, if more rows were
 set than the file has such IfcBeam; warns if fewer were (beams of one type share
-a row), or if more were than the beams and their types make. Warns with the names
+a row), or if more were than the types in each storey and the
+beams without a type make. Warns with the names
 left out that HomesKZ2 may read without -Beams (Japanese names that were not
 tried). Throws if the file says it is not IFC2X3.
 The shape of a beam must be its section (width x depth) extruded along it.

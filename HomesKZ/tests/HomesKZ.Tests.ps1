@@ -686,12 +686,29 @@ Describe 'Import-HkzIfc -Beams' {
         $r.Dropped | Should -Be @([string][char]0x5927 + [char]0x5F15)
         $r.Unnamed | Should -Be 3
         $r.Rows | Should -Be 2
+        # A type on two storeys: a row under each.
+        [System.IO.File]::WriteAllText($f, (($lines + @(
+                        "#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('h',#90,`$,`$,(#3),#80);"
+                        "#9=IFCRELCONTAINEDINSPATIALSTRUCTURE('i',#90,`$,`$,(#4,#5),#81);")) -join "`n"))
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Rows | Should -Be 3
         # The same names as raw Shift_JIS bytes are not decoded: told too.
         $sjis = [byte[]](0x95, 0xEA, 0x89, 0xAE)
         $enc = [System.Text.Encoding]::GetEncoding(28591)
         [System.IO.File]::WriteAllText($f, ($lines -join "`n").Replace('\X2\59275F15\X0\', $enc.GetString($sjis)), $enc)
         $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
         $r.Dropped.Count | Should -Be 1
+    }
+
+    It 'keeps the bytes of a file with a byte order mark' {
+        $f = Join-Path $TestDrive 'bom.ifc'
+        $d = Join-Path $TestDrive 'bom'
+        $null = New-Item -ItemType Directory -Path $d
+        $name = [string][char]0x571F + [char]0x53F0   # 土台
+        [System.IO.File]::WriteAllText($f, "ISO-10303-21;`nHEADER;`nENDSEC;`nDATA;`n#1=IFCBEAM('a',#2,'$name',`$,`$,#3,#4,`$);", (New-Object System.Text.UTF8Encoding $true))
+        $r = & $script:Module { param($p, $d) New-HkzBeamIfc $p $d } $f $d
+        $r.Unnamed | Should -Be 0
+        [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($r.Path)) | Should -BeExactly ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($f)))
     }
 
     It 'rejects a schema other than IFC2X3' {
