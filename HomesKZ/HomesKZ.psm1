@@ -2289,9 +2289,10 @@ left out that HomesKZ2 may read without -Beams (Japanese names that were not
 tried). Throws if the file says it is not IFC2X3.
 The shape of a beam must be its section (width x depth) extruded along it.
 The plan (伏図) a beam goes to is that of the storey that contains it
-(IfcRelContainedInSpatialStructure): the beams of the top roof must be in the
-storey given for 「…階小屋梁天端」, else they are put in the plan of the floor
-below, raised.
+(IfcRelContainedInSpatialStructure): a beam must be in the storey whose floor
+or roof it carries (the 2nd floor: 2F, the 3rd floor: 3F, the top roof: the
+storey given for 「…階小屋梁天端」), else it is put in the plan of the floor below,
+raised.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -5175,8 +5176,6 @@ function Get-HkzGridLine {
                     if (-not [int]::TryParse($t, [ref]$n)) { throw (New-HkzError "a box of 「表示範囲」 shows '$t', not a number") }
                     $n
                 })
-            # With ［範囲指定］ the boxes hold a range typed by hand, not where the lines are.
-            if (-not (Test-HkzOn $w '自動')) { throw (New-Object System.NotImplementedException '「表示範囲」 of 通芯設定 is ［範囲指定］; only ［自動］ is supported') }
             # 「通り芯の原点」: X 左下 (a radio button with text); Y: four radio buttons
             # without text (14 x 13), from the left 左上, 左下, 右上, 右下.
             if (-not (Test-HkzOn $w '左下')) { throw (New-Object System.NotImplementedException 'the X grid lines do not start at the bottom left (通芯設定); only 左下 is surveyed') }

@@ -22,7 +22,11 @@ each higher than the one below (docs/tools.md):
 
 -Extra adds floor slabs, beams, a roof slab and one element of each other kind
 (door, window, stair, railing, footing, member, plate, covering, proxy), so that
-the entity table of 「IFC読込設定」 has many rows (#4).
+the entity table of 「IFC読込設定」 has many rows (#4). Each beam is in the storey
+of the floor (or roof) it carries: 2F, 3F or RF (HomesKZ2 puts it in the plan of
+the storey that contains it, #83).
+
+-FlatRoof adds a roof slab of pitch 0 named 屋根, which HomesKZ2 reads as a roof (#84).
 
 Runs in Windows PowerShell 5.1 or PowerShell 7. The output is ASCII.
 
@@ -37,7 +41,8 @@ param(
     [int]$Storeys = 1,
     [int[]]$SpanX = @(9100),
     [int[]]$SpanY = @(7280),
-    [switch]$Extra
+    [switch]$Extra,
+    [switch]$FlatRoof
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
@@ -163,7 +168,8 @@ function Add-Element([string]$Storey, [string]$Entity, [string]$Label, [string]$
     $contained[$Storey].Add($ref)
 }
 
-foreach ($f in $floors) {
+for ($i = 0; $i -lt $floors.Count; $i++) {
+    $f = $floors[$i]
     $fl = $f.Name
     $height = $f.Top - $levels[$fl]
     $pl = $storeyPl[$fl]
@@ -180,9 +186,9 @@ foreach ($f in $floors) {
     $n = 0
     foreach ($x in $xs) { foreach ($y in $ys) { $n++; Add-Element $fl 'IFCCOLUMN' "Column $fl $n" (New-Placement $pl $x $y 0) (New-BoxShape 105 105 $height -Centred) } }
     if ($Extra) {
-        # A floor slab, and beams along the grid lines at the top: those of the
-        # top storey in RF (HomesKZ2 puts a beam in the plan of the storey that contains it).
-        $in = if ($f.Name -ceq $floors[-1].Name) { 'RF' } else { $fl }
+        # A floor slab, and beams along the grid lines at the top, in the storey
+        # they carry (HomesKZ2 puts a beam in the plan of the storey that contains it).
+        $in = if ($i -eq $floors.Count - 1) { 'RF' } else { $floors[$i + 1].Name }
         Add-Element $fl 'IFCSLAB' "Floor $fl" (New-Placement $pl 0 ($depth / 2) -28) (New-BoxShape $width $depth 28) '$,.FLOOR.'
         $n = 0
         foreach ($y in $ys) { $n++; Add-Element $in 'IFCBEAM' "Beam $fl X$n" (New-Placement $pl 0 $y ($height - 240)) (New-BeamShape $width 120 240) }
@@ -205,6 +211,12 @@ if ($Extra) {
     Add-Element '1F' 'IFCCOVERING' 'Covering 1' (New-Placement $pl 5000 5000 0) (New-BoxShape 910 12 910) '$,.FLOORING.'
     Add-Element '1F' 'IFCBUILDINGELEMENTPROXY' 'Proxy 1' (New-Placement $pl 6000 6000 0) (New-BoxShape 500 500 500) '$,.ELEMENT.'
     Add-Element 'FD' 'IFCFOOTING' 'Footing 1' (New-Placement $storeyPl['FD'] 0 0 -550) (New-BoxShape $width 150 550 -Axis) '$,.STRIP_FOOTING.'
+}
+
+if ($FlatRoof) {
+    $h = $floors[-1].Top - $levels['RF']
+    # 屋根 in the encoding of STEP (the output is ASCII).
+    Add-Element 'RF' 'IFCSLAB' '\X2\5C4B6839\X0\' (New-Placement $storeyPl['RF'] 0 ($depth / 2) $h) (New-BoxShape $width $depth 50) '$,.ROOF.'
 }
 
 # The grid, in the first storey: one axis on each line of the spans.
