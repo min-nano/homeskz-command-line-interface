@@ -6210,7 +6210,7 @@ function Add-HkzColumn {
         }
         # HomesKZ2 moves a point off the grid to the nearest half (survey 44), which
         # the image cannot tell from the place asked for.
-        if ($byImage -and (($GridX * 2) % 1 -ne 0 -or ($GridY * 2) % 1 -ne 0)) { throw (New-Object System.ArgumentException "give a grid number or a half (such as 41.5) in a 3-storey building: ($GridX, $GridY)") }
+        if ($byImage -and (($GridX * 2) % 1 -ne 0 -or ($GridY * 2) % 1 -ne 0)) { throw (New-Object System.ArgumentException "give a grid number or a half (such as 41.5) in a 3-storey building: ($GridX, $GridY) (a column elsewhere can be read from an IFC: Import-HkzIfc)") }
         if ($near) {
             throw (New-Object System.ArgumentException "a column is at or near grid ($GridX, $GridY) of storey $Storey (［柱］ there could remove it)")
         }
@@ -7068,6 +7068,12 @@ HomesKZ2 refuses a board where one is already on that side (「他の面材と�
 ません。」): the command closes the message and throws. A wall with a column in
 the middle is taken in one go (start and end two grids apart). Undo-HkzEdit
 removes the board.
+
+The ends can be off the grid, where a column read from an IFC is: 105 mm past
+grid 12 is 12 + 105 / 910. Parallel walls 105 mm apart (三重壁) take their boards
+one by one, and HomesKZ2 counts them as separate walls (docs/survey-results.md
+55). With another wall that near, the check by the right-click may see that one:
+make sure of the boards in the calculation report.
 
 .PARAMETER Storey
 The storey: 1 to 3.
@@ -8257,7 +8263,7 @@ function Add-HkzBeam {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
-    foreach ($v in $FromX, $FromY, $ToX, $ToY) { if ($v * 2 -ne [Math]::Round($v * 2)) { throw (New-Object System.ArgumentException "the points must be at whole or half grid numbers, not $v") } }
+    foreach ($v in $FromX, $FromY, $ToX, $ToY) { if ($v * 2 -ne [Math]::Round($v * 2)) { throw (New-Object System.ArgumentException "the points must be at whole or half grid numbers, not $v (a beam elsewhere can be read from an IFC: Import-HkzIfc -Beams)") } }
     if ($FromX -eq $ToX -and $FromY -eq $ToY) { throw (New-Object System.ArgumentException 'the start and the end of the beam are the same point') }
     $lock = Enter-HkzLock
     try {
