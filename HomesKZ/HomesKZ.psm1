@@ -6661,8 +6661,8 @@ function Close-HkzRoofWindow($Window) {
     } catch { Write-Warning "could not close '$($Window.Title)' (close it on the screen before the next command): $($_.Exception.Message)" }
 }
 
-# Presses the button $Text of 「屋根(手入力・編集)」, closes its guide with OK when its
-# text has $Guide, and checks that the status bar then has $Status (the kind of
+# Presses the button $Text of 「屋根(手入力・編集)」, closes its guide (its text has
+# $Guide) and the notices of what was reset with OK, and checks that the status bar then has $Status (the kind of
 # input). $Width: of two buttons with the same text (［削除］: 76 wide for the
 # roof, 67 for ﾊﾟﾗﾍﾟｯﾄ), the one this wide.
 function Start-HkzRoofInput($Roof, [string]$Text, [string]$Status, [int]$Width = 0, [string]$Guide = '') {
@@ -6682,7 +6682,9 @@ function Start-HkzRoofInput($Roof, [string]$Text, [string]$Status, [int]$Width =
         $msg = @(Get-HkzMessage $procId | Where-Object { $closed -notcontains $_.Hwnd })
         if ($msg.Count -eq 0) { $unread = 0; continue }
         $quiet = [DateTime]::UtcNow
-        if ($Guide -and (Test-HkzTextHas $msg[0].Text $Guide)) {
+        $text = $msg[0].Text
+        # The guide, or a notice of what a change made by the press itself reset.
+        if (@(@($Guide) + $script:EditNotices + $script:StairNotice | Where-Object { $_ -and (Test-HkzTextHas $text $_) }).Count -gt 0) {
             $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $msg[0].Hwnd; Title = $msg[0].Title }) 'OK'
             $closed += $msg[0].Hwnd   # it can be listed a moment while it closes
             continue
@@ -6820,7 +6822,9 @@ function Add-HkzRoof {
             Complete-HkzEdit $roof.Main.ProcessId
             if ((Compare-HkzPlanImage $image (Get-HkzPlanImage $view)) -eq 0) { throw (New-HkzError "the drawing did not change after ［屋根面 確定］: no roof was made. $undo") }
             Start-HkzRoofInput $roof '登り方向' '3点指示'
-            if ((Send-HkzRoofClick $view $slope) -eq 0) { throw (New-HkzError "the drawing did not change after the three points of ［登り方向］: the roof has no direction. $undo") }
+            # The first point only marks the plane (grey): the change of the last one tells.
+            $null = Send-HkzRoofClick $view $slope[0..1]
+            if ((Send-HkzRoofClick $view @(, $slope[2])) -eq 0) { throw (New-HkzError "the drawing did not change after the three points of ［登り方向］: the roof has no direction. $undo") }
         } finally { Close-HkzRoofWindow $roof.Window }
         [pscustomobject]@{ Storey = $Storey; FromX = $FromX; FromY = $FromY; ToX = $ToX; ToY = $ToY; Pitch = $Pitch; Rise = $Rise }
     } finally { Exit-HkzLock $lock }
