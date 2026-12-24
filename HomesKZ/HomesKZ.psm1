@@ -2777,7 +2777,7 @@ function Save-HkzPdf([string]$Path, [int]$ProcId, [int]$TimeoutSeconds, [string]
         # Not a notice answered in the last 2 s (it is still listed while it closes).
         $msg = @(Get-HkzMessage $ProcId -IncludeRepeated:([bool]$Done) | Where-Object { -not ($answered.ContainsKey($_.Hwnd) -and ([DateTime]::UtcNow - $answered[$_.Hwnd]).TotalSeconds -lt 2) })
         if ($msg.Count -eq 0) { continue }
-        $text = $msg[0].Text
+        $said = $msg[0].Text
         if ($null -ne (Resolve-HkzNotice $msg[0] $wall)) {   # also after 保存
             $count[$msg[0].Hwnd] = 1 + $(if ($count.ContainsKey($msg[0].Hwnd)) { $count[$msg[0].Hwnd] } else { 0 })
             if ($count[$msg[0].Hwnd] -gt 3) { throw (New-HkzError "a notice of HomesKZ2 does not close: $text") }
@@ -6682,9 +6682,9 @@ function Start-HkzRoofInput($Roof, [string]$Text, [string]$Status, [int]$Width =
         $msg = @(Get-HkzMessage $procId | Where-Object { $closed -notcontains $_.Hwnd })
         if ($msg.Count -eq 0) { $unread = 0; continue }
         $quiet = [DateTime]::UtcNow
-        $text = $msg[0].Text
+        $said = $msg[0].Text
         # The guide, or a notice of what a change made by the press itself reset.
-        if (@(@($Guide) + $script:EditNotices + $script:StairNotice | Where-Object { $_ -and (Test-HkzTextHas $text $_) }).Count -gt 0) {
+        if (@(@($Guide) + $script:EditNotices + $script:StairNotice | Where-Object { $_ -and (Test-HkzTextHas $said $_) }).Count -gt 0) {
             $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $msg[0].Hwnd; Title = $msg[0].Title }) 'OK'
             $closed += $msg[0].Hwnd   # it can be listed a moment while it closes
             continue
