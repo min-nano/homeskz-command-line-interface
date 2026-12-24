@@ -30,6 +30,8 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
       (with qa and the slab, then the sizes); Invoke-HkzAllowableStressCalc must report the input errors left
    8. Import-HkzIfc box2.ifc -Storeys 2, box3.ifc -Storeys 3, many3.ifc -Storeys 3
       (its entity table scrolls), each discarding the data before
+      then a self-made IFC of 910 mm grids: Add-HkzRoof, Add-HkzParapet (two heights; one over
+      another is refused), Remove-HkzParapet and Undo-HkzEdit
    9. Close-HkzProject -DiscardChanges
   10. With -Project3 (a copy of a 3-storey project): Open-HkzProject; the
       calculations of 建築基準法 and 住宅性能表示 and 確認申請 must be refused (HomesKZ2 has
@@ -242,6 +244,22 @@ if ($opened) {
     $null = Invoke-Step 'Import-HkzIfc 2 storeys' { Import-HkzIfc -Path (& $fixture 'box2.ifc') -Storeys 2 -DiscardChanges }
     $null = Invoke-Step 'Import-HkzIfc 3 storeys' { Import-HkzIfc -Path (& $fixture 'box3.ifc') -Storeys 3 -DiscardChanges }
     $null = Invoke-Step 'Import-HkzIfc 3 storeys, many rows' { Import-HkzIfc -Path (& $fixture 'many3.ifc') -Storeys 3 -DiscardChanges -TimeoutSeconds 600 }
+    # A roof and parapets by hand (#67), on a self-made IFC without a roof whose grid is 910 mm (numbers 10 to 16).
+    $grid910 = Invoke-Step 'Import-HkzIfc 910 mm grid' {
+        $ifc = Join-Path $OutDir 'grid910.ifc'
+        & (Join-Path $PSScriptRoot 'New-HkzTestIfc.ps1') -Path $ifc -Storeys 2 -SpanX (@(910) * 6) -SpanY (@(910) * 6)
+        Import-HkzIfc -Path $ifc -Storeys 2 -DiscardChanges
+    }
+    if ($grid910) {
+        $null = Invoke-Step 'Add-HkzRoof' { Add-HkzRoof -Storey 2 -FromX 10 -FromY 10 -ToX 16 -ToY 16 }
+        $null = Invoke-Step 'Add-HkzParapet' { Add-HkzParapet -Storey 2 -FromX 10 -FromY 16 -ToX 16 -ToY 16 -Height 1150; Add-HkzParapet -Storey 2 -FromX 12 -FromY 12 -ToX 14 -ToY 12 -Height 2700 }
+        $null = Invoke-Step 'Add-HkzParapet over another is refused' {
+            try { $null = Add-HkzParapet -Storey 2 -FromX 10 -FromY 16 -ToX 16 -ToY 16 -Height 500; throw 'it was added' }
+            catch { if ($_.Exception.Message -notlike '*重ねて入力できません*') { throw }; $_.Exception.Message }
+        }
+        $null = Invoke-Step 'Remove-HkzParapet' { Remove-HkzParapet -Storey 2 -GridX 13 -GridY 12 }
+        $null = Invoke-Step 'Undo-HkzEdit (parapet removed)' { Undo-HkzEdit }
+    }
     # Into the plan of the open (3-storey) data, which becomes 1 storey (#3).
     $null = Invoke-Step 'Import-HkzIfc -IntoCurrentPlan' { Import-HkzIfc -Path (& $fixture 'box.ifc') -IntoCurrentPlan }
 }

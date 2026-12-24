@@ -6210,7 +6210,7 @@ function Add-HkzColumn {
         }
         # HomesKZ2 moves a point off the grid to the nearest half (survey 44), which
         # the image cannot tell from the place asked for.
-        if ($byImage -and (($GridX * 2) % 1 -ne 0 -or ($GridY * 2) % 1 -ne 0)) { throw (New-Object System.ArgumentException "give a grid number or a half (such as 41.5) in a 3-storey building: ($GridX, $GridY)") }
+        if ($byImage -and (($GridX * 2) % 1 -ne 0 -or ($GridY * 2) % 1 -ne 0)) { throw (New-Object System.ArgumentException "give a grid number or a half (such as 41.5) in a 3-storey building: ($GridX, $GridY) (a column elsewhere can be read from an IFC: Import-HkzIfc)") }
         if ($near) {
             throw (New-Object System.ArgumentException "a column is at or near grid ($GridX, $GridY) of storey $Storey (［柱］ there could remove it)")
         }
@@ -6626,6 +6626,401 @@ function Add-HkzAdditionalLoad {
     } finally { Exit-HkzLock $lock }
 }
 
+# ---------------------------------------------------------------- roofs and parapets by hand (#67)
+
+# The window of ［屋根(手入力・編集)］ of the CAD input (232 x 743, Ver.5.20;
+# docs/survey-results.md 54). It shows the roofs and the parapets on the drawing
+# only while it is open; the storey is that of the CAD input screen.
+$script:RoofTitle = '屋根(手入力・編集)'
+
+# The guide (OK only) that comes after ［入力］ of ﾊﾟﾗﾍﾟｯﾄ, once each time the window is opened.
+$script:ParapetGuide = 'パラペットは屋根上に入力できます。'
+
+# Shows storey $Storey of the CAD input and opens 「屋根(手入力・編集)」. Returns
+# @{ Main; Window }.
+function Open-HkzRoofWindow([int]$ProcessId, [int]$Storey, [int]$TimeoutSeconds) {
+    $main = Get-HkzMainWindow $ProcessId
+    Assert-HkzNotOpen $main.ProcessId $script:RoofTitle
+    $main = Enter-HkzCadScreen $main $Storey $TimeoutSeconds
+    Assert-HkzModule $main
+    $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose $main $script:RoofTitle }).Hwnd
+    return @{ Main = $main; Window = (Wait-HkzExactWindow $script:RoofTitle $main.ProcessId $TimeoutSeconds) }
+}
+
+# Closes 「屋根(手入力・編集)」 with ［閉じる］, which ends its input. A failure is a
+# warning: it must not hide the error or the result of the command.
+function Close-HkzRoofWindow($Window) {
+    $shown = { [HomesKZ.Native]::IsWindow($Window.Hwnd) -and [HomesKZ.Native]::IsWindowVisible($Window.Hwnd) }
+    try {
+        if (& $shown) { $null = Invoke-HkzButton $Window '閉じる' }
+        $until = [DateTime]::UtcNow.AddSeconds(10)
+        while (& $shown) {
+            if ([DateTime]::UtcNow -gt $until) { throw (New-HkzError 'it did not close') }
+            Start-Sleep -Milliseconds 100
+        }
+    } catch { Write-Warning "could not close '$($Window.Title)' (close it on the screen before the next command): $($_.Exception.Message)" }
+}
+
+# Presses the button $Text of 「屋根(手入力・編集)」, closes its guide (its text has
+# $Guide) and the notices of what was reset with OK, and checks that the status bar then has $Status (the kind of
+# input). $Width: of two buttons with the same text (［削除］: 76 wide for the
+# roof, 67 for ﾊﾟﾗﾍﾟｯﾄ), the one this wide.
+function Start-HkzRoofInput($Roof, [string]$Text, [string]$Status, [int]$Width = 0, [string]$Guide = '') {
+    $procId = $Roof.Main.ProcessId
+    $b = Find-HkzRetry {
+        $found = @(Get-HkzChild $Roof.Window.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled -and $_.Text -and ($_.Text -replace '\s', '') -ceq ($Text -replace '\s', '') -and (-not $Width -or $_.Rect[2] -eq $Width) })
+        if ($found.Count -ne 1) { throw (New-HkzError "expected 1 button '$Text' in '$($Roof.Window.Title)', found $($found.Count)") }
+        $found[0]
+    }
+    $null = Invoke-HkzPress $b.Hwnd
+    # The guide comes only the first time: wait 1.5 s with nothing shown.
+    $quiet = [DateTime]::UtcNow
+    $unread = 0   # turns with another message: its text can come a moment after its window
+    $closed = @()
+    while (([DateTime]::UtcNow - $quiet).TotalMilliseconds -lt 1500) {
+        Start-Sleep -Milliseconds 200
+        $msg = @(Get-HkzMessage $procId | Where-Object { $closed -notcontains $_.Hwnd })
+        if ($msg.Count -eq 0) { $unread = 0; continue }
+        $quiet = [DateTime]::UtcNow
+        $said = $msg[0].Text
+        # The guide, or a notice of what a change made by the press itself reset.
+        if (@(@($Guide) + $script:EditNotices + $script:StairNotice | Where-Object { $_ -and (Test-HkzTextHas $said $_) }).Count -gt 0) {
+            $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $msg[0].Hwnd; Title = $msg[0].Title }) 'OK'
+            $closed += $msg[0].Hwnd   # it can be listed a moment while it closes
+            continue
+        }
+        if (++$unread -lt 10) { continue }   # 2 s
+        Close-HkzMessage $msg[0]
+        throw (New-HkzError "［$Text］: HomesKZ2 says: $($msg[0].Text)")
+    }
+    if ($Status) {
+        $now = @([HomesKZ.Native]::StatusTexts((Get-HkzMainWindow $procId).Hwnd, 3000)) -join ' '
+        if (-not (Test-HkzTextHas $now $Status)) { throw (New-HkzError "［$Text］ did not start its input (status bar: $now)") }
+    }
+}
+
+# Clicks $Points on the drawing $View and returns the pixels that changed, the
+# mouse at the first point before and after (a mark at the mouse is no change).
+function Send-HkzRoofClick($View, $Points) {
+    $p = $Points[0]
+    [HomesKZ.Native]::PostMove($View.Hwnd, $p[0], $p[1])
+    $before = Get-HkzPlanImage $View
+    foreach ($q in $Points) { Send-HkzPlanStep $View $q }
+    [HomesKZ.Native]::PostMove($View.Hwnd, $p[0], $p[1])
+    return (Compare-HkzPlanImage $before (Get-HkzPlanImage $View))
+}
+
+# Throws unless all of $Values are whole or half grid numbers.
+function Assert-HkzHalfPoint([double[]]$Values) {
+    foreach ($v in $Values) { if ($v * 2 -ne [Math]::Round($v * 2)) { throw (New-Object System.ArgumentException "the points must be at whole or half grid numbers, not $v") } }
+}
+
+<#
+.SYNOPSIS
+Adds one rectangular roof plane (屋根面), such as a flat roof (陸屋根), on the CAD input drawing.
+
+.DESCRIPTION
+Shows the storey on the CAD input screen, opens ［屋根(手入力・編集)］, chooses the
+pitch (勾配), draws the outline with ［下書き BOX］ (two corners), makes it a roof
+with ［屋根面 確定］, and gives it its direction with ［登り方向］ (a point on the
+plane, one on its lower edge and one on its upper edge). Then closes the
+window (docs/survey-results.md 54). Closes the notices that tell what was reset.
+
+The outline is the edge of the roof itself: no eaves (軒の出) are added. A flat
+roof has pitch 0; HomesKZ2 needs a direction for it too. After every step the
+image of the drawing must have changed (PrintWindow, kept in memory only);
+otherwise an error is thrown, and what was drawn until then stays: each
+Undo-HkzEdit takes one step away. A roof drawn over one already there was not
+tried.
+
+許容応力度計算 also needs the pitch and the peak wind pressure coefficients of
+「屋根関連設定」: Set-HkzRoofSetting. A flat roof can be read from an IFC as well
+(docs/tools.md, Import-HkzIfc).
+
+The points are grid numbers (Get-HkzGridLine) turned into places on the drawing
+as 910 mm modules, as in Add-HkzBeam.
+
+.PARAMETER Storey
+The storey whose roof it is, as the CAD input shows it: 1 to 3.
+
+.PARAMETER FromX
+One corner across, as a grid number, whole or half (41.5). The roof must be at
+least 1 grid wide and deep.
+
+.PARAMETER FromY
+That corner down.
+
+.PARAMETER ToX
+The opposite corner across.
+
+.PARAMETER ToY
+The opposite corner down.
+
+.PARAMETER Pitch
+The pitch in 寸: 0 (default, a flat roof) to 10, in steps of 0.5.
+
+.PARAMETER Rise
+The side of the drawing to which the roof rises: 上 (default), 下, 左 or 右.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 60.
+#>
+function Add-HkzRoof {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 3)]
+        [int]$Storey,
+        [Parameter(Mandatory = $true)]
+        [double]$FromX,
+        [Parameter(Mandatory = $true)]
+        [double]$FromY,
+        [Parameter(Mandatory = $true)]
+        [double]$ToX,
+        [Parameter(Mandatory = $true)]
+        [double]$ToY,
+        [ValidateRange(0, 10)]
+        [double]$Pitch = 0,
+        [ValidateSet('上', '下', '左', '右')]
+        [string]$Rise = '上',
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $all = @($FromX, $FromY, $ToX, $ToY)
+    Assert-HkzHalfPoint $all
+    # The middle of a plane half a grid wide would be moved to its edge, or to the plane beside it.
+    if ([Math]::Abs($FromX - $ToX) -lt 1 -or [Math]::Abs($FromY - $ToY) -lt 1) { throw (New-Object System.ArgumentException 'the two corners must be at least 1 grid apart both across and down') }
+    if ($Pitch * 2 -ne [Math]::Round($Pitch * 2)) { throw (New-Object System.ArgumentException "-Pitch must be in steps of 0.5, not $Pitch") }
+    $lock = Enter-HkzLock
+    try {
+        $roof = Open-HkzRoofWindow $ProcessId $Storey $TimeoutSeconds
+        try {
+            $midX = ($FromX + $ToX) / 2; $midY = ($FromY + $ToY) / 2
+            # The middle is clicked too (［登り方向］).
+            if (@(($all + $midX + $midY) | Where-Object { $_ -ne [Math]::Floor($_) }).Count -gt 0) { Assert-HkzHalfGrid $roof.Main }
+            $view = Show-HkzPlanPoint $roof.Main $midX $midY $TimeoutSeconds -Ends $all
+            $left = [Math]::Min($FromX, $ToX); $right = [Math]::Max($FromX, $ToX)
+            $top = [Math]::Min($FromY, $ToY); $bottom = [Math]::Max($FromY, $ToY)
+            $low, $high = switch ($Rise) {
+                '上' { @($midX, $bottom), @($midX, $top) }
+                '下' { @($midX, $top), @($midX, $bottom) }
+                '左' { @($right, $midY), @($left, $midY) }
+                '右' { @($left, $midY), @($right, $midY) }
+            }
+            $corners = @((Get-HkzPlanSpanPoint $view $FromX $FromY), (Get-HkzPlanSpanPoint $view $ToX $ToY))
+            $slope = @((Get-HkzPlanSpanPoint $view $midX $midY), (Get-HkzPlanSpanPoint $view $low[0] $low[1]), (Get-HkzPlanSpanPoint $view $high[0] $high[1]))
+            Set-HkzRoofPitchBox $roof.Window $Pitch
+
+            $undo = 'Undo-HkzEdit takes away what was drawn'
+            Start-HkzRoofInput $roof '下書き BOX' '2点入力'
+            if ((Send-HkzRoofClick $view $corners) -eq 0) { throw (New-HkzError 'the drawing did not change after the two corners of ［下書き BOX］: no outline was drawn') }
+            $image = Get-HkzPlanImage $view
+            Start-HkzRoofInput $roof '屋根面 確定' ''
+            Complete-HkzEdit $roof.Main.ProcessId
+            if ((Compare-HkzPlanImage $image (Get-HkzPlanImage $view)) -eq 0) { throw (New-HkzError "the drawing did not change after ［屋根面 確定］: no roof was made. $undo") }
+            Start-HkzRoofInput $roof '登り方向' '3点指示'
+            # The first point only marks the plane (grey): the change of the last one tells.
+            $null = Send-HkzRoofClick $view $slope[0..1]
+            if ((Send-HkzRoofClick $view @(, $slope[2])) -eq 0) { throw (New-HkzError "the drawing did not change after the three points of ［登り方向］: the roof has no direction. $undo") }
+        } finally { Close-HkzRoofWindow $roof.Window }
+        [pscustomobject]@{ Storey = $Storey; FromX = $FromX; FromY = $FromY; ToX = $ToX; ToY = $ToY; Pitch = $Pitch; Rise = $Rise }
+    } finally { Exit-HkzLock $lock }
+}
+
+# Chooses $Pitch in the combo box of 勾配 of 「屋根(手入力・編集)」: the one whose
+# items are all numbers from 0 to 10 (that of 軒出 has mm, such as 600).
+function Set-HkzRoofPitchBox($Window, [double]$Pitch) {
+    $number = { param($t) $v = 0.0; if ([double]::TryParse($t, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { $v } else { -1.0 } }
+    $c = @(Find-HkzRetry {
+            $found = @(Get-HkzChild $Window.Hwnd | Where-Object { $_.Visible -and $_.Class -like '*COMBOBOX*' } | Where-Object {
+                    $v = @([HomesKZ.Native]::ComboItems($_.Hwnd) | ForEach-Object { & $number $_ })
+                    $v -contains 0.0 -and $v -contains 10.0 -and @($v | Where-Object { $_ -lt 0 -or $_ -gt 10 }).Count -eq 0
+                })
+            if ($found.Count -ne 1) { throw (New-HkzError "expected 1 combo box of 勾配 in '$($Window.Title)', found $($found.Count)") }
+            $found
+        })[0]
+    $item = @([HomesKZ.Native]::ComboItems($c.Hwnd) | Where-Object { (& $number $_) -eq $Pitch })
+    if ($item.Count -ne 1) { throw (New-Object System.ArgumentException "勾配 has no item $Pitch") }
+    Set-HkzComboItem $c.Hwnd $item[0] '勾配'
+}
+
+<#
+.SYNOPSIS
+Adds one parapet (パラペット) on a roof of the CAD input drawing.
+
+.DESCRIPTION
+Shows the storey on the CAD input screen, opens ［屋根(手入力・編集)］, presses
+［入力］ of ﾊﾟﾗﾍﾟｯﾄ (its guide is answered OK), sets 「上端高さ(立ち上がり高さ)」 and
+clicks the start and the end on the drawing. Then closes the window
+(docs/survey-results.md 54). Closes the notices that tell what was reset.
+
+A parapet stands on one roof plane: along its edge, or inside it, such as the
+four sides of a penthouse (塔屋) with another height. HomesKZ2 refuses one that
+is not wholly on a roof (「パラペットは1つの屋根の上のみ入力できます。」) and one over
+another (「パラペットは重ねて入力できません。」): both are thrown. To change the
+height, remove it (Remove-HkzParapet) and add it again.
+
+HomesKZ2 counts it by itself (Ver.5.20): the wind area (見付面積) up to the top
+of the highest parapet, and its weight (length x height x the unit load of
+「外部袖壁」 of 「荷重設定」) in the seismic force. So do not add the same weight with
+Add-HkzAdditionalLoad, and choose the load of 外部袖壁 with
+Set-HkzLoadSetting -DeadLoadPattern: without it the calculations stop.
+
+The height is shown only as drawn text while the window is open, and cannot
+be read. Whether a parapet was added is told by the image of the drawing; check
+the height in the calculation report (見付面積, 5.3.6).
+
+The points are grid numbers as in Add-HkzRoof.
+
+.PARAMETER Storey
+The storey whose roof it stands on: 1 to 3.
+
+.PARAMETER FromX
+The start across, as a grid number, whole or half (41.5).
+
+.PARAMETER FromY
+The start down.
+
+.PARAMETER ToX
+The end across.
+
+.PARAMETER ToY
+The end down.
+
+.PARAMETER Height
+「上端高さ(立ち上がり高さ)」 in mm: 1 to 10000.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 60.
+#>
+function Add-HkzParapet {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 3)]
+        [int]$Storey,
+        [Parameter(Mandatory = $true)]
+        [double]$FromX,
+        [Parameter(Mandatory = $true)]
+        [double]$FromY,
+        [Parameter(Mandatory = $true)]
+        [double]$ToX,
+        [Parameter(Mandatory = $true)]
+        [double]$ToY,
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 10000)]
+        [int]$Height,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $all = @($FromX, $FromY, $ToX, $ToY)
+    Assert-HkzHalfPoint $all
+    if ($FromX -eq $ToX -and $FromY -eq $ToY) { throw (New-Object System.ArgumentException 'the start and the end of the parapet are the same point') }
+    $lock = Enter-HkzLock
+    try {
+        $roof = Open-HkzRoofWindow $ProcessId $Storey $TimeoutSeconds
+        try {
+            if (@($all | Where-Object { $_ -ne [Math]::Floor($_) }).Count -gt 0) { Assert-HkzHalfGrid $roof.Main }
+            $view = Show-HkzPlanPoint $roof.Main (($FromX + $ToX) / 2) (($FromY + $ToY) / 2) $TimeoutSeconds -Ends $all
+            $points = @((Get-HkzPlanSpanPoint $view $FromX $FromY), (Get-HkzPlanSpanPoint $view $ToX $ToY))
+            Start-HkzRoofInput $roof '入力' '2点指示' -Guide $script:ParapetGuide
+            # Once a parapet got the old height (1000) while the box showed the new
+            # one (survey 54, cause unknown): another text first, so that the new one
+            # is always a change for HomesKZ2.
+            $box = Find-HkzRetry { Get-HkzParapetHeightBox $roof.Window }
+            Set-HkzEditText $box $(if ($Height -eq 1) { '2' } else { '1' }) '上端高さ'
+            $null = [HomesKZ.Native]::Idle($box, 5000)
+            Set-HkzEditText $box ([string]$Height) '上端高さ'
+            $null = [HomesKZ.Native]::Idle($box, 5000)
+            Start-Sleep -Milliseconds 300
+            $diff = Send-HkzRoofClick $view $points
+            $now = [HomesKZ.Native]::Text($box)
+            if ($diff -eq 0) { throw (New-HkzError 'the drawing did not change after the two clicks: no parapet was added') }
+            if ($now -cne [string]$Height) { throw (New-HkzError "上端高さ shows '$now', not '$Height', after the input: the parapet may have another height. Undo-HkzEdit undoes it") }
+        } finally { Close-HkzRoofWindow $roof.Window }
+        [pscustomobject]@{ Storey = $Storey; FromX = $FromX; FromY = $FromY; ToX = $ToX; ToY = $ToY; Height = $Height }
+    } finally { Exit-HkzLock $lock }
+}
+
+# The edit box 「上端高さ(立ち上がり高さ)」 of 「屋根(手入力・編集)」: the lowest one that
+# is above ［入力］ and within 50 px of it.
+function Get-HkzParapetHeightBox($Window) {
+    $b = Get-HkzButtonLoose $Window '入力'
+    $e = @(Get-HkzChild $Window.Hwnd | Where-Object {
+            $_.Visible -and ($_.Class -ceq 'Edit' -or $_.Class -like '*.EDIT.*') -and
+            $_.Rect[1] -lt $b.Rect[1] -and $b.Rect[1] - $_.Rect[1] -le 50
+        })
+    if ($e.Count -ne 1) { throw (New-HkzError "expected 1 edit box of 上端高さ in '$($Window.Title)', found $($e.Count)") }
+    return $e[0].Hwnd
+}
+
+<#
+.SYNOPSIS
+Removes one parapet (パラペット) of the CAD input drawing.
+
+.DESCRIPTION
+Shows the storey on the CAD input screen, opens ［屋根(手入力・編集)］, presses
+［削除］ of ﾊﾟﾗﾍﾟｯﾄ and clicks the parapet (HomesKZ2 asks nothing). Then closes the
+window (docs/survey-results.md 54). Closes the notices that tell what was reset.
+If the image of the drawing did not change, there is no parapet at the place:
+an ArgumentException is thrown. Undo-HkzEdit brings the parapet back.
+
+.PARAMETER Storey
+The storey whose roof it stands on: 1 to 3.
+
+.PARAMETER GridX
+A point on the line of the parapet, away from the others, across (a grid
+number, Get-HkzGridLine).
+
+.PARAMETER GridY
+The point down.
+
+.PARAMETER ProcessId
+The HomesKZ2 to use, when more than one runs.
+
+.PARAMETER TimeoutSeconds
+How long to wait for each screen. Default: 60.
+#>
+function Remove-HkzParapet {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(1, 3)]
+        [int]$Storey,
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $lock = Enter-HkzLock
+    try {
+        $roof = Open-HkzRoofWindow $ProcessId $Storey $TimeoutSeconds
+        try {
+            $view = Show-HkzPlanPoint $roof.Main $GridX $GridY $TimeoutSeconds
+            Start-HkzRoofInput $roof '削除' 'パラペット削除' -Width 67
+            if ((Send-HkzRoofClick $view @(, (Get-HkzPlanPoint $view $GridX $GridY))) -eq 0) { throw (New-Object System.ArgumentException "no parapet at grid ($GridX, $GridY) of storey $Storey (the drawing did not change)") }
+        } finally { Close-HkzRoofWindow $roof.Window }
+        [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; Removed = $true }
+    } finally { Exit-HkzLock $lock }
+}
+
 # ---------------------------------------------------------------- walls, openings, dimensions (#24)
 
 # The size of the table of 「壁材種」 (Ver.5.20, 100 %): 216 x 273; its rows are
@@ -6680,6 +7075,12 @@ HomesKZ2 refuses a board where one is already on that side (「他の面材と�
 ません。」): the command closes the message and throws. A wall with a column in
 the middle is taken in one go (start and end two grids apart). Undo-HkzEdit
 removes the board.
+
+The ends can be off the grid, where a column read from an IFC is: 105 mm past
+grid 12 is 12 + 105 / 910. Parallel walls 105 mm apart (三重壁) take their boards
+one by one, and HomesKZ2 counts them as separate walls (docs/survey-results.md
+55). With another wall that near, the check by the right-click may see that one:
+make sure of the boards in the calculation report.
 
 .PARAMETER Storey
 The storey: 1 to 3.
@@ -7869,7 +8270,7 @@ function Add-HkzBeam {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
-    foreach ($v in $FromX, $FromY, $ToX, $ToY) { if ($v * 2 -ne [Math]::Round($v * 2)) { throw (New-Object System.ArgumentException "the points must be at whole or half grid numbers, not $v") } }
+    foreach ($v in $FromX, $FromY, $ToX, $ToY) { if ($v * 2 -ne [Math]::Round($v * 2)) { throw (New-Object System.ArgumentException "the points must be at whole or half grid numbers, not $v (a beam elsewhere can be read from an IFC: Import-HkzIfc -Beams)") } }
     if ($FromX -eq $ToX -and $FromY -eq $ToY) { throw (New-Object System.ArgumentException 'the start and the end of the beam are the same point') }
     $lock = Enter-HkzLock
     try {
@@ -8273,5 +8674,5 @@ function Get-HkzIfcBeam {
     }
 }
 
-Export-ModuleMember -Function Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Set-HkzBeamMinDepth, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Add-HkzBeam, Remove-HkzBeam, Set-HkzBeamLevel, Switch-HkzBeamJoint, Get-HkzIfcBeam, Get-HkzColumn, Set-HkzColumnBuckling, Add-HkzColumn, Remove-HkzAtticStorage, Add-HkzBoardWall, Move-HkzOpening, Resize-HkzOpening, Add-HkzDimensionPoint, Set-HkzSiteCondition, Add-HkzHorizontalBrace, Add-HkzAdditionalLoad
+Export-ModuleMember -Function Add-HkzRoof, Add-HkzParapet, Remove-HkzParapet, Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Set-HkzBeamMinDepth, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Add-HkzBeam, Remove-HkzBeam, Set-HkzBeamLevel, Switch-HkzBeamJoint, Get-HkzIfcBeam, Get-HkzColumn, Set-HkzColumnBuckling, Add-HkzColumn, Remove-HkzAtticStorage, Add-HkzBoardWall, Move-HkzOpening, Resize-HkzOpening, Add-HkzDimensionPoint, Set-HkzSiteCondition, Add-HkzHorizontalBrace, Add-HkzAdditionalLoad
 
