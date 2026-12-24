@@ -6802,7 +6802,8 @@ function Add-HkzRoof {
         $roof = Open-HkzRoofWindow $ProcessId $Storey $TimeoutSeconds
         try {
             $midX = ($FromX + $ToX) / 2; $midY = ($FromY + $ToY) / 2
-            if (@($all | Where-Object { $_ -ne [Math]::Floor($_) }).Count -gt 0) { Assert-HkzHalfGrid $roof.Main }
+            # The middle is clicked too (［登り方向］).
+            if (@(($all + $midX + $midY) | Where-Object { $_ -ne [Math]::Floor($_) }).Count -gt 0) { Assert-HkzHalfGrid $roof.Main }
             $view = Show-HkzPlanPoint $roof.Main $midX $midY $TimeoutSeconds -Ends $all
             $left = [Math]::Min($FromX, $ToX); $right = [Math]::Max($FromX, $ToX)
             $top = [Math]::Min($FromY, $ToY); $bottom = [Math]::Max($FromY, $ToY)
