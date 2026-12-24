@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Add-HkzAdditionalLoad', 'Add-HkzBeam', 'Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Add-HkzHorizontalBrace', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBeam', 'Remove-HkzBearingWall', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBeamMinDepth', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Set-HkzSiteCondition', 'Switch-HkzBeamJoint', 'Undo-HkzEdit')
+            Should -Be @('Add-HkzAdditionalLoad', 'Add-HkzBeam', 'Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Add-HkzHorizontalBrace', 'Add-HkzParapet', 'Add-HkzRoof', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBeam', 'Remove-HkzBearingWall', 'Remove-HkzParapet', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBeamMinDepth', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Set-HkzSiteCondition', 'Switch-HkzBeamJoint', 'Undo-HkzEdit')
     }
 
     It 'has a valid manifest' {
@@ -1235,6 +1235,31 @@ Describe 'drawings (#24)' {
         $view = [pscustomobject]@{ Left = 39; Top = 26; PixelsPerGrid = 910 / 100 * 96 / 25.4; Width = 860; Height = 526 }
         { & $script:Module { param($v) Get-HkzPlanPoint $v 38 28 } $view } | Should -Throw '*not in the part*'
         { & $script:Module { param($v) Get-HkzPlanPoint $v 41 42 } $view } | Should -Throw '*not in the part*'
+    }
+}
+
+Describe 'roofs and parapets by hand (#67)' {
+    It '<name> fails without a HomesKZ2 main window' -ForEach @(
+        @{ name = 'Add-HkzRoof'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 16.5; ToY = 16 } }
+        @{ name = 'Add-HkzRoof'; params = @{ Storey = 1; FromX = 16; FromY = 16; ToX = 10; ToY = 10; Pitch = 4.5; Rise = '左' } }
+        @{ name = 'Add-HkzParapet'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 16; ToY = 10; Height = 1150 } }
+        @{ name = 'Remove-HkzParapet'; params = @{ Storey = 3; GridX = 13; GridY = 10 } }
+    ) {
+        { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'rejects <name> with <why>' -ForEach @(
+        @{ name = 'Add-HkzRoof'; why = 'corners on one line'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 16; ToY = 10 } }
+        @{ name = 'Add-HkzRoof'; why = 'a corner off the half grid'; params = @{ Storey = 3; FromX = 10.25; FromY = 10; ToX = 16; ToY = 16 } }
+        @{ name = 'Add-HkzRoof'; why = 'a pitch of 0.3'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 16; ToY = 16; Pitch = 0.3 } }
+        @{ name = 'Add-HkzParapet'; why = 'one point'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 10; ToY = 10; Height = 1150 } }
+        @{ name = 'Add-HkzParapet'; why = 'a height of 0'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 16; ToY = 10; Height = 0 } }
+        @{ name = 'Add-HkzParapet'; why = 'a point off the half grid'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 16; ToY = 10.1; Height = 1150 } }
+    ) {
+        $err = $null
+        try { & $name @params -ProcessId 1 } catch { $err = $_ }
+        $err | Should -Not -BeNullOrEmpty
+        "$err" | Should -Not -BeLike '*no main window*'
     }
 }
 
