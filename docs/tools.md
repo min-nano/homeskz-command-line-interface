@@ -36,7 +36,7 @@
 | `Add-HkzDimensionPoint` | `-Storey`、`-GridX`・`-GridY`: 寸法線の端点・分割点、`-Distance`: mm、`-Direction`: `上`・`下`（「上に」「下に」）など、`-ProcessId`、`-TimeoutSeconds` | 指定の値 |
 | `Add-HkzHorizontalBrace` | `-Storey`、`-Point`: 火打構面の角の点（x1, y1, x2, y2, …。3 点以上、順に。#68）、`-ProcessId`、`-TimeoutSeconds` | `Storey`・`Point`・`Added` |
 | `Add-HkzAdditionalLoad` | `-Storey`: 1〜3、`-Kind`: `Line`（線荷重 N/m）・`Point`（点荷重 N）、`-Load`: 追加荷重（0 以外、±10,000,000 まで、小数 3 桁まで）、`-Member`: 荷重を受ける部材 1〜3（①〜③）、`-SeismicLayer`: 地震力に算入する層 `A`・`B`・`C`（Ａ〜Ｃ）、`-Point`: x1, y1, x2, y2（線）・x, y（点）、`-ProcessId`、`-TimeoutSeconds`。塔屋の重さなど（#66） | 指定の値と `MemberText`・`SeismicLayerText`（選んだラジオの文。階によって指す部材・層が変わる）・`Added` |
-| `Add-HkzRoof` | `-Storey`: 1〜3、`-FromX`・`-FromY`・`-ToX`・`-ToY`: 屋根面の長方形の 2 つの角（グリッド番号。整数か半分）、`-Pitch`: 勾配（寸。0〜10 の 0.5 ごと、既定 0 = 陸屋根）、`-Rise`: 登る側 `上`（既定）・`下`・`左`・`右`、`-ProcessId`、`-TimeoutSeconds`（既定 60）（#67） | 指定の値 |
+| `Add-HkzRoof` | `-Storey`: 1〜3、`-FromX`・`-FromY`・`-ToX`・`-ToY`: 屋根面の長方形の 2 つの角（グリッド番号。整数か半分。縦横とも 1 マス以上）、`-Pitch`: 勾配（寸。0〜10 の 0.5 ごと、既定 0 = 陸屋根）、`-Rise`: 登る側 `上`（既定）・`下`・`左`・`右`、`-ProcessId`、`-TimeoutSeconds`（既定 60）（#67） | 指定の値 |
 | `Add-HkzParapet` | `-Storey`: 1〜3、`-FromX`・`-FromY`・`-ToX`・`-ToY`: 始点と終点（グリッド番号。整数か半分）、`-Height`: 上端高さ（立ち上がり高さ）mm（1〜10000）、`-ProcessId`、`-TimeoutSeconds`（既定 60）（#67） | 指定の値 |
 | `Remove-HkzParapet` | `-Storey`、`-GridX`・`-GridY`: パラペットの線の上の点、`-ProcessId`、`-TimeoutSeconds`（既定 60） | `Storey`・`GridX`・`GridY`・`Removed` |
 | `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`・`屋根`（#67）、`-Plan`: `梁伏図` の伏図 `2階床`（既定）・`3階床`・`3階小屋`（伏図ごとに 1 回。3 階建てでは 3 つとも、2 階建てでは 2階床 と 3階床（2 階の小屋）が要る。#65）、`-Replace`（`基礎伏図` だけ。既にある伏図を消して入れ直す。IFC から読んだデータには伏図があることがあり、付けないと例外）、`-ProcessId`、`-TimeoutSeconds`（既定 300） | `Target`・`Title` |

@@ -6744,7 +6744,8 @@ as 910 mm modules, as in Add-HkzBeam.
 The storey whose roof it is, as the CAD input shows it: 1 to 3.
 
 .PARAMETER FromX
-One corner across, as a grid number, whole or half (41.5).
+One corner across, as a grid number, whole or half (41.5). The roof must be at
+least 1 grid wide and deep.
 
 .PARAMETER FromY
 That corner down.
@@ -6793,7 +6794,8 @@ function Add-HkzRoof {
     $ErrorActionPreference = 'Stop'
     $all = @($FromX, $FromY, $ToX, $ToY)
     Assert-HkzHalfPoint $all
-    if ($FromX -eq $ToX -or $FromY -eq $ToY) { throw (New-Object System.ArgumentException 'the two corners must differ both across and down') }
+    # The middle of a plane half a grid wide would be moved to its edge, or to the plane beside it.
+    if ([Math]::Abs($FromX - $ToX) -lt 1 -or [Math]::Abs($FromY - $ToY) -lt 1) { throw (New-Object System.ArgumentException 'the two corners must be at least 1 grid apart both across and down') }
     if ($Pitch * 2 -ne [Math]::Round($Pitch * 2)) { throw (New-Object System.ArgumentException "-Pitch must be in steps of 0.5, not $Pitch") }
     $lock = Enter-HkzLock
     try {

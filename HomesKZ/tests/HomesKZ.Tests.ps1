@@ -1250,6 +1250,7 @@ Describe 'roofs and parapets by hand (#67)' {
 
     It 'rejects <name> with <why>' -ForEach @(
         @{ name = 'Add-HkzRoof'; why = 'corners on one line'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 16; ToY = 10 } }
+        @{ name = 'Add-HkzRoof'; why = 'half a grid of width'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 10.5; ToY = 16 } }
         @{ name = 'Add-HkzRoof'; why = 'a corner off the half grid'; params = @{ Storey = 3; FromX = 10.25; FromY = 10; ToX = 16; ToY = 16 } }
         @{ name = 'Add-HkzRoof'; why = 'a pitch of 0.3'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 16; ToY = 16; Pitch = 0.3 } }
         @{ name = 'Add-HkzParapet'; why = 'one point'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 10; ToY = 10; Height = 1150 } }
