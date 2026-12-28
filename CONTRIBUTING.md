@@ -42,7 +42,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e-vm.ps1 -Project 
 
 - **コマンドは製品の 1 つの機能を 1 回行うだけにします。** 再試行や、複数の機能をまとめた操作は持ちません（[設計](docs/design.md)）。
 - **コマンドの説明の正は、各コマンドのコメントのヘルプ（`Get-Help`）です。** README などには例のみを記載します。
-- **コマンドを追加・変更する場合は、`HomesKZ.psd1` の `FunctionsToExport`・`HomesKZ.psm1` の `Export-ModuleMember`・[docs/tools.md](docs/tools.md) を同時に修正します。**
+- **コマンドを追加・変更する場合は、`HomesKZ.psd1` の `FunctionsToExport`・`HomesKZ.psm1` の `Export-ModuleMember`・[docs/tools.md](docs/tools.md)（使い方）・[docs/screens.md](docs/screens.md)（画面の手順と確認した内容）を同時に修正します。順番や消えるものが変わるときは [docs/guide.md](docs/guide.md) も直します。**
+- **docs/tools.md・docs/guide.md・README は利用者向けです。** issue・調査の番号や確認した日付は書かず、docs/screens.md に書きます。
+- 引数の名前・`-Path`・`-WhatIf` は [設計](docs/design.md) の「決定事項」に揃えます。
 - 実機で手順を確認していないコマンドは、`NotImplementedException` を投げるだけにし、[docs/roadmap.md](docs/roadmap.md) に残します。
 - PowerShell のファイルと `Native.cs` は UTF-8（BOM 付き）で保存します。Windows PowerShell 5.1 は BOM の無いファイルを ANSI として読み、日本語のメニュー名などが化けるためです（`.editorconfig`）。
 - PowerShell 7 の構文（`??`・三項演算子・`ConvertFrom-Json -AsHashtable` など）は使いません（5.1 で動かないため）。

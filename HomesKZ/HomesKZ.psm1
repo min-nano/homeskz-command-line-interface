@@ -767,7 +767,7 @@ function Enter-HkzMenuScreen($Main, [int]$TimeoutSeconds) {
 }
 
 # The calculations of Invoke-HkzCalc and Export-HkzReport (Ver.5.16A, 100 %;
-# docs/tools.md): the screen and how to show it (a text button of the input
+# docs/screens.md): the screen and how to show it (a text button of the input
 # screens, else an image button of the menu screen: width, height, offset in its
 # panel), the buttons that tell the screen (Has: buttons whose text starts so,
 # HasNot: buttons that are not there), the radio button to choose on it (by the
@@ -1516,7 +1516,7 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
         }
     } catch {
         Write-Warning "could not read the items of 入力不備チェック: $_"
-        if ($script:CellForeign) { $r.Errors = @(); $r.Cautions = @() }   # none returned (docs/tools.md)
+        if ($script:CellForeign) { $r.Errors = @(); $r.Cautions = @() }   # none returned (docs/screens.md)
     } finally {
         # Only if a cell was copied, and not over something copied by someone
         # else meanwhile: the clipboard holds the last cell's text, or nothing.
@@ -2002,7 +2002,7 @@ function Test-HkzTableVersion([int]$ProcessId) {
     }
 }
 
-# The text of the start screen when no license is found (docs/tools.md, #13).
+# The text of the start screen when no license is found (docs/screens.md, #13).
 $script:NoLicenseText = '選択可能なライセンスが見つかりませんでした'
 
 # Throws when the start screen $Welcome says that no license is found.
@@ -2036,6 +2036,30 @@ function Exit-HkzLock($Mutex) {
     try { $Mutex.ReleaseMutex() } finally { $Mutex.Dispose() }
 }
 
+# The absolute path of $Path, which may be relative to the current folder of
+# PowerShell (not that of the process, which [IO.Path]::GetFullPath takes) and
+# need not exist. $Cmdlet: the $PSCmdlet of the command.
+function Resolve-HkzPath($Cmdlet, [string]$Path) {
+    $provider = $null; $drive = $null
+    try { $full = $Cmdlet.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive) }
+    catch { throw (New-Object System.ArgumentException "Path cannot be used: $Path ($($_.Exception.GetBaseException().Message))") }
+    if ($provider.Name -cne 'FileSystem') { throw (New-Object System.ArgumentException "Path must be a file, not of $($provider.Name): $Path") }
+    return $full
+}
+
+# The arguments of a command, for the text of -WhatIf and -Confirm.
+function Format-HkzArgument($Bound) {
+    $skip = @('ProcessId', 'TimeoutSeconds', 'Path') + [System.Management.Automation.Cmdlet]::CommonParameters + [System.Management.Automation.Cmdlet]::OptionalCommonParameters
+    $text = @(foreach ($k in $Bound.Keys) {
+            if ($skip -contains $k) { continue }
+            $v = $Bound[$k]
+            if ($v -is [switch]) { if ($v) { "-$k" } else { "-${k}:`$false" }; continue }
+            if ($v -is [System.Collections.IDictionary]) { $v = @(foreach ($n in $v.Keys) { "$n=$($v[$n])" }) }
+            "-$k $(@($v) -join ', ')"
+        })
+    if ($text.Count -eq 0) { return '' }
+    return "（$($text -join ' ')）"
+}
 
 # ================================================================ commands
 
@@ -2049,7 +2073,7 @@ Starts HomesKZ2.exe with the file, presses ［起動］ on the start screen
 process id, the path and the title of the main window.
 
 .PARAMETER Path
-The absolute path of the .HK5 file.
+The path of the .HK5 file.
 
 .PARAMETER Exe
 HomesKZ2.exe. Default: $env:HKZ_EXE, or C:\HomesKZ\HomesKZ2.exe.
@@ -2070,7 +2094,8 @@ function Open-HkzProject {
     if (-not $Exe) { $Exe = if ($env:HKZ_EXE) { $env:HKZ_EXE } else { $script:DefaultExe } }
     # HomesKZ2 fails on an argument with surrounding white space.
     if ($Path -cne $Path.Trim()) { throw (New-Object System.ArgumentException 'Path must not start or end with white space.') }
-    if (-not [System.IO.Path]::IsPathRooted($Path)) { throw (New-Object System.ArgumentException 'Path must be absolute.') }
+    $Path = Resolve-HkzPath $PSCmdlet $Path
+    if (-not [System.IO.Path]::IsPathRooted($Exe)) { $Exe = Resolve-HkzPath $PSCmdlet $Exe }
     if ([System.IO.Path]::GetExtension($Path) -ine '.hk5') { throw (New-Object System.ArgumentException 'Path must be a .HK5 file.') }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-Object System.ArgumentException "No such file: $Path") }
     if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw (New-HkzError "HomesKZ2.exe not found: $Exe") }
@@ -2083,13 +2108,13 @@ function Open-HkzProject {
         $p = [System.Diagnostics.Process]::Start((New-HkzStartInfo $Exe $Path))
         Write-Verbose "started HomesKZ2 (process $($p.Id))"
 
-        # The start screen: ［起動］ is an image button without text (docs/tools.md).
+        # The start screen: ［起動］ is an image button without text (docs/screens.md).
         # After HomesKZ2 ended abnormally, it first asks whether to restore the
         # data it kept (「…このデータを復元しますか？」): not answered here (#12).
         $welcome = Wait-HkzWindow -Title 'ようこそ' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds -StopOn @('復元しますか') -LeaveLate
         # Without a license (USB key or network key), the start screen shows
         # 「選択可能なライセンスが見つかりませんでした。」 and does not go on
-        # (docs/tools.md, Ver.5.16A): thrown at once (#13; not seen since this
+        # (docs/screens.md, Ver.5.16A): thrown at once (#13; not seen since this
         # check), also while looking for ［起動］, which may differ then. A text
         # that comes after the press is found by the wait below (-StopOn).
         $deadline = [DateTime]::UtcNow.AddMilliseconds($script:FindWaitMs)
@@ -2123,7 +2148,7 @@ function Open-HkzProject {
 $script:IfcIntoCurrent = '現在のデータの選択中のプランに読み込む'
 
 # The heights of 「天端の基準を選択」, from the bottom, for each number of storeys
-# (Ver.5.16A; docs/tools.md), and the storeys of the IFC they take by default.
+# (Ver.5.16A; docs/screens.md), and the storeys of the IFC they take by default.
 $script:IfcHeights = @{
     1 = @('土台天端', '1階床', '1階小屋梁天端')
     2 = @('土台天端', '1階床', '2階床梁天端', '2階床', '2階小屋梁天端')
@@ -2323,7 +2348,7 @@ The IFC needs one IfcGrid and a storey for each height, each higher than the
 one below (docs/tools.md).
 
 .PARAMETER Path
-The absolute path of the .ifc file.
+The path of the .ifc file.
 
 .PARAMETER Storeys
 The number of storeys of the building: 1 (平屋), 2 or 3. Without it, taken from
@@ -2376,7 +2401,7 @@ answer いいえ. Without it, answer キャンセル and throw.
 How long to wait for each screen. Default: 120.
 #>
 function Import-HkzIfc {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true, Position = 0)]
@@ -2392,13 +2417,20 @@ function Import-HkzIfc {
         [int]$TimeoutSeconds = 120
     )
     $ErrorActionPreference = 'Stop'
-    if (-not [System.IO.Path]::IsPathRooted($Path)) { throw (New-Object System.ArgumentException 'Path must be absolute.') }
+    $Path = Resolve-HkzPath $PSCmdlet $Path
     if ([System.IO.Path]::GetExtension($Path) -ine '.ifc') { throw (New-Object System.ArgumentException 'Path must be an .ifc file.') }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-Object System.ArgumentException "No such file: $Path") }
     $names = @(Get-HkzIfcStoreyName $Path)
     $count = if ($Storeys) { $Storeys } else { Resolve-HkzIfcStorey $names $Levels }
     $heights = $script:IfcHeights[$count]
-    if (-not $Levels) { $Levels = Get-HkzIfcDefaultLevel $count }
+    if (-not $Levels) {
+        $Levels = Get-HkzIfcDefaultLevel $count
+        # The default names are ASCII, so how the IFC encodes its names does not matter here.
+        $missing = @($heights | Where-Object { $names -cnotcontains $Levels[$_] } | ForEach-Object { "$_=$($Levels[$_])" })
+        if ($names.Count -gt 0 -and $missing.Count -gt 0) {
+            throw (New-Object System.ArgumentException "the storeys of the IFC are $($names -join ', '), without the default names $($missing -join ', '): give -Levels, such as @{ $(($heights | ForEach-Object { "'$_' = '...'" }) -join '; ') }.")
+        }
+    }
     foreach ($k in $heights) {
         if (-not $Levels.ContainsKey($k)) { throw (New-Object System.ArgumentException "Levels must give '$k' for $count storeys.") }
     }
@@ -2428,6 +2460,8 @@ function Import-HkzIfc {
         if ($n -gt 0) { Write-Warning "the IFC has $n IfcBeam: without -Beams, only those whose name (that of the type, if any) tells HomesKZ2 the part, such as 小屋梁, are read" }
     }
 
+    if (-not $PSCmdlet.ShouldProcess("$Path", "IFC を読み込む$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     $folder = $null
     try {
@@ -2587,7 +2621,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 120.
 #>
 function Invoke-HkzCalc {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [ValidateSet('壁量計算', '偏心率', '四分割法', '偏心率・四分割法', '柱小径', '接合部', '耐震等級', '性能表示壁量計算', '性能表示偏心率', '性能表示四分割法', '性能表示偏心率・四分割法', '床倍率', '性能表示接合部')]
@@ -2598,6 +2632,8 @@ function Invoke-HkzCalc {
     )
     $ErrorActionPreference = 'Stop'
     $calc = $script:Calculations[$Calculation]
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "計算・判定する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $calc
@@ -2644,11 +2680,11 @@ function Invoke-HkzCalc {
     } finally { Exit-HkzLock $lock }
 }
 
-# Checks an output file path before HomesKZ2 is touched: absolute, of the
-# extension, in a folder that exists, and, if the file exists, -Force given and
-# the file replaceable (not open in another app). Returns the full path.
+# Checks an output file path (absolute: Resolve-HkzPath) before HomesKZ2 is
+# touched: of the extension, in a folder that exists, and, if the file exists,
+# -Force given and the file replaceable (not open in another app). Returns the
+# full path.
 function Test-HkzOutputPath([string]$Path, [string]$Extension, [bool]$Force) {
-    if (-not [System.IO.Path]::IsPathRooted($Path)) { throw (New-Object System.ArgumentException 'Path must be absolute.') }
     if ([System.IO.Path]::GetExtension($Path) -ine $Extension) { throw (New-Object System.ArgumentException "Path must be a $Extension file.") }
     if (-not (Test-Path -LiteralPath ([System.IO.Path]::GetDirectoryName($Path)) -PathType Container)) { throw (New-Object System.ArgumentException "No such folder: $([System.IO.Path]::GetDirectoryName($Path))") }
     $Path = [System.IO.Path]::GetFullPath($Path)
@@ -2933,7 +2969,7 @@ save dialog and waits for 「PDFファイルを出力しました。」. Returns
 size of the file.
 
 .PARAMETER Path
-The absolute path of the .pdf file to write. Its folder must exist.
+The path of the .pdf file to write. Its folder must exist.
 
 .PARAMETER Calculation
 壁量計算 (the default); 偏心率, 四分割法 or 偏心率・四分割法 (壁の配置 with
@@ -2972,7 +3008,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen and for the PDF. Default: 300.
 #>
 function Export-HkzReport {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true, Position = 0)]
@@ -2995,9 +3031,11 @@ function Export-HkzReport {
         [int]$TimeoutSeconds = 300
     )
     $ErrorActionPreference = 'Stop'
-    $Path = Test-HkzOutputPath $Path '.pdf' $Force.IsPresent
+    $Path = Test-HkzOutputPath (Resolve-HkzPath $PSCmdlet $Path) '.pdf' $Force.IsPresent
     $calc = $script:Calculations[$Calculation]
 
+    if (-not $PSCmdlet.ShouldProcess("$Path", "帳票を PDF に出力する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $calc
@@ -3049,7 +3087,7 @@ were on.
 HomesKZ2 then opens the PDF in the default PDF viewer (another app, left as it is).
 
 .PARAMETER Path
-The absolute path of the .pdf file to write. Its folder must exist.
+The path of the .pdf file to write. Its folder must exist.
 
 .PARAMETER Include
 The reports to print, by the names of their check boxes, such as
@@ -3073,7 +3111,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen and for the PDF. Default: 300.
 #>
 function Export-HkzPermitReport {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true, Position = 0)]
@@ -3086,7 +3124,7 @@ function Export-HkzPermitReport {
         [int]$TimeoutSeconds = 300
     )
     $ErrorActionPreference = 'Stop'
-    $Path = Test-HkzOutputPath $Path '.pdf' $Force.IsPresent
+    $Path = Test-HkzOutputPath (Resolve-HkzPath $PSCmdlet $Path) '.pdf' $Force.IsPresent
     # 「設計者情報が未設定です。設定を行いますか？」: いいえ, as Export-HkzReport.
     # 「…未設定です。このまま帳票を出力してよろしいですか？」 (such as 居室毎の機械換気設備):
     # OK with -AllowUnset, else キャンセル and throw. Both come after ［ 印刷・PDF］,
@@ -3095,6 +3133,8 @@ function Export-HkzPermitReport {
     $decline = @{}
     if ($AllowUnset) { $answer[$script:UnsetNotice] = 'OK' } else { $decline[$script:UnsetNotice] = 'キャンセル' }
 
+    if (-not $PSCmdlet.ShouldProcess("$Path", "確認申請の帳票を PDF に出力する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:PermitScreen
@@ -3189,11 +3229,11 @@ The URL.
 .PARAMETER ShowInFooter
 Turn on 「設計者情報をフッターに表示する」. This is a setting of HomesKZ2, not of the
 project (C:\HomesKZ\Def2): it applies to every project opened afterwards, and
-stays even if the project is closed without saving.
+stays even if the project is closed without saving. -ShowInFooter:$false turns
+on 「設計者情報をフッターに表示しない」. Without it, the radio buttons are left as they are.
 
 .PARAMETER HideInFooter
-Turn on 「設計者情報をフッターに表示しない」 (a setting of HomesKZ2 as above).
-Without either, the radio buttons are left as they are.
+The same as -ShowInFooter:$false.
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -3202,7 +3242,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 120.
 #>
 function Set-HkzDesignerInfo {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [AllowEmptyString()][string]$Line1,
@@ -3223,7 +3263,10 @@ function Set-HkzDesignerInfo {
         if ($PSBoundParameters.ContainsKey($n) -and $PSBoundParameters[$n] -match '[\r\n]') { throw (New-Object System.ArgumentException "$n has a line feed; each box is one line.") }
     }
     if ($ShowInFooter -and $HideInFooter) { throw (New-Object System.ArgumentException 'Give -ShowInFooter or -HideInFooter, not both.') }
-    $radio = if ($HideInFooter) { '設計者情報をフッターに表示しない' } elseif ($ShowInFooter) { '設計者情報をフッターに表示する' } else { $null }
+    $hide = $HideInFooter -or ($PSBoundParameters.ContainsKey('ShowInFooter') -and -not $ShowInFooter)
+    $radio = if ($hide) { '設計者情報をフッターに表示しない' } elseif ($ShowInFooter) { '設計者情報をフッターに表示する' } else { $null }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "設計者情報を設定する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $open = {
@@ -3327,7 +3370,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 120.
 #>
 function Set-HkzClearHeight {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [ValidateRange(1, 10000)]
@@ -3354,6 +3397,8 @@ function Set-HkzClearHeight {
         Wait-HkzWindow -Title '建物概要 -' -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds
     }
     $field = { param($d, $label) Get-HkzEditBelow $d (Get-HkzLabelLoose $d $label) }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "横架材間内法寸法を設定する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $dialog = & $open
@@ -3409,7 +3454,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 120.
 #>
 function Set-HkzSiteCondition {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [ValidateRange(0.1, 2.0)]
@@ -3442,6 +3487,8 @@ function Set-HkzSiteCondition {
         Wait-HkzWindow -Title '建物概要 -' -ProcessId $main.ProcessId -TimeoutSeconds $TimeoutSeconds
     }
     $field = { param($d, $label) Get-HkzEditOnLine $d (Get-HkzLabelLoose $d $label) }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "建物概要の地域係数・風速・積雪を設定する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $dialog = & $open
@@ -3511,7 +3558,7 @@ same for every storey, the default) is supported.
 The load pattern of each part: @{ '<部位>' = '<荷重パターン>' }, such as
 @{ '屋根' = '屋根（瓦）'; '外壁' = '外壁（窯業系サイディング）'; '床' = '床（畳・フローリング）' }.
 The parts are the headings of the screen (white space and line feeds do not
-matter); the patterns are the items of their lists (docs/tools.md).
+matter); the patterns are the items of their lists (docs/screens.md).
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -3520,7 +3567,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 120.
 #>
 function Set-HkzLoadSetting {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -3531,6 +3578,8 @@ function Set-HkzLoadSetting {
     )
     $ErrorActionPreference = 'Stop'
     if ($DeadLoadPattern.Count -eq 0) { throw (New-Object System.ArgumentException 'DeadLoadPattern must give at least one part.') }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "固定荷重の荷重パターンを設定する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $dialog = (Open-HkzInputDialog $ProcessId '荷重外力' '荷重設定' '荷重設定' $TimeoutSeconds)[0]
@@ -3597,7 +3646,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 120.
 #>
 function Set-HkzExternalForce {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [ValidateRange(0.01, 1000)]
@@ -3614,6 +3663,8 @@ function Set-HkzExternalForce {
     $label = '建物の最高高さと軒高さの平均'
     $text = $AverageHeight.ToString([System.Globalization.CultureInfo]::InvariantCulture)
     $open = { (Open-HkzInputDialog $ProcessId '荷重外力' '外力設定' '外力設定' $TimeoutSeconds)[0] }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "外力設定を変更する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $dialog = & $open
@@ -3718,7 +3769,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 120.
 #>
 function Set-HkzRoofSetting {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [string]$RoofingSpec,
@@ -3744,6 +3795,8 @@ function Set-HkzRoofSetting {
     if ($PSBoundParameters.ContainsKey('VergeEnd')) { $peaks['けらば先端'] = $VergeEnd }
     if ($PSBoundParameters.ContainsKey('VergeTop')) { $peaks['けらば頂部'] = $VergeTop }
     if ($fields.Count + $peaks.Count -eq 0) { throw (New-Object System.ArgumentException 'Give at least one of -RoofingSpec, -UpliftCapacity, -Pitch, -VergeEnd and -VergeTop.') }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "屋根関連設定を変更する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $dialog = (Open-HkzInputDialog $ProcessId '計算' '屋根関連設定' '屋根関連設定' $TimeoutSeconds)[0]
@@ -3883,7 +3936,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 120.
 #>
 function Set-HkzFoundationSpec {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [ValidateSet('フックあり', 'ユニット鉄筋等', '設計者判断', 'フックなし')]
@@ -3924,6 +3977,8 @@ function Set-HkzFoundationSpec {
     $radio = if ($ShearRebarTie) { $script:TieRadios[[array]::IndexOf(@('フックあり', 'ユニット鉄筋等', '設計者判断', 'フックなし'), $ShearRebarTie)] } else { $null }
     $qa = if ($PSBoundParameters.ContainsKey('BearingCapacity')) { $BearingCapacity.ToString([System.Globalization.CultureInfo]::InvariantCulture) } else { $null }
     $open = { (Open-HkzInputDialog $ProcessId '基礎伏図' '基礎 仕様設定' '基礎 仕様設定' $TimeoutSeconds)[0] }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "基礎の仕様を設定する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $dialog = & $open
@@ -4090,7 +4145,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 300.
 #>
 function Invoke-HkzAutoInput {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true, Position = 0)]
@@ -4106,6 +4161,8 @@ function Invoke-HkzAutoInput {
     $ErrorActionPreference = 'Stop'
     if ($PSBoundParameters.ContainsKey('Plan') -and $Target -ne '梁伏図') { throw (New-Object System.ArgumentException '-Plan is for 梁伏図 only.') }
     if ($Replace -and $Target -ne '基礎伏図') { throw (New-Object System.ArgumentException '-Replace is for 基礎伏図 only.') }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "自動で入力する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         if ($Target -eq '屋根') { return (Invoke-HkzRoofAutoInput $ProcessId $TimeoutSeconds) }
@@ -4312,7 +4369,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen and for the calculation. Default: 300.
 #>
 function Invoke-HkzBeamCalc {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [switch]$ResetManualDepth,
@@ -4321,6 +4378,8 @@ function Invoke-HkzBeamCalc {
         [int]$TimeoutSeconds = 300
     )
     $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "梁せい計算を行う$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzBeamCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
@@ -4391,7 +4450,7 @@ Returns the path and the size of the file. With many pages, HomesKZ2 splits
 all the files it wrote, in order (Path is the first).
 
 .PARAMETER Path
-The absolute path of the .pdf file to write. Its folder must exist. For
+The path of the .pdf file to write. Its folder must exist. For
 計算書, the files <name>_N.pdf of an earlier split output are also there, and
 -Force replaces them too.
 
@@ -4414,7 +4473,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen and for the PDF. Default: 1200.
 #>
 function Export-HkzBeamReport {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true, Position = 0)]
@@ -4428,7 +4487,7 @@ function Export-HkzBeamReport {
         [int]$TimeoutSeconds = 1200
     )
     $ErrorActionPreference = 'Stop'
-    $Path = Test-HkzOutputPath $Path '.pdf' $Force.IsPresent
+    $Path = Test-HkzOutputPath (Resolve-HkzPath $PSCmdlet $Path) '.pdf' $Force.IsPresent
     if ($All -and $Report -ne '計算書') { throw (New-Object System.ArgumentException '-All is for -Report 計算書 only.') }
     # The parts of an earlier split 計算書 (<name>_2.pdf, ...) would be taken for
     # this output's: replaced with -Force like $Path, else an error.
@@ -4438,6 +4497,8 @@ function Export-HkzBeamReport {
         foreach ($part in $oldParts) { $null = Test-HkzOutputPath $part '.pdf' $Force.IsPresent }
     }
 
+    if (-not $PSCmdlet.ShouldProcess("$Path", "梁せい計算の帳票を PDF に出力する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         # Listed again once the lock is held (another run may have written some).
@@ -4692,7 +4753,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 120.
 #>
 function Set-HkzBeamMinDepth {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -4712,6 +4773,8 @@ function Set-HkzBeamMinDepth {
         if ($v -cne '無し' -and $v -notmatch '^\d+mm$') { throw (New-Object System.ArgumentException "the least depth of '$k' must be a number (mm) or '無し', not '$v'") }
         $want[$k] = $v
     }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "梁せいの最低値を設定する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzBeamCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
@@ -4768,7 +4831,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen and for the calculation. Default: 300.
 #>
 function Invoke-HkzAllowableStressCalc {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [switch]$CautionsChecked,
@@ -4777,6 +4840,8 @@ function Invoke-HkzAllowableStressCalc {
         [int]$TimeoutSeconds = 300
     )
     $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "許容応力度計算を行う$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens['計算']
@@ -4904,7 +4969,7 @@ to the save dialog and waits for 「PDFファイルを出力しました。」 (
 for 470 pages). Returns the path and the size of the file.
 
 .PARAMETER Path
-The absolute path of the .pdf file to write. Its folder must exist.
+The path of the .pdf file to write. Its folder must exist.
 
 .PARAMETER Force
 Replace the file if it exists (it is deleted first). Without it, an existing file is an error.
@@ -4916,7 +4981,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen and for the PDF. Default: 1200.
 #>
 function Export-HkzAllowableStressReport {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true, Position = 0)]
@@ -4927,8 +4992,10 @@ function Export-HkzAllowableStressReport {
         [int]$TimeoutSeconds = 1200
     )
     $ErrorActionPreference = 'Stop'
-    $Path = Test-HkzOutputPath $Path '.pdf' $Force.IsPresent
+    $Path = Test-HkzOutputPath (Resolve-HkzPath $PSCmdlet $Path) '.pdf' $Force.IsPresent
 
+    if (-not $PSCmdlet.ShouldProcess("$Path", "許容応力度計算の計算書を PDF に出力する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens['計算']
@@ -5002,7 +5069,7 @@ Close without saving the changes of the open data.
 How long to wait for HomesKZ2 to exit. Default: 60.
 #>
 function Close-HkzProject {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [int]$ProcessId,
@@ -5011,6 +5078,8 @@ function Close-HkzProject {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2", "終了する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Get-HkzMainWindow $ProcessId
@@ -5197,7 +5266,7 @@ shows it. HomesKZ2 keeps that folder for the next save, also as its own
 setting (C:\HomesKZ\Def2\TargetFolder.def changed; Ver.5.20).
 
 .PARAMETER Path
-The absolute path of the .HK5 file to save as. Its folder must exist.
+The path of the .HK5 file to save as. Its folder must exist.
 Needed for data that has no file yet (read from IFC, or new).
 
 .PARAMETER Force
@@ -5210,7 +5279,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 120.
 #>
 function Save-HkzProject {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Position = 0)]
@@ -5222,12 +5291,14 @@ function Save-HkzProject {
     )
     $ErrorActionPreference = 'Stop'
     if ($Path) {
-        if (-not [System.IO.Path]::IsPathRooted($Path)) { throw (New-Object System.ArgumentException 'Path must be absolute.') }
+        $Path = Resolve-HkzPath $PSCmdlet $Path
         if ([System.IO.Path]::GetExtension($Path) -ine '.hk5') { throw (New-Object System.ArgumentException 'Path must be a .HK5 file.') }
         if (-not (Test-Path -LiteralPath ([System.IO.Path]::GetDirectoryName($Path)) -PathType Container)) { throw (New-Object System.ArgumentException "No such folder: $([System.IO.Path]::GetDirectoryName($Path))") }
         $Path = [System.IO.Path]::GetFullPath($Path)
     }
 
+    if (-not $PSCmdlet.ShouldProcess("$(if ($Path) { $Path } else { '開いているファイル' })", "データを保存する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Get-HkzMainWindow $ProcessId
@@ -5357,7 +5428,7 @@ command answers ［キャンセル］ and throws (nothing is written): calculate
 the IFC or have another depth (docs/survey-results.md 25).
 
 .PARAMETER Path
-The absolute path of the .ifc file to write. Its folder must exist.
+The path of the .ifc file to write. Its folder must exist.
 
 .PARAMETER AllowUncalculated
 Answer OK to 「IFC出力を続行してもよろしいですか？」 and write the IFC with the parts
@@ -5373,7 +5444,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen and for the file. Default: 300.
 #>
 function Export-HkzIfc {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true, Position = 0)]
@@ -5385,8 +5456,10 @@ function Export-HkzIfc {
         [int]$TimeoutSeconds = 300
     )
     $ErrorActionPreference = 'Stop'
-    $Path = Test-HkzOutputPath $Path '.ifc' $Force.IsPresent
+    $Path = Test-HkzOutputPath (Resolve-HkzPath $PSCmdlet $Path) '.ifc' $Force.IsPresent
 
+    if (-not $PSCmdlet.ShouldProcess("$Path", "モデルを IFC に出力する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzMenuScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds
@@ -5604,7 +5677,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Remove-HkzBearingWall {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -5621,6 +5694,8 @@ function Remove-HkzBearingWall {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "耐力壁を削除する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
@@ -5674,7 +5749,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Set-HkzBrace {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -5692,6 +5767,8 @@ function Set-HkzBrace {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "筋かいの種類を変更する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
@@ -5784,7 +5861,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for the undo. Default: 60.
 #>
 function Undo-HkzEdit {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [int]$ProcessId,
@@ -5792,6 +5869,8 @@ function Undo-HkzEdit {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "直前の編集を取り消す$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Get-HkzMainWindow $ProcessId
@@ -6087,7 +6166,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Set-HkzColumnBuckling {
-    [CmdletBinding(DefaultParameterSetName = 'Length')]
+    [CmdletBinding(DefaultParameterSetName = 'Length', SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -6110,6 +6189,8 @@ function Set-HkzColumnBuckling {
     # By the parameter set, not the switch's value (-Auto:$false would else type 0).
     $useAuto = $PSCmdlet.ParameterSetName -eq 'Auto'
     if ($useAuto -and -not $Auto) { throw (New-Object System.ArgumentException '-Auto:$false is not a length: give -Length') }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "柱の座屈長さを設定する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $c = Enter-HkzColumnInput $ProcessId $Storey $GridX $GridY $TimeoutSeconds
@@ -6181,7 +6262,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Add-HkzColumn {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -6196,6 +6277,8 @@ function Add-HkzColumn {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "柱を追加する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         # Also a column up to 0.25 grid away: ［柱］ near one may remove it.
@@ -6313,7 +6396,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Remove-HkzAtticStorage {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -6328,6 +6411,8 @@ function Remove-HkzAtticStorage {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "小屋裏収納を削除する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
@@ -6394,7 +6479,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Add-HkzHorizontalBrace {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -6409,6 +6494,8 @@ function Add-HkzHorizontalBrace {
     $ErrorActionPreference = 'Stop'
     if ($Point.Count % 2 -ne 0 -or $Point.Count -lt 6) { throw (New-Object System.ArgumentException 'Give -Point as x1, y1, x2, y2, ... with 3 corners or more.') }
     $n = $Point.Count / 2
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "火打構面を追加する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds -KeepScreen
@@ -6534,7 +6621,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Add-HkzAdditionalLoad {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -6566,6 +6653,8 @@ function Add-HkzAdditionalLoad {
     # Fixed-point text (HomesKZ2 takes text it cannot read as 0, survey 41).
     $loadText = $Load.ToString('0.###', [Globalization.CultureInfo]::InvariantCulture)
     if ([double]::Parse($loadText, [Globalization.CultureInfo]::InvariantCulture) -eq 0) { throw (New-Object System.ArgumentException '-Load must be a number other than 0 (to 3 decimals).') }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "荷重を追加する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens['荷重外力']
@@ -6735,7 +6824,7 @@ tried.
 
 許容応力度計算 also needs the pitch and the peak wind pressure coefficients of
 「屋根関連設定」: Set-HkzRoofSetting. A flat roof can be read from an IFC as well
-(docs/tools.md, Import-HkzIfc).
+(docs/screens.md, Import-HkzIfc).
 
 The points are grid numbers (Get-HkzGridLine) turned into places on the drawing
 as 910 mm modules, as in Add-HkzBeam.
@@ -6743,17 +6832,17 @@ as 910 mm modules, as in Add-HkzBeam.
 .PARAMETER Storey
 The storey whose roof it is, as the CAD input shows it: 1 to 3.
 
-.PARAMETER FromX
+.PARAMETER GridX
 One corner across, as a grid number, whole or half (41.5). The roof must be at
 least 1 grid wide and deep.
 
-.PARAMETER FromY
+.PARAMETER GridY
 That corner down.
 
-.PARAMETER ToX
+.PARAMETER ToGridX
 The opposite corner across.
 
-.PARAMETER ToY
+.PARAMETER ToGridY
 The opposite corner down.
 
 .PARAMETER Pitch
@@ -6769,20 +6858,24 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Add-HkzRoof {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
         [ValidateRange(1, 3)]
         [int]$Storey,
         [Parameter(Mandatory = $true)]
-        [double]$FromX,
+        [Alias('FromX')]
+        [double]$GridX,
         [Parameter(Mandatory = $true)]
-        [double]$FromY,
+        [Alias('FromY')]
+        [double]$GridY,
         [Parameter(Mandatory = $true)]
-        [double]$ToX,
+        [Alias('ToX')]
+        [double]$ToGridX,
         [Parameter(Mandatory = $true)]
-        [double]$ToY,
+        [Alias('ToY')]
+        [double]$ToGridY,
         [ValidateRange(0, 10)]
         [double]$Pitch = 0,
         [ValidateSet('上', '下', '左', '右')]
@@ -6792,28 +6885,30 @@ function Add-HkzRoof {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
-    $all = @($FromX, $FromY, $ToX, $ToY)
+    $all = @($GridX, $GridY, $ToGridX, $ToGridY)
     Assert-HkzHalfPoint $all
     # The middle of a plane half a grid wide would be moved to its edge, or to the plane beside it.
-    if ([Math]::Abs($FromX - $ToX) -lt 1 -or [Math]::Abs($FromY - $ToY) -lt 1) { throw (New-Object System.ArgumentException 'the two corners must be at least 1 grid apart both across and down') }
+    if ([Math]::Abs($GridX - $ToGridX) -lt 1 -or [Math]::Abs($GridY - $ToGridY) -lt 1) { throw (New-Object System.ArgumentException 'the two corners must be at least 1 grid apart both across and down') }
     if ($Pitch * 2 -ne [Math]::Round($Pitch * 2)) { throw (New-Object System.ArgumentException "-Pitch must be in steps of 0.5, not $Pitch") }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "屋根を追加する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $roof = Open-HkzRoofWindow $ProcessId $Storey $TimeoutSeconds
         try {
-            $midX = ($FromX + $ToX) / 2; $midY = ($FromY + $ToY) / 2
+            $midX = ($GridX + $ToGridX) / 2; $midY = ($GridY + $ToGridY) / 2
             # The middle is clicked too (［登り方向］).
             if (@(($all + $midX + $midY) | Where-Object { $_ -ne [Math]::Floor($_) }).Count -gt 0) { Assert-HkzHalfGrid $roof.Main }
             $view = Show-HkzPlanPoint $roof.Main $midX $midY $TimeoutSeconds -Ends $all
-            $left = [Math]::Min($FromX, $ToX); $right = [Math]::Max($FromX, $ToX)
-            $top = [Math]::Min($FromY, $ToY); $bottom = [Math]::Max($FromY, $ToY)
+            $left = [Math]::Min($GridX, $ToGridX); $right = [Math]::Max($GridX, $ToGridX)
+            $top = [Math]::Min($GridY, $ToGridY); $bottom = [Math]::Max($GridY, $ToGridY)
             $low, $high = switch ($Rise) {
                 '上' { @($midX, $bottom), @($midX, $top) }
                 '下' { @($midX, $top), @($midX, $bottom) }
                 '左' { @($right, $midY), @($left, $midY) }
                 '右' { @($left, $midY), @($right, $midY) }
             }
-            $corners = @((Get-HkzPlanSpanPoint $view $FromX $FromY), (Get-HkzPlanSpanPoint $view $ToX $ToY))
+            $corners = @((Get-HkzPlanSpanPoint $view $GridX $GridY), (Get-HkzPlanSpanPoint $view $ToGridX $ToGridY))
             $slope = @((Get-HkzPlanSpanPoint $view $midX $midY), (Get-HkzPlanSpanPoint $view $low[0] $low[1]), (Get-HkzPlanSpanPoint $view $high[0] $high[1]))
             Set-HkzRoofPitchBox $roof.Window $Pitch
 
@@ -6829,7 +6924,7 @@ function Add-HkzRoof {
             $null = Send-HkzRoofClick $view $slope[0..1]
             if ((Send-HkzRoofClick $view @(, $slope[2])) -eq 0) { throw (New-HkzError "the drawing did not change after the three points of ［登り方向］: the roof has no direction. $undo") }
         } finally { Close-HkzRoofWindow $roof.Window }
-        [pscustomobject]@{ Storey = $Storey; FromX = $FromX; FromY = $FromY; ToX = $ToX; ToY = $ToY; Pitch = $Pitch; Rise = $Rise }
+        [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; ToGridX = $ToGridX; ToGridY = $ToGridY; Pitch = $Pitch; Rise = $Rise }
     } finally { Exit-HkzLock $lock }
 }
 
@@ -6881,16 +6976,16 @@ The points are grid numbers as in Add-HkzRoof.
 .PARAMETER Storey
 The storey whose roof it stands on: 1 to 3.
 
-.PARAMETER FromX
+.PARAMETER GridX
 The start across, as a grid number, whole or half (41.5).
 
-.PARAMETER FromY
+.PARAMETER GridY
 The start down.
 
-.PARAMETER ToX
+.PARAMETER ToGridX
 The end across.
 
-.PARAMETER ToY
+.PARAMETER ToGridY
 The end down.
 
 .PARAMETER Height
@@ -6903,20 +6998,24 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Add-HkzParapet {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
         [ValidateRange(1, 3)]
         [int]$Storey,
         [Parameter(Mandatory = $true)]
-        [double]$FromX,
+        [Alias('FromX')]
+        [double]$GridX,
         [Parameter(Mandatory = $true)]
-        [double]$FromY,
+        [Alias('FromY')]
+        [double]$GridY,
         [Parameter(Mandatory = $true)]
-        [double]$ToX,
+        [Alias('ToX')]
+        [double]$ToGridX,
         [Parameter(Mandatory = $true)]
-        [double]$ToY,
+        [Alias('ToY')]
+        [double]$ToGridY,
         [Parameter(Mandatory = $true)]
         [ValidateRange(1, 10000)]
         [int]$Height,
@@ -6925,16 +7024,18 @@ function Add-HkzParapet {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
-    $all = @($FromX, $FromY, $ToX, $ToY)
+    $all = @($GridX, $GridY, $ToGridX, $ToGridY)
     Assert-HkzHalfPoint $all
-    if ($FromX -eq $ToX -and $FromY -eq $ToY) { throw (New-Object System.ArgumentException 'the start and the end of the parapet are the same point') }
+    if ($GridX -eq $ToGridX -and $GridY -eq $ToGridY) { throw (New-Object System.ArgumentException 'the start and the end of the parapet are the same point') }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "パラペットを追加する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $roof = Open-HkzRoofWindow $ProcessId $Storey $TimeoutSeconds
         try {
             if (@($all | Where-Object { $_ -ne [Math]::Floor($_) }).Count -gt 0) { Assert-HkzHalfGrid $roof.Main }
-            $view = Show-HkzPlanPoint $roof.Main (($FromX + $ToX) / 2) (($FromY + $ToY) / 2) $TimeoutSeconds -Ends $all
-            $points = @((Get-HkzPlanSpanPoint $view $FromX $FromY), (Get-HkzPlanSpanPoint $view $ToX $ToY))
+            $view = Show-HkzPlanPoint $roof.Main (($GridX + $ToGridX) / 2) (($GridY + $ToGridY) / 2) $TimeoutSeconds -Ends $all
+            $points = @((Get-HkzPlanSpanPoint $view $GridX $GridY), (Get-HkzPlanSpanPoint $view $ToGridX $ToGridY))
             Start-HkzRoofInput $roof '入力' '2点指示' -Guide $script:ParapetGuide
             # Once a parapet got the old height (1000) while the box showed the new
             # one (survey 54, cause unknown): another text first, so that the new one
@@ -6950,7 +7051,7 @@ function Add-HkzParapet {
             if ($diff -eq 0) { throw (New-HkzError 'the drawing did not change after the two clicks: no parapet was added') }
             if ($now -cne [string]$Height) { throw (New-HkzError "上端高さ shows '$now', not '$Height', after the input: the parapet may have another height. Undo-HkzEdit undoes it") }
         } finally { Close-HkzRoofWindow $roof.Window }
-        [pscustomobject]@{ Storey = $Storey; FromX = $FromX; FromY = $FromY; ToX = $ToX; ToY = $ToY; Height = $Height }
+        [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; ToGridX = $ToGridX; ToGridY = $ToGridY; Height = $Height }
     } finally { Exit-HkzLock $lock }
 }
 
@@ -6994,7 +7095,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Remove-HkzParapet {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -7009,6 +7110,8 @@ function Remove-HkzParapet {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "パラペットを削除する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $roof = Open-HkzRoofWindow $ProcessId $Storey $TimeoutSeconds
@@ -7085,17 +7188,17 @@ make sure of the boards in the calculation report.
 .PARAMETER Storey
 The storey: 1 to 3.
 
-.PARAMETER FromX
+.PARAMETER GridX
 The start across, as a grid number (Get-HkzGridLine): at a column of the wall.
 
-.PARAMETER FromY
+.PARAMETER GridY
 The start down, as a grid number.
 
-.PARAMETER ToX
-The end across. A wall across has the same FromY and ToY; a wall down the
-same FromX and ToX.
+.PARAMETER ToGridX
+The end across. A wall across has the same GridY and ToGridY; a wall down the
+same GridX and ToGridX.
 
-.PARAMETER ToY
+.PARAMETER ToGridY
 The end down.
 
 .PARAMETER Face
@@ -7115,20 +7218,24 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Add-HkzBoardWall {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
         [ValidateRange(1, 3)]
         [int]$Storey,
         [Parameter(Mandatory = $true)]
-        [double]$FromX,
+        [Alias('FromX')]
+        [double]$GridX,
         [Parameter(Mandatory = $true)]
-        [double]$FromY,
+        [Alias('FromY')]
+        [double]$GridY,
         [Parameter(Mandatory = $true)]
-        [double]$ToX,
+        [Alias('ToX')]
+        [double]$ToGridX,
         [Parameter(Mandatory = $true)]
-        [double]$ToY,
+        [Alias('ToY')]
+        [double]$ToGridY,
         [Parameter(Mandatory = $true)]
         [ValidateSet('上', '下', '左', '右')]
         [string]$Face,
@@ -7140,19 +7247,21 @@ function Add-HkzBoardWall {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
-    $across = $FromY -eq $ToY -and $FromX -ne $ToX
-    $down = $FromX -eq $ToX -and $FromY -ne $ToY
-    if (-not $across -and -not $down) { throw (New-Object System.ArgumentException 'the wall must be across (FromY = ToY) or down (FromX = ToX), and of some length') }
+    $across = $GridY -eq $ToGridY -and $GridX -ne $ToGridX
+    $down = $GridX -eq $ToGridX -and $GridY -ne $ToGridY
+    if (-not $across -and -not $down) { throw (New-Object System.ArgumentException 'the wall must be across (GridY = ToGridY) or down (GridX = ToGridX), and of some length') }
     if ($across -and @('上', '下') -cnotcontains $Face) { throw (New-Object System.ArgumentException "a wall across takes -Face 上 or 下, not $Face") }
     if ($down -and @('左', '右') -cnotcontains $Face) { throw (New-Object System.ArgumentException "a wall down takes -Face 左 or 右, not $Face") }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "面材の耐力壁を追加する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
         $procId = $main.ProcessId
-        $midX = ($FromX + $ToX) / 2; $midY = ($FromY + $ToY) / 2
-        $view = Show-HkzPlanPoint $main $midX $midY $TimeoutSeconds -Ends @($FromX, $FromY, $ToX, $ToY)
-        $from = Get-HkzPlanSpanPoint $view $FromX $FromY
-        $to = Get-HkzPlanSpanPoint $view $ToX $ToY
+        $midX = ($GridX + $ToGridX) / 2; $midY = ($GridY + $ToGridY) / 2
+        $view = Show-HkzPlanPoint $main $midX $midY $TimeoutSeconds -Ends @($GridX, $GridY, $ToGridX, $ToGridY)
+        $from = Get-HkzPlanSpanPoint $view $GridX $GridY
+        $to = Get-HkzPlanSpanPoint $view $ToGridX $ToGridY
         $side = Get-HkzPlanPoint $view $midX $midY (Get-HkzFaceShift $view $Face)
         # To see after the input that the drawing changed; the mouse at the side
         # point first, where it rests after the check by the right-click.
@@ -7233,10 +7342,10 @@ function Add-HkzBoardWall {
             $names = try { @(Read-HkzContextMenuAfterEdit $view $side) } catch { throw (New-HkzError "$($_.Exception.Message) (after the board was put: the drawing may have been changed; Undo-HkzEdit undoes it)") }
             if ($names -ccontains '耐力壁削除') { break }
         }
-        if ($names -cnotcontains '耐力壁削除') { throw (New-HkzError "no bearing wall on the side $Face of the wall ($FromX, $FromY)-($ToX, $ToY) after the input. The drawing may have been changed: Undo-HkzEdit undoes it") }
+        if ($names -cnotcontains '耐力壁削除') { throw (New-HkzError "no bearing wall on the side $Face of the wall ($GridX, $GridY)-($ToGridX, $ToGridY) after the input. The drawing may have been changed: Undo-HkzEdit undoes it") }
         # A bearing wall already there (such as a brace) also shows 耐力壁削除: the drawing must have changed.
-        if ((Compare-HkzPlanImage $base $after) -eq 0) { throw (New-HkzError "the drawing did not change: no board was put on the wall ($FromX, $FromY)-($ToX, $ToY)") }
-        [pscustomobject]@{ Storey = $Storey; FromX = $FromX; FromY = $FromY; ToX = $ToX; ToY = $ToY; Face = $Face; Row = $Row }
+        if ((Compare-HkzPlanImage $base $after) -eq 0) { throw (New-HkzError "the drawing did not change: no board was put on the wall ($GridX, $GridY)-($ToGridX, $ToGridY)") }
+        [pscustomobject]@{ Storey = $Storey; GridX = $GridX; GridY = $GridY; ToGridX = $ToGridX; ToGridY = $ToGridY; Face = $Face; Row = $Row }
     } finally { Exit-HkzLock $lock }
 }
 
@@ -7325,7 +7434,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Move-HkzOpening {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -7344,6 +7453,8 @@ function Move-HkzOpening {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "開口を移動する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         Invoke-HkzOpeningEdit $ProcessId $Storey '移動' $GridX $GridY $ToGridX $ToGridY $TimeoutSeconds
@@ -7382,7 +7493,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Resize-HkzOpening {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -7401,6 +7512,8 @@ function Resize-HkzOpening {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "開口の幅を変更する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         Invoke-HkzOpeningEdit $ProcessId $Storey '幅変更' $GridX $GridY $ToGridX $ToGridY $TimeoutSeconds
@@ -7448,7 +7561,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Add-HkzDimensionPoint {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -7469,6 +7582,8 @@ function Add-HkzDimensionPoint {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "寸法線に分割点を追加する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzCadScreen (Get-HkzMainWindow $ProcessId) $Storey $TimeoutSeconds
@@ -7992,7 +8107,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Set-HkzBeamLevel {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -8010,6 +8125,8 @@ function Set-HkzBeamLevel {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "梁の天端の高さを変更する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzFramingPlan (Get-HkzMainWindow $ProcessId) $Plan $TimeoutSeconds
@@ -8096,7 +8213,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Switch-HkzBeamJoint {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -8112,6 +8229,8 @@ function Switch-HkzBeamJoint {
     )
     $ErrorActionPreference = 'Stop'
     $script:PlanClicked = $false
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "梁の勝ち負けを切り替える$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzFramingPlan (Get-HkzMainWindow $ProcessId) $Plan $TimeoutSeconds
@@ -8210,7 +8329,7 @@ HomesKZ2 decides the part (床小梁, 床大梁, 胴差, 軒桁, 小屋梁) from
 and that of the beams around it can change; the depth is computed by
 Invoke-HkzBeamCalc.
 
-Returns Plan, FromX, FromY, ToX, ToY, Offset, End, Part, Width (mm) and
+Returns Plan, GridX, GridY, ToGridX, ToGridY, Offset, End, Part, Width (mm) and
 SnapsToRoof: whether 「端部を屋根に吸着する」 of the window is on (HomesKZ2 has it on
 at first; $null: not read). It is left as it is. Under a hip roof (寄棟) the ends
 were at Offset with it on and off; other roofs were not tried.
@@ -8219,18 +8338,18 @@ Part and Width are $null, with a warning, where another beam was there before.
 .PARAMETER Plan
 The framing plan: 2階小屋 or 2階床 (1 or 2 storeys); 3階小屋, 3階床 or 2階床 (3 storeys).
 
-.PARAMETER FromX
+.PARAMETER GridX
 The start across, as a grid number (Get-HkzGridLine), whole or half (41.5).
 Half ones need a 「グリッド分割」 of the drawing that has them (1/2, the default):
 HomesKZ2 moves a point off its divisions to the nearest one without a word.
 
-.PARAMETER FromY
+.PARAMETER GridY
 The start down.
 
-.PARAMETER ToX
+.PARAMETER ToGridX
 The end across.
 
-.PARAMETER ToY
+.PARAMETER ToGridY
 The end down.
 
 .PARAMETER Offset
@@ -8247,20 +8366,24 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Add-HkzBeam {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
         [ValidateSet('3階小屋', '3階床', '2階小屋', '2階床')]
         [string]$Plan,
         [Parameter(Mandatory = $true)]
-        [double]$FromX,
+        [Alias('FromX')]
+        [double]$GridX,
         [Parameter(Mandatory = $true)]
-        [double]$FromY,
+        [Alias('FromY')]
+        [double]$GridY,
         [Parameter(Mandatory = $true)]
-        [double]$ToX,
+        [Alias('ToX')]
+        [double]$ToGridX,
         [Parameter(Mandatory = $true)]
-        [double]$ToY,
+        [Alias('ToY')]
+        [double]$ToGridY,
         [ValidateRange(-9999, 9999)]
         [int]$Offset = 0,
         [ValidateSet('両端負け', '両端勝ち', '始点勝ち', '終点勝ち')]
@@ -8270,18 +8393,20 @@ function Add-HkzBeam {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
-    foreach ($v in $FromX, $FromY, $ToX, $ToY) { if ($v * 2 -ne [Math]::Round($v * 2)) { throw (New-Object System.ArgumentException "the points must be at whole or half grid numbers, not $v (a beam elsewhere can be read from an IFC: Import-HkzIfc -Beams)") } }
-    if ($FromX -eq $ToX -and $FromY -eq $ToY) { throw (New-Object System.ArgumentException 'the start and the end of the beam are the same point') }
+    foreach ($v in $GridX, $GridY, $ToGridX, $ToGridY) { if ($v * 2 -ne [Math]::Round($v * 2)) { throw (New-Object System.ArgumentException "the points must be at whole or half grid numbers, not $v (a beam elsewhere can be read from an IFC: Import-HkzIfc -Beams)") } }
+    if ($GridX -eq $ToGridX -and $GridY -eq $ToGridY) { throw (New-Object System.ArgumentException 'the start and the end of the beam are the same point') }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "梁を追加する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzFramingPlan (Get-HkzMainWindow $ProcessId) $Plan $TimeoutSeconds
         $procId = $main.ProcessId
         Assert-HkzModule $main
-        if (@($FromX, $FromY, $ToX, $ToY | Where-Object { $_ -ne [Math]::Floor($_) }).Count -gt 0) { Assert-HkzHalfGrid $main }
-        $view = Show-HkzPlanPoint $main (($FromX + $ToX) / 2) (($FromY + $ToY) / 2) $TimeoutSeconds -Ends @($FromX, $FromY, $ToX, $ToY)
-        $from = Get-HkzPlanSpanPoint $view $FromX $FromY
-        $to = Get-HkzPlanSpanPoint $view $ToX $ToY
-        $at = Get-HkzBeamCheckPoint $FromX $FromY $ToX $ToY
+        if (@($GridX, $GridY, $ToGridX, $ToGridY | Where-Object { $_ -ne [Math]::Floor($_) }).Count -gt 0) { Assert-HkzHalfGrid $main }
+        $view = Show-HkzPlanPoint $main (($GridX + $ToGridX) / 2) (($GridY + $ToGridY) / 2) $TimeoutSeconds -Ends @($GridX, $GridY, $ToGridX, $ToGridY)
+        $from = Get-HkzPlanSpanPoint $view $GridX $GridY
+        $to = Get-HkzPlanSpanPoint $view $ToGridX $ToGridY
+        $at = Get-HkzBeamCheckPoint $GridX $GridY $ToGridX $ToGridY
         $check = Get-HkzPlanPoint $view $at[0] $at[1]
         $old = Read-HkzBeamAt $main $view $check $TimeoutSeconds
         $image = $null
@@ -8325,7 +8450,7 @@ function Add-HkzBeam {
             Write-Warning "another beam was already at grid ($($at[0]), $($at[1])) of the plan ${Plan}: Part and Width of the added beam are not read"
             $b = [pscustomobject]@{ Part = $null; Width = $null }
         }
-        [pscustomobject]@{ Plan = $Plan; FromX = $FromX; FromY = $FromY; ToX = $ToX; ToY = $ToY; Offset = $Offset; End = $End; Part = $b.Part; Width = $b.Width; SnapsToRoof = $snaps }
+        [pscustomobject]@{ Plan = $Plan; GridX = $GridX; GridY = $GridY; ToGridX = $ToGridX; ToGridY = $ToGridY; Offset = $Offset; End = $End; Part = $b.Part; Width = $b.Width; SnapsToRoof = $snaps }
     } finally { Exit-HkzLock $lock }
 }
 
@@ -8364,7 +8489,7 @@ The HomesKZ2 to use, when more than one runs.
 How long to wait for each screen. Default: 60.
 #>
 function Remove-HkzBeam {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)]
@@ -8379,6 +8504,8 @@ function Remove-HkzBeam {
         [int]$TimeoutSeconds = 60
     )
     $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "梁を削除する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
         $main = Enter-HkzFramingPlan (Get-HkzMainWindow $ProcessId) $Plan $TimeoutSeconds
@@ -8604,8 +8731,9 @@ function Get-HkzIfcBeam {
         [string]$Path
     )
     $ErrorActionPreference = 'Stop'
+    $Path = Resolve-HkzPath $PSCmdlet $Path
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-Object System.ArgumentException "No such file: $Path") }
-    $map = Read-HkzStepFile (Resolve-Path -LiteralPath $Path).ProviderPath
+    $map = Read-HkzStepFile $Path
     # The length unit, of IFCUNITASSIGNMENT: mm in the IFC of HomesKZ2; metres
     # (no prefix), cm and dm are scaled; another is an error.
     $scale = 1.0
