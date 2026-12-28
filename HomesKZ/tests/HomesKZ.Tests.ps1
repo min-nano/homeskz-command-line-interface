@@ -25,9 +25,108 @@ Describe 'module' {
     }
 }
 
+Describe 'relative paths (#100)' {
+    BeforeAll {
+        # Absolute, wherever the process itself is.
+        $script:Folder = (Get-Item -LiteralPath $TestDrive).FullName
+        Set-Content -LiteralPath (Join-Path $script:Folder 'house.ifc') -Value 'x'
+        Push-Location -LiteralPath $script:Folder
+    }
+    AfterAll { Pop-Location }
+
+    It 'takes <path> from the current folder' -ForEach @(
+        @{ path = 'house.ifc'; want = 'house.ifc' }
+        @{ path = '.\house.ifc'; want = 'house.ifc' }
+        @{ path = '.\not yet [1].pdf'; want = 'not yet [1].pdf' }
+    ) {
+        $full = & $script:Module { param($p) function Test-Resolve { [CmdletBinding()] param($p) Resolve-HkzPath $PSCmdlet $p }; Test-Resolve $p } $path
+        $full | Should -Be (Join-Path $script:Folder $want)
+    }
+
+    It 'leaves an absolute path as it is' {
+        $p = Join-Path $script:Folder 'a.pdf'
+        & $script:Module { param($p) function Test-Resolve { [CmdletBinding()] param($p) Resolve-HkzPath $PSCmdlet $p }; Test-Resolve $p } $p | Should -Be $p
+    }
+
+    It 'rejects a path that is not a file' {
+        { Export-HkzReport 'Variable:\report.pdf' -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It '<name> goes on to HomesKZ2' -ForEach @(
+        @{ name = 'Export-HkzReport'; path = '.\out.pdf' }
+        @{ name = 'Export-HkzPermitReport'; path = 'out.pdf' }
+        @{ name = 'Export-HkzBeamReport'; path = 'out.pdf' }
+        @{ name = 'Export-HkzAllowableStressReport'; path = 'out.pdf' }
+        @{ name = 'Export-HkzIfc'; path = '.\out.ifc' }
+        @{ name = 'Save-HkzProject'; path = 'out.HK5' }
+        @{ name = 'Import-HkzIfc'; path = '.\house.ifc' }
+    ) {
+        { & $name $path -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'names the file in full when it is not there' {
+        { Open-HkzProject '.\no.HK5' } | Should -Throw "*$([WildcardPattern]::Escape((Join-Path $script:Folder 'no.HK5')))*"
+    }
+}
+
+Describe '-WhatIf and -Confirm (#59)' {
+    It 'every command but Get- and Open- has -WhatIf' {
+        $without = @(Get-Command -Module HomesKZ | Where-Object { -not $_.Parameters.ContainsKey('WhatIf') } | ForEach-Object Name | Sort-Object)
+        $without | Should -Be @('Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Open-HkzProject')
+    }
+
+    It '<name> does not look for HomesKZ2 with -WhatIf' -ForEach @(
+        @{ name = 'Remove-HkzBearingWall'; params = @{ Storey = 1; GridX = 41.5; GridY = 28 } }
+        @{ name = 'Save-HkzProject'; params = @{} }
+        @{ name = 'Close-HkzProject'; params = @{ DiscardChanges = $true } }
+        @{ name = 'Set-HkzLoadSetting'; params = @{ DeadLoadPattern = @{ '屋根' = 'x' } } }
+    ) {
+        & $name @params -ProcessId 1 -WhatIf | Should -BeNullOrEmpty
+    }
+
+    It 'still checks the arguments with -WhatIf' {
+        { Export-HkzReport -Path 'report.txt' -ProcessId 1 -WhatIf } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'does not delete the old file with -WhatIf' {
+        $pdf = Join-Path $TestDrive 'whatif.pdf'
+        Set-Content -LiteralPath $pdf -Value 'x'
+        Export-HkzReport -Path $pdf -Force -ProcessId 1 -WhatIf
+        Get-Content -LiteralPath $pdf | Should -Be 'x'
+    }
+
+    It 'asks nothing without -Confirm' {
+        # ConfirmImpact is Medium, below the default of $ConfirmPreference (High).
+        { Remove-HkzBearingWall -Storey 1 -GridX 41.5 -GridY 28 -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
+    It 'writes the arguments given, without the common ones' {
+        $bound = [ordered]@{ Storey = 1; Point = @(10, 12.5); ProcessId = 5; Force = [switch]$true; WhatIf = [switch]$true; MinDepth = @{ '軒桁' = 120 }; Path = 'x' }
+        & $script:Module { param($b) Format-HkzArgument $b } $bound | Should -Be '（-Storey 1 -Point 10, 12.5 -Force -MinDepth 軒桁=120）'
+        & $script:Module { param($b) Format-HkzArgument $b } @{ ProcessId = 5 } | Should -Be ''
+    }
+}
+
+Describe 'names of the points (#61)' {
+    It 'every command that takes a point names it -GridX and -GridY' {
+        foreach ($c in @(Get-Command -Module HomesKZ)) {
+            @($c.Parameters.Keys | Where-Object { $_ -in @('FromX', 'FromY', 'ToX', 'ToY', 'X', 'Y') }) | Should -BeNullOrEmpty -Because $c.Name
+            if ($c.Parameters.ContainsKey('ToGridX')) { $c.Parameters.ContainsKey('GridX') | Should -BeTrue -Because $c.Name }
+        }
+    }
+
+    It '<_> still takes -FromX, -FromY, -ToX and -ToY' -ForEach @('Add-HkzBoardWall', 'Add-HkzBeam', 'Add-HkzRoof', 'Add-HkzParapet') {
+        $p = (Get-Command $_).Parameters
+        $p['GridX'].Aliases | Should -Contain 'FromX'
+        $p['GridY'].Aliases | Should -Contain 'FromY'
+        $p['ToGridX'].Aliases | Should -Contain 'ToX'
+        $p['ToGridY'].Aliases | Should -Contain 'ToY'
+    }
+}
+
 Describe 'Export-HkzReport' {
     It 'rejects the path <path>' -ForEach @(
-        @{ path = 'report.pdf' }
+        @{ path = 'no-such-folder\report.pdf' }
         @{ path = 'C:\a\b.txt' }
         @{ path = 'C:\no\such\folder\report.pdf' }
     ) {
@@ -137,7 +236,7 @@ Describe 'calculations' {
 
 Describe 'Save-HkzProject' {
     It 'rejects the path <path>' -ForEach @(
-        @{ path = 'a.HK5' }
+        @{ path = 'no-such-folder\a.HK5' }
         @{ path = 'C:\a\b.txt' }
         @{ path = 'C:\no\such\folder\a.HK5' }
     ) {
@@ -257,7 +356,7 @@ Describe 'folder tree of Save-HkzProject' {
 
 Describe 'Export-HkzPermitReport' {
     It 'rejects the path <path>' -ForEach @(
-        @{ path = 'permit.pdf' }
+        @{ path = 'no-such-folder\permit.pdf' }
         @{ path = 'C:\a\b.ifc' }
         @{ path = 'C:\no\such\folder\permit.pdf' }
     ) {
@@ -358,7 +457,7 @@ Describe '梁せい計算 and 許容応力度計算' {
     }
 
     It '<name> rejects the path <path>' -ForEach @(
-        @{ name = 'Export-HkzBeamReport'; path = 'beam.pdf' }
+        @{ name = 'Export-HkzBeamReport'; path = 'no-such-folder\beam.pdf' }
         @{ name = 'Export-HkzBeamReport'; path = 'C:\no\such\folder\beam.pdf' }
         @{ name = 'Export-HkzAllowableStressReport'; path = 'C:\a\b.ifc' }
     ) {
@@ -415,7 +514,7 @@ Describe '梁せい計算 and 許容応力度計算' {
 
 Describe 'Export-HkzIfc' {
     It 'rejects the path <path>' -ForEach @(
-        @{ path = 'out.ifc' }
+        @{ path = 'no-such-folder\out.ifc' }
         @{ path = 'C:\a\b.pdf' }
         @{ path = 'C:\no\such\folder\out.ifc' }
     ) {
@@ -481,7 +580,7 @@ Describe 'lock' {
     }
 
     It 'checks the arguments before the lock' {
-        { Export-HkzReport -Path 'report.pdf' } | Should -Throw -ExceptionType ([System.ArgumentException])
+        { Export-HkzReport -Path 'report.txt' } | Should -Throw -ExceptionType ([System.ArgumentException])
     }
 }
 
@@ -1192,7 +1291,7 @@ Describe 'drawings (#24)' {
         @{ name = 'Set-HkzColumnBuckling'; params = @{ Storey = 1; GridX = 41; GridY = 28; Auto = $true } }
         @{ name = 'Add-HkzColumn'; params = @{ Storey = 2; GridX = 41; GridY = 28 } }
         @{ name = 'Remove-HkzAtticStorage'; params = @{ Storey = 2; GridX = 41; GridY = 28 } }
-        @{ name = 'Add-HkzBoardWall'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 43; ToY = 28; Face = '下'; Row = 1 } }
+        @{ name = 'Add-HkzBoardWall'; params = @{ Storey = 1; GridX = 41; GridY = 28; ToGridX = 43; ToGridY = 28; Face = '下'; Row = 1 } }
         @{ name = 'Move-HkzOpening'; params = @{ Storey = 1; GridX = 45; GridY = 40; ToGridX = 44.85; ToGridY = 40 } }
         @{ name = 'Resize-HkzOpening'; params = @{ Storey = 1; GridX = 44.1; GridY = 40; ToGridX = 44.3; ToGridY = 40 } }
         @{ name = 'Add-HkzDimensionPoint'; params = @{ Storey = 1; GridX = 38; GridY = 40; Distance = 455; Direction = '上' } }
@@ -1209,11 +1308,11 @@ Describe 'drawings (#24)' {
         @{ name = 'Set-HkzColumnBuckling'; why = 'both -Length and -Auto'; params = @{ Storey = 1; GridX = 41; GridY = 28; Length = 2700; Auto = $true } }
         @{ name = 'Set-HkzColumnBuckling'; why = 'a length of 0'; params = @{ Storey = 1; GridX = 41; GridY = 28; Length = 0 } }
         @{ name = 'Add-HkzColumn'; why = 'storey 0'; params = @{ Storey = 0; GridX = 41; GridY = 28 } }
-        @{ name = 'Add-HkzBoardWall'; why = 'a slanted wall'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 43; ToY = 29; Face = '下'; Row = 1 } }
-        @{ name = 'Add-HkzBoardWall'; why = 'a wall of no length'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 41; ToY = 28; Face = '下'; Row = 1 } }
-        @{ name = 'Add-HkzBoardWall'; why = 'the side 左 of a wall across'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 43; ToY = 28; Face = '左'; Row = 1 } }
-        @{ name = 'Add-HkzBoardWall'; why = 'the side 上 of a wall down'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 41; ToY = 30; Face = '上'; Row = 1 } }
-        @{ name = 'Add-HkzBoardWall'; why = 'row 0'; params = @{ Storey = 1; FromX = 41; FromY = 28; ToX = 43; ToY = 28; Face = '下'; Row = 0 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'a slanted wall'; params = @{ Storey = 1; GridX = 41; GridY = 28; ToGridX = 43; ToGridY = 29; Face = '下'; Row = 1 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'a wall of no length'; params = @{ Storey = 1; GridX = 41; GridY = 28; ToGridX = 41; ToGridY = 28; Face = '下'; Row = 1 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'the side 左 of a wall across'; params = @{ Storey = 1; GridX = 41; GridY = 28; ToGridX = 43; ToGridY = 28; Face = '左'; Row = 1 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'the side 上 of a wall down'; params = @{ Storey = 1; GridX = 41; GridY = 28; ToGridX = 41; ToGridY = 30; Face = '上'; Row = 1 } }
+        @{ name = 'Add-HkzBoardWall'; why = 'row 0'; params = @{ Storey = 1; GridX = 41; GridY = 28; ToGridX = 43; ToGridY = 28; Face = '下'; Row = 0 } }
         @{ name = 'Add-HkzDimensionPoint'; why = 'a distance of 0'; params = @{ Storey = 1; GridX = 38; GridY = 40; Distance = 0; Direction = '上' } }
     ) {
         $err = $null
@@ -1240,22 +1339,22 @@ Describe 'drawings (#24)' {
 
 Describe 'roofs and parapets by hand (#67)' {
     It '<name> fails without a HomesKZ2 main window' -ForEach @(
-        @{ name = 'Add-HkzRoof'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 16.5; ToY = 16 } }
-        @{ name = 'Add-HkzRoof'; params = @{ Storey = 1; FromX = 16; FromY = 16; ToX = 10; ToY = 10; Pitch = 4.5; Rise = '左' } }
-        @{ name = 'Add-HkzParapet'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 16; ToY = 10; Height = 1150 } }
+        @{ name = 'Add-HkzRoof'; params = @{ Storey = 3; GridX = 10; GridY = 10; ToGridX = 16.5; ToGridY = 16 } }
+        @{ name = 'Add-HkzRoof'; params = @{ Storey = 1; GridX = 16; GridY = 16; ToGridX = 10; ToGridY = 10; Pitch = 4.5; Rise = '左' } }
+        @{ name = 'Add-HkzParapet'; params = @{ Storey = 3; GridX = 10; GridY = 10; ToGridX = 16; ToGridY = 10; Height = 1150 } }
         @{ name = 'Remove-HkzParapet'; params = @{ Storey = 3; GridX = 13; GridY = 10 } }
     ) {
         { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
     }
 
     It 'rejects <name> with <why>' -ForEach @(
-        @{ name = 'Add-HkzRoof'; why = 'corners on one line'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 16; ToY = 10 } }
-        @{ name = 'Add-HkzRoof'; why = 'half a grid of width'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 10.5; ToY = 16 } }
-        @{ name = 'Add-HkzRoof'; why = 'a corner off the half grid'; params = @{ Storey = 3; FromX = 10.25; FromY = 10; ToX = 16; ToY = 16 } }
-        @{ name = 'Add-HkzRoof'; why = 'a pitch of 0.3'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 16; ToY = 16; Pitch = 0.3 } }
-        @{ name = 'Add-HkzParapet'; why = 'one point'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 10; ToY = 10; Height = 1150 } }
-        @{ name = 'Add-HkzParapet'; why = 'a height of 0'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 16; ToY = 10; Height = 0 } }
-        @{ name = 'Add-HkzParapet'; why = 'a point off the half grid'; params = @{ Storey = 3; FromX = 10; FromY = 10; ToX = 16; ToY = 10.1; Height = 1150 } }
+        @{ name = 'Add-HkzRoof'; why = 'corners on one line'; params = @{ Storey = 3; GridX = 10; GridY = 10; ToGridX = 16; ToGridY = 10 } }
+        @{ name = 'Add-HkzRoof'; why = 'half a grid of width'; params = @{ Storey = 3; GridX = 10; GridY = 10; ToGridX = 10.5; ToGridY = 16 } }
+        @{ name = 'Add-HkzRoof'; why = 'a corner off the half grid'; params = @{ Storey = 3; GridX = 10.25; GridY = 10; ToGridX = 16; ToGridY = 16 } }
+        @{ name = 'Add-HkzRoof'; why = 'a pitch of 0.3'; params = @{ Storey = 3; GridX = 10; GridY = 10; ToGridX = 16; ToGridY = 16; Pitch = 0.3 } }
+        @{ name = 'Add-HkzParapet'; why = 'one point'; params = @{ Storey = 3; GridX = 10; GridY = 10; ToGridX = 10; ToGridY = 10; Height = 1150 } }
+        @{ name = 'Add-HkzParapet'; why = 'a height of 0'; params = @{ Storey = 3; GridX = 10; GridY = 10; ToGridX = 16; ToGridY = 10; Height = 0 } }
+        @{ name = 'Add-HkzParapet'; why = 'a point off the half grid'; params = @{ Storey = 3; GridX = 10; GridY = 10; ToGridX = 16; ToGridY = 10.1; Height = 1150 } }
     ) {
         $err = $null
         try { & $name @params -ProcessId 1 } catch { $err = $_ }
@@ -1269,11 +1368,11 @@ Describe 'Add-HkzBeam and Remove-HkzBeam (#79)' {
         @{ x1 = 41.25; y1 = 28; x2 = 43; y2 = 28 }
         @{ x1 = 41; y1 = 28; x2 = 41; y2 = 28 }
     ) {
-        { Add-HkzBeam -Plan 2階床 -FromX $x1 -FromY $y1 -ToX $x2 -ToY $y2 -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+        { Add-HkzBeam -Plan 2階床 -GridX $x1 -GridY $y1 -ToGridX $x2 -ToGridY $y2 -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
     }
 
     It 'takes half grid points, then looks for HomesKZ2' {
-        { Add-HkzBeam -Plan 2階床 -FromX 41.5 -FromY 28 -ToX 41.5 -ToY 30.5 -ProcessId 1 } | Should -Throw '*no main window*'
+        { Add-HkzBeam -Plan 2階床 -GridX 41.5 -GridY 28 -ToGridX 41.5 -ToGridY 30.5 -ProcessId 1 } | Should -Throw '*no main window*'
         { Remove-HkzBeam -Plan 3階小屋 -GridX 41.5 -GridY 28 -ProcessId 1 } | Should -Throw '*no main window*'
     }
 

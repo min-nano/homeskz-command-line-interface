@@ -130,7 +130,7 @@ if ($opened) {
     if ($NewBeam) {
         $p = $NewBeam -split ','
         $n = @($p[1..4] | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) })
-        $added = Invoke-Step 'Add-HkzBeam' { Add-HkzBeam -Plan $p[0] -FromX $n[0] -FromY $n[1] -ToX $n[2] -ToY $n[3] }
+        $added = Invoke-Step 'Add-HkzBeam' { Add-HkzBeam -Plan $p[0] -GridX $n[0] -GridY $n[1] -ToGridX $n[2] -ToGridY $n[3] }
         if ($added) {
             # A quarter of the beam from its start: not where another crosses its middle.
             $gone = Invoke-Step 'Remove-HkzBeam' { Remove-HkzBeam -Plan $p[0] -GridX ($n[0] + ($n[2] - $n[0]) / 4) -GridY ($n[1] + ($n[3] - $n[1]) / 4) }
@@ -251,10 +251,10 @@ if ($opened) {
         Import-HkzIfc -Path $ifc -Storeys 2 -DiscardChanges
     }
     if ($grid910) {
-        $null = Invoke-Step 'Add-HkzRoof' { Add-HkzRoof -Storey 2 -FromX 10 -FromY 10 -ToX 16 -ToY 16 }
-        $null = Invoke-Step 'Add-HkzParapet' { Add-HkzParapet -Storey 2 -FromX 10 -FromY 16 -ToX 16 -ToY 16 -Height 1150; Add-HkzParapet -Storey 2 -FromX 12 -FromY 12 -ToX 14 -ToY 12 -Height 2700 }
+        $null = Invoke-Step 'Add-HkzRoof' { Add-HkzRoof -Storey 2 -GridX 10 -GridY 10 -ToGridX 16 -ToGridY 16 }
+        $null = Invoke-Step 'Add-HkzParapet' { Add-HkzParapet -Storey 2 -GridX 10 -GridY 16 -ToGridX 16 -ToGridY 16 -Height 1150; Add-HkzParapet -Storey 2 -GridX 12 -GridY 12 -ToGridX 14 -ToGridY 12 -Height 2700 }
         $null = Invoke-Step 'Add-HkzParapet over another is refused' {
-            try { $null = Add-HkzParapet -Storey 2 -FromX 10 -FromY 16 -ToX 16 -ToY 16 -Height 500; throw 'it was added' }
+            try { $null = Add-HkzParapet -Storey 2 -GridX 10 -GridY 16 -ToGridX 16 -ToGridY 16 -Height 500; throw 'it was added' }
             catch { if ($_.Exception.Message -notlike '*重ねて入力できません*') { throw }; $_.Exception.Message }
         }
         $null = Invoke-Step 'Remove-HkzParapet' { Remove-HkzParapet -Storey 2 -GridX 13 -GridY 12 }
