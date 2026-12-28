@@ -61,7 +61,7 @@ Describe 'relative paths (#100)' {
         @{ name = 'Save-HkzProject'; path = 'out.HK5' }
         @{ name = 'Import-HkzIfc'; path = '.\house.ifc' }
     ) {
-        { & $name $path -ProcessId 1 } | Should -Throw '*no main window*'
+        { & $name $path -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 
     It 'names the file in full when it is not there' {
@@ -97,7 +97,7 @@ Describe '-WhatIf and -Confirm (#59)' {
 
     It 'asks nothing without -Confirm' {
         # ConfirmImpact is Medium, below the default of $ConfirmPreference (High).
-        { Remove-HkzBearingWall -Storey 1 -GridX 41.5 -GridY 28 -ProcessId 1 } | Should -Throw '*no main window*'
+        { Remove-HkzBearingWall -Storey 1 -GridX 41.5 -GridY 28 -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 
     It 'writes the arguments given, without the common ones' {
@@ -150,7 +150,7 @@ Describe 'Export-HkzReport' {
     It 'keeps the file with -Force when HomesKZ2 cannot write a new one' {
         $pdf = Join-Path $TestDrive 'keep.pdf'
         Set-Content -LiteralPath $pdf -Value 'x'
-        { Export-HkzReport -Path $pdf -Force -ProcessId 1 } | Should -Throw '*no main window*'
+        { Export-HkzReport -Path $pdf -Force -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
         Get-Content -LiteralPath $pdf | Should -Be 'x'
     }
 }
@@ -168,7 +168,7 @@ Describe 'commands that need HomesKZ2' {
             Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
             $params.Path = $ifc
         }
-        { & $_ @params } | Should -Throw '*no main window*'
+        { & $_ @params } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 }
 
@@ -189,7 +189,7 @@ Describe 'calculations' {
     ) {
         $params = @{ Calculation = $calc; ProcessId = 1 }
         if ($cmd -eq 'Export-HkzReport') { $params.Path = Join-Path $TestDrive "$calc.pdf" }
-        { & $cmd @params } | Should -Throw '*no main window*'
+        { & $cmd @params } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 
     It 'tells the screens of the calculations apart' {
@@ -244,7 +244,7 @@ Describe 'Save-HkzProject' {
     }
 
     It 'fails without a HomesKZ2 main window' {
-        { Save-HkzProject -Path (Join-Path $TestDrive 'a.HK5') -ProcessId 1 } | Should -Throw '*no main window*'
+        { Save-HkzProject -Path (Join-Path $TestDrive 'a.HK5') -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 }
 
@@ -364,11 +364,11 @@ Describe 'Export-HkzPermitReport' {
     }
 
     It 'fails without a HomesKZ2 main window' {
-        { Export-HkzPermitReport -Path (Join-Path $TestDrive 'permit.pdf') -Include '柱の小径' -ProcessId 1 } | Should -Throw '*no main window*'
+        { Export-HkzPermitReport -Path (Join-Path $TestDrive 'permit.pdf') -Include '柱の小径' -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 
     It 'takes -AllowUnset (#27)' {
-        { Export-HkzPermitReport -Path (Join-Path $TestDrive 'permit.pdf') -AllowUnset -ProcessId 1 } | Should -Throw '*no main window*'
+        { Export-HkzPermitReport -Path (Join-Path $TestDrive 'permit.pdf') -AllowUnset -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 }
 
@@ -399,7 +399,7 @@ Describe 'input of 許容応力度計算' {
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図'; Plan = '3階床' } }
         @{ name = 'Invoke-HkzAutoInput'; params = @{ Target = '梁伏図'; Plan = '3階小屋' } }
     ) {
-        { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
+        { & $name @params -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 
     It 'rejects <name> with <why>' -ForEach @(
@@ -431,7 +431,7 @@ Describe 'input of 許容応力度計算' {
         $err = $null
         try { & $name @params -ProcessId 1 } catch { $err = $_ }
         $err | Should -Not -BeNullOrEmpty
-        "$err" | Should -Not -BeLike '*no main window*'
+        "$err" | Should -Not -BeLike '*HomesKZ2 が起動していません*'
     }
 
     It 'tells the framing plans, which have the same buttons, by the status bar (#65)' {
@@ -453,7 +453,7 @@ Describe '梁せい計算 and 許容応力度計算' {
         @{ name = 'Export-HkzAllowableStressReport'; file = 'stress.pdf'; params = @{} }
     ) {
         if ($file) { $params['Path'] = Join-Path $TestDrive $file }
-        { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
+        { & $name @params -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 
     It '<name> rejects the path <path>' -ForEach @(
@@ -484,7 +484,7 @@ Describe '梁せい計算 and 許容応力度計算' {
         $dir = Join-Path $TestDrive 'split2'
         $null = New-Item -ItemType Directory -Path $dir
         Set-Content -LiteralPath (Join-Path $dir 'beam_2.pdf') -Value 'x'
-        { Export-HkzBeamReport -Path (Join-Path $dir 'beam.pdf') -Force -ProcessId 1 } | Should -Throw '*no main window*'
+        { Export-HkzBeamReport -Path (Join-Path $dir 'beam.pdf') -Force -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
         Get-Content -LiteralPath (Join-Path $dir 'beam_2.pdf') | Should -Be 'x'
     }
 
@@ -492,7 +492,7 @@ Describe '梁せい計算 and 許容応力度計算' {
         $dir = Join-Path $TestDrive 'split3'
         $null = New-Item -ItemType Directory -Path $dir
         Set-Content -LiteralPath (Join-Path $dir 'list_2.pdf') -Value 'x'
-        { Export-HkzBeamReport -Path (Join-Path $dir 'list.pdf') -Report 計算結果一覧表 -ProcessId 1 } | Should -Throw '*no main window*'
+        { Export-HkzBeamReport -Path (Join-Path $dir 'list.pdf') -Report 計算結果一覧表 -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 
     It 'finds the parts of a split PDF in order' {
@@ -529,13 +529,13 @@ Describe 'Export-HkzIfc' {
     }
 
     It 'takes -AllowUncalculated and fails without a HomesKZ2 main window' {
-        { Export-HkzIfc -Path (Join-Path $TestDrive 'u.ifc') -AllowUncalculated -ProcessId 1 } | Should -Throw '*no main window*'
+        { Export-HkzIfc -Path (Join-Path $TestDrive 'u.ifc') -AllowUncalculated -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 
     It 'keeps the file with -Force when HomesKZ2 cannot write a new one' {
         $ifc = Join-Path $TestDrive 'keep.ifc'
         Set-Content -LiteralPath $ifc -Value 'x'
-        { Export-HkzIfc -Path $ifc -Force -ProcessId 1 } | Should -Throw '*no main window*'
+        { Export-HkzIfc -Path $ifc -Force -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
         Get-Content -LiteralPath $ifc | Should -Be 'x'
     }
 }
@@ -575,7 +575,7 @@ Describe 'lock' {
 
     It '<_> fails at once while another command holds it' -ForEach @('Invoke-HkzCalc', 'Close-HkzProject') {
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
-        { & $_ -ProcessId 1 } | Should -Throw '*another HomesKZ command*'
+        { & $_ -ProcessId 1 } | Should -Throw '*別の HomesKZ のコマンドが操作中*'
         $sw.Elapsed.TotalSeconds | Should -BeLessThan 5
     }
 
@@ -586,7 +586,7 @@ Describe 'lock' {
 
 Describe 'lock when free' {
     It 'is taken and released by a command' {
-        { Invoke-HkzCalc -ProcessId 1 } | Should -Throw '*no main window*'
+        { Invoke-HkzCalc -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
         $m = & $script:Module { Enter-HkzLock }
         & $script:Module { param($x) Exit-HkzLock $x } $m
     }
@@ -610,12 +610,12 @@ Describe 'Open-HkzProject' {
     }
 
     It 'fails when HomesKZ2.exe is not found' {
-        { Open-HkzProject -Path $script:Existing -Exe 'C:\no\such\HomesKZ2.exe' } | Should -Throw '*HomesKZ2.exe not found*'
+        { Open-HkzProject -Path $script:Existing -Exe 'C:\no\such\HomesKZ2.exe' } | Should -Throw '*HomesKZ2.exe が見つかりません*'
     }
 
     It 'tells why it cannot run outside a desktop: <why>' -ForEach @(
-        @{ why = 'not interactive'; interactive = $false; session = 1; like = '*not interactive*' }
-        @{ why = 'session 0'; interactive = $true; session = 0; like = '*session 0*' }
+        @{ why = 'not interactive'; interactive = $false; session = 1; like = '*画面の無い状態*' }
+        @{ why = 'session 0'; interactive = $true; session = 0; like = '*セッション 0*' }
     ) {
         & $script:Module { param($i, $s) Test-HkzDesktop $i $s } $interactive $session | Should -BeLike $like
     }
@@ -660,7 +660,7 @@ Describe 'Import-HkzIfc' {
     It 'has default heights for <_> storeys' -ForEach @(1, 2, 3) {
         $ifc = Join-Path $TestDrive 'a.ifc'
         Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
-        { Import-HkzIfc -Path $ifc -Storeys $_ -ProcessId 1 } | Should -Throw '*no main window*'
+        { Import-HkzIfc -Path $ifc -Storeys $_ -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 
     It 'reads <storeys> storeys from <file> without -Storeys' -ForEach @(
@@ -693,7 +693,7 @@ Describe 'Import-HkzIfc' {
     It 'warns of the storeys that are left out' {
         $path = Join-Path $PSScriptRoot 'fixtures\box3.ifc'
         $w = $null
-        try { Import-HkzIfc -Path $path -Storeys 1 -ProcessId 1 -WarningVariable w -WarningAction SilentlyContinue } catch { "$_" | Should -BeLike '*no main window*' }
+        try { Import-HkzIfc -Path $path -Storeys 1 -ProcessId 1 -WarningVariable w -WarningAction SilentlyContinue } catch { "$_" | Should -BeLike '*HomesKZ2 が起動していません*' }
         "$w" | Should -BeLike '*2B, 2F, 3B, 3F*'
     }
 
@@ -702,13 +702,13 @@ Describe 'Import-HkzIfc' {
         Set-Content -LiteralPath $f -Value @("#1=IFCBUILDINGSTOREY('a',$,'\X2\571F53F0\X0\',$,$,$,$,$,$,400.);", "#2=IFCBUILDINGSTOREY('b',$,'1FL',$,$,$,$,$,$,450.);")
         { Import-HkzIfc -Path $f -WhatIf } | Should -Throw '*土台, 1FL*-Levels*' -ExceptionType ([System.ArgumentException])
         # Given, they are not looked for: HomesKZ2 tells.
-        { Import-HkzIfc -Path $f -Levels @{ '土台天端' = '土台'; '1階床' = '1FL'; '1階小屋梁天端' = 'x' } -ProcessId 1 } | Should -Throw '*no main window*'
+        { Import-HkzIfc -Path $f -Levels @{ '土台天端' = '土台'; '1階床' = '1FL'; '1階小屋梁天端' = 'x' } -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 
     It 'takes -IntoCurrentPlan (#3)' {
         $ifc = Join-Path $TestDrive 'a.ifc'
         Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'
-        { Import-HkzIfc -Path $ifc -IntoCurrentPlan -ProcessId 1 } | Should -Throw '*no main window*'
+        { Import-HkzIfc -Path $ifc -IntoCurrentPlan -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
         & $script:Module { $script:IfcIntoCurrent } | Should -Be '現在のデータの選択中のプランに読み込む'
     }
 }
@@ -752,7 +752,7 @@ Describe 'the spacing of the grid lines of an IFC (#86)' {
     It 'warns when a spacing is not 910 mm, before it looks for HomesKZ2' {
         $w = $null
         try { Import-HkzIfc -Path (Join-Path $PSScriptRoot 'fixtures\box.ifc') -ProcessId 1 -WarningVariable w -WarningAction SilentlyContinue } catch { $null = $_ }
-        @($w | Where-Object { "$_" -like '*not all 910 mm apart (7280, 9100 mm)*' }).Count | Should -Be 1
+        @($w | Where-Object { "$_" -like '*910 mm でない所があります（7280, 9100 mm）*' }).Count | Should -Be 1
     }
 }
 
@@ -766,7 +766,7 @@ Describe 'the scaling of the display (#6)' {
 
 Describe 'Set-HkzBeamMinDepth (#69)' {
     It 'looks for HomesKZ2 with <value>' -ForEach @(@{ value = 120 }, @{ value = '120mm' }, @{ value = '無し' }) {
-        { Set-HkzBeamMinDepth -MinDepth @{ '軒桁' = $value; '胴差' = 120 } -ProcessId 1 } | Should -Throw '*no main window*'
+        { Set-HkzBeamMinDepth -MinDepth @{ '軒桁' = $value; '胴差' = 120 } -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 
     It 'refuses <why>' -ForEach @(
@@ -781,14 +781,14 @@ Describe 'Set-HkzBeamMinDepth (#69)' {
 
 Describe 'Switch-HkzBeamJoint (#81)' {
     It 'looks for HomesKZ2, and has no 1階床' {
-        { Switch-HkzBeamJoint -Plan 3階床 -GridX 41 -GridY 28 -ProcessId 1 } | Should -Throw '*no main window*'
+        { Switch-HkzBeamJoint -Plan 3階床 -GridX 41 -GridY 28 -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
         { Switch-HkzBeamJoint -Plan 1階床 -GridX 41 -GridY 28 -ProcessId 1 } | Should -Throw
     }
 }
 
 Describe 'Import-HkzIfc -Beams' {
     It 'rejects a file without beams before it looks for HomesKZ2' {
-        { Import-HkzIfc (Join-Path $PSScriptRoot 'fixtures\box.ifc') -Beams -ProcessId 1 } | Should -Throw '*no IfcBeam*'
+        { Import-HkzIfc (Join-Path $PSScriptRoot 'fixtures\box.ifc') -Beams -ProcessId 1 } | Should -Throw '*IfcBeam がありません*'
     }
 
     It 'rejects a file with two grids before it looks for HomesKZ2' {
@@ -797,7 +797,7 @@ Describe 'Import-HkzIfc -Beams' {
         $grid = [regex]::Match($text, '(?m)^#\d+=IFCGRID\(.*$').Value.TrimEnd("`r")
         $grid | Should -Not -BeNullOrEmpty
         [System.IO.File]::WriteAllText($f, $text.Replace($grid, "$grid`n" + ($grid -replace '^#\d+', '#999999')))
-        { Import-HkzIfc $f -ProcessId 1 } | Should -Throw '*2 IfcGrid*'
+        { Import-HkzIfc $f -ProcessId 1 } | Should -Throw '*IfcGrid が 2 個*'
     }
 
     It 'gives HomesKZ2 a copy whose rows left unread are the beams only' {
@@ -951,7 +951,7 @@ Describe 'window lookup' {
     }
 
     It 'gives up after the timeout and says so' {
-        { & $script:Module { Wait-HkzWindow -Title 'no such window' -TimeoutSeconds 1 } } | Should -Throw '*no HomesKZ2 window with title*'
+        { & $script:Module { Wait-HkzWindow -Title 'no such window' -TimeoutSeconds 1 } } | Should -Throw '*HomesKZ2 の窓（タイトル*'
     }
 }
 
@@ -1016,7 +1016,7 @@ Describe 'messages' {
         Mock -ModuleName HomesKZ Get-HkzTopWindow {
             foreach ($id in 7, 8) { [pscustomobject]@{ Hwnd = [IntPtr]$id; Title = 'ホームズ君「構造EX」 Ver5.20 - [a]'; ProcessId = $id } }
         }
-        { & $script:Module { Get-HkzMainWindow } } | Should -Throw '*2 HomesKZ2 main windows*'
+        { & $script:Module { Get-HkzMainWindow } } | Should -Throw '*HomesKZ2 が 2 個動いています*'
     }
 
     It 'closes and leaves out 一括印刷を完了しました left from before, unless asked for it' {
@@ -1071,7 +1071,7 @@ Describe 'messages' {
         Mock -ModuleName HomesKZ Get-HkzMessage { New-Message 12 '性能表示の判定画面が未確認です。' }
         Mock -ModuleName HomesKZ Close-HkzMessage { [void]$script:Pressed.Add("$($Message.Hwnd) closed") }
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
-        { & $script:Module { Wait-HkzWindow -Title '印刷選択' -TimeoutSeconds 30 } } | Should -Throw '*HomesKZ2 says: 性能表示の判定画面が未確認です。*'
+        { & $script:Module { Wait-HkzWindow -Title '印刷選択' -TimeoutSeconds 30 } } | Should -Throw '*HomesKZ2 のメッセージ: 性能表示の判定画面が未確認です。*'
         $watch.Elapsed.TotalSeconds | Should -BeLessThan 10
         @($script:Pressed) | Should -Be @('12 closed')
     }
@@ -1104,13 +1104,13 @@ Describe 'messages' {
     It 'leaves a message to the timeout with -AllowMessage' {
         Mock -ModuleName HomesKZ Get-HkzTopWindow { }
         Mock -ModuleName HomesKZ Get-HkzMessage { New-Message 14 '許容応力度計算が未計算です。' }
-        { & $script:Module { Wait-HkzWindow -Title '印刷選択' -TimeoutSeconds 3 -AllowMessage } } | Should -Throw '*no HomesKZ2 window with title*'
+        { & $script:Module { Wait-HkzWindow -Title '印刷選択' -TimeoutSeconds 3 -AllowMessage } } | Should -Throw '*HomesKZ2 の窓（タイトル*'
         @($script:Pressed).Count | Should -Be 0
     }
 
     It 'throws when the start screen finds no license (#13)' {
         Mock -ModuleName HomesKZ Get-HkzChild { [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.STATIC.app.0'; Enabled = $true; Text = "選択可能なライセンスが`r`n見つかりませんでした。" } }
-        { & $script:Module { Test-HkzLicense ([pscustomobject]@{ Hwnd = [IntPtr]15; Title = 'ホームズ君「構造EX」 へようこそ' }) } } | Should -Throw '*found no license*'
+        { & $script:Module { Test-HkzLicense ([pscustomobject]@{ Hwnd = [IntPtr]15; Title = 'ホームズ君「構造EX」 へようこそ' }) } } | Should -Throw '*ライセンスを見つけられませんでした*'
         Mock -ModuleName HomesKZ Get-HkzChild { [pscustomobject]@{ Visible = $true; Class = 'WindowsForms10.STATIC.app.0'; Enabled = $true; Text = 'Ver.5.20' } }
         { & $script:Module { Test-HkzLicense ([pscustomobject]@{ Hwnd = [IntPtr]15; Title = 'ホームズ君「構造EX」 へようこそ' }) } } | Should -Not -Throw
     }
@@ -1304,7 +1304,7 @@ Describe 'drawings (#24)' {
         @{ name = 'Resize-HkzOpening'; params = @{ Storey = 1; GridX = 44.1; GridY = 40; ToGridX = 44.3; ToGridY = 40 } }
         @{ name = 'Add-HkzDimensionPoint'; params = @{ Storey = 1; GridX = 38; GridY = 40; Distance = 455; Direction = '上' } }
     ) {
-        { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
+        { & $name @params -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 
     It 'rejects <name> with <why>' -ForEach @(
@@ -1326,7 +1326,7 @@ Describe 'drawings (#24)' {
         $err = $null
         try { & $name @params -ProcessId 1 } catch { $err = $_ }
         $err | Should -Not -BeNullOrEmpty
-        "$err" | Should -Not -BeLike '*no main window*'
+        "$err" | Should -Not -BeLike '*HomesKZ2 が起動していません*'
     }
 
     It 'puts grid (<x>, <y>) at <px>, <py> of the drawing' -ForEach @(
@@ -1352,7 +1352,7 @@ Describe 'roofs and parapets by hand (#67)' {
         @{ name = 'Add-HkzParapet'; params = @{ Storey = 3; GridX = 10; GridY = 10; ToGridX = 16; ToGridY = 10; Height = 1150 } }
         @{ name = 'Remove-HkzParapet'; params = @{ Storey = 3; GridX = 13; GridY = 10 } }
     ) {
-        { & $name @params -ProcessId 1 } | Should -Throw '*no main window*'
+        { & $name @params -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 
     It 'rejects <name> with <why>' -ForEach @(
@@ -1367,7 +1367,7 @@ Describe 'roofs and parapets by hand (#67)' {
         $err = $null
         try { & $name @params -ProcessId 1 } catch { $err = $_ }
         $err | Should -Not -BeNullOrEmpty
-        "$err" | Should -Not -BeLike '*no main window*'
+        "$err" | Should -Not -BeLike '*HomesKZ2 が起動していません*'
     }
 }
 
@@ -1380,8 +1380,8 @@ Describe 'Add-HkzBeam and Remove-HkzBeam (#79)' {
     }
 
     It 'takes half grid points, then looks for HomesKZ2' {
-        { Add-HkzBeam -Plan 2階床 -GridX 41.5 -GridY 28 -ToGridX 41.5 -ToGridY 30.5 -ProcessId 1 } | Should -Throw '*no main window*'
-        { Remove-HkzBeam -Plan 3階小屋 -GridX 41.5 -GridY 28 -ProcessId 1 } | Should -Throw '*no main window*'
+        { Add-HkzBeam -Plan 2階床 -GridX 41.5 -GridY 28 -ToGridX 41.5 -ToGridY 30.5 -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
+        { Remove-HkzBeam -Plan 3階小屋 -GridX 41.5 -GridY 28 -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 
     It 'looks for the beam <x1>,<y1> - <x2>,<y2> at <at>' -ForEach @(
@@ -1479,5 +1479,68 @@ Describe 'Get-HkzIfcBeam' {
         $v[3] | Should -BeNullOrEmpty
         $v[4] | Should -Be '.T.'
         $v[5] | Should -Be 'x'
+    }
+}
+
+Describe 'the help of the commands (#58, #98)' {
+    It 'is complete and in Japanese: <name>' -ForEach @(
+        (Import-PowerShellDataFile (Join-Path $PSScriptRoot '..\HomesKZ.psd1')).FunctionsToExport | ForEach-Object { @{ name = $_ } }
+    ) {
+        $japanese = '[\u3040-\u30ff\u4e00-\u9fff]'
+        $help = Get-Help $name -Full
+        $help.Synopsis | Should -Match $japanese
+        ($help.description | Out-String) | Should -Match $japanese
+        ($help.returnValues | Out-String).Trim() | Should -Not -BeNullOrEmpty
+        $examples = @($help.examples.example)
+        $examples.Count | Should -BeGreaterThan 0
+        foreach ($e in $examples) { $e.code | Should -Match ([regex]::Escape($name)) }
+        # -WhatIf and -Confirm are explained by PowerShell.
+        $common = @([System.Management.Automation.Cmdlet]::CommonParameters) + 'WhatIf', 'Confirm'
+        foreach ($p in @((Get-Command $name).Parameters.Keys | Where-Object { $common -notcontains $_ })) {
+            $text = (Get-Help $name -Parameter $p).description | Out-String
+            $text | Should -Match $japanese -Because "-$p is described"
+        }
+    }
+
+    It 'gives examples that parse and use parameters that exist: <name>' -ForEach @(
+        (Import-PowerShellDataFile (Join-Path $PSScriptRoot '..\HomesKZ.psd1')).FunctionsToExport | ForEach-Object { @{ name = $_ } }
+    ) {
+        foreach ($e in @((Get-Help $name -Full).examples.example)) {
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($e.code, [ref]$null, [ref]$errors)
+            $errors | Should -BeNullOrEmpty -Because $e.code
+            foreach ($c in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -ceq $name }, $true)) {
+                foreach ($p in @($c.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] })) {
+                    (Get-Command $name).Parameters.Keys | Should -Contain $p.ParameterName -Because $e.code
+                }
+            }
+        }
+    }
+}
+
+Describe 'the messages of the errors (#98)' {
+    It 'puts a Japanese sentence before the detail of a screen that is not as expected' {
+        (& $script:Module { New-HkzScreenError 'expected 1 button' }).Message | Should -BeLike 'HomesKZ2 の画面を操作できませんでした。*expected 1 button*'
+    }
+
+    # In "$nameが", PowerShell takes が as a part of the name: write "$name が" or "${name}が".
+    It 'takes no Japanese character into the name of a variable' {
+        $file = Join-Path $PSScriptRoot '..\HomesKZ.psm1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).ProviderPath, [ref]$null, [ref]$null)
+        $bad = foreach ($v in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.UserPath -match '[^\x00-\x7f]' }, $true)) { "$($v.Extent.StartLineNumber): $($v.Extent.Text)" }
+        $bad | Should -BeNullOrEmpty
+    }
+
+    It 'has Japanese in every error and warning, but the details of New-HkzScreenError' {
+        $file = Join-Path $PSScriptRoot '..\HomesKZ.psm1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).ProviderPath, [ref]$null, [ref]$null)
+        $bad = foreach ($c in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and @('New-HkzError', 'Write-Warning', 'New-Object') -ccontains $n.GetCommandName() }, $true)) {
+            if ($c.GetCommandName() -ceq 'New-Object' -and $c.Extent.Text -cnotmatch 'New-Object System\.\w*Exception') { continue }
+            $text = $c.Extent.Text
+            # Text made elsewhere: passed on as it is.
+            if ($text -cnotmatch '[a-z]{3,} [a-z]{2,}') { continue }
+            if ($text -notmatch '[\u3040-\u30ff\u4e00-\u9fff]') { "$($c.Extent.StartLineNumber): $text" }
+        }
+        $bad | Should -BeNullOrEmpty
     }
 }
