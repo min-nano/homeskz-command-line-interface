@@ -42,6 +42,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e-vm.ps1 -Project 
 
 - **コマンドは製品の 1 つの機能を 1 回行うだけにします。** 再試行や、複数の機能をまとめた操作は持ちません（[設計](docs/design.md)）。
 - **コマンドの説明の正は、各コマンドのコメントのヘルプ（`Get-Help`）です。** README などには例のみを記載します。
+- **ヘルプには `.SYNOPSIS`・`.DESCRIPTION`・全ての引数の `.PARAMETER`・`.OUTPUTS`・`.EXAMPLE` を日本語で書きます**（Pester が確かめます）。`.EXAMPLE` は、1 行目にコマンド、空行を挟んで説明を書きます。画面の操作の手順は書かず、docs/screens.md に書きます。
+- **例外と警告の文は日本語で、「何が起きたか」と「何をすればよいか」を書きます。** 画面の部品が見つからないなど、利用者が直せない内部の誤りだけは、`New-HkzScreenError` に英語の詳細を渡します（日本語の文が前に付きます）。`Write-Verbose` とコードのコメントは英語のままで構いません。
 - **コマンドを追加・変更する場合は、`HomesKZ.psd1` の `FunctionsToExport`・`HomesKZ.psm1` の `Export-ModuleMember`・[docs/tools.md](docs/tools.md)（使い方）・[docs/screens.md](docs/screens.md)（画面の手順と確認した内容）を同時に修正します。順番や消えるものが変わるときは [docs/guide.md](docs/guide.md) も直します。**
 - **docs/tools.md・docs/guide.md・README は利用者向けです。** issue・調査の番号や確認した日付は書かず、docs/screens.md に書きます。
 - 引数の名前・`-Path`・`-WhatIf` は [設計](docs/design.md) の「決定事項」に揃えます。
