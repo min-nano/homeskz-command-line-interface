@@ -767,7 +767,7 @@ function Enter-HkzMenuScreen($Main, [int]$TimeoutSeconds) {
 }
 
 # The calculations of Invoke-HkzCalc and Export-HkzReport (Ver.5.16A, 100 %;
-# docs/tools.md): the screen and how to show it (a text button of the input
+# docs/screens.md): the screen and how to show it (a text button of the input
 # screens, else an image button of the menu screen: width, height, offset in its
 # panel), the buttons that tell the screen (Has: buttons whose text starts so,
 # HasNot: buttons that are not there), the radio button to choose on it (by the
@@ -1516,7 +1516,7 @@ function Read-HkzCheckItemList($Check, [int]$Errors, [int]$Cautions) {
         }
     } catch {
         Write-Warning "could not read the items of 入力不備チェック: $_"
-        if ($script:CellForeign) { $r.Errors = @(); $r.Cautions = @() }   # none returned (docs/tools.md)
+        if ($script:CellForeign) { $r.Errors = @(); $r.Cautions = @() }   # none returned (docs/screens.md)
     } finally {
         # Only if a cell was copied, and not over something copied by someone
         # else meanwhile: the clipboard holds the last cell's text, or nothing.
@@ -2002,7 +2002,7 @@ function Test-HkzTableVersion([int]$ProcessId) {
     }
 }
 
-# The text of the start screen when no license is found (docs/tools.md, #13).
+# The text of the start screen when no license is found (docs/screens.md, #13).
 $script:NoLicenseText = '選択可能なライセンスが見つかりませんでした'
 
 # Throws when the start screen $Welcome says that no license is found.
@@ -2108,13 +2108,13 @@ function Open-HkzProject {
         $p = [System.Diagnostics.Process]::Start((New-HkzStartInfo $Exe $Path))
         Write-Verbose "started HomesKZ2 (process $($p.Id))"
 
-        # The start screen: ［起動］ is an image button without text (docs/tools.md).
+        # The start screen: ［起動］ is an image button without text (docs/screens.md).
         # After HomesKZ2 ended abnormally, it first asks whether to restore the
         # data it kept (「…このデータを復元しますか？」): not answered here (#12).
         $welcome = Wait-HkzWindow -Title 'ようこそ' -ProcessId $p.Id -TimeoutSeconds $TimeoutSeconds -StopOn @('復元しますか') -LeaveLate
         # Without a license (USB key or network key), the start screen shows
         # 「選択可能なライセンスが見つかりませんでした。」 and does not go on
-        # (docs/tools.md, Ver.5.16A): thrown at once (#13; not seen since this
+        # (docs/screens.md, Ver.5.16A): thrown at once (#13; not seen since this
         # check), also while looking for ［起動］, which may differ then. A text
         # that comes after the press is found by the wait below (-StopOn).
         $deadline = [DateTime]::UtcNow.AddMilliseconds($script:FindWaitMs)
@@ -2148,7 +2148,7 @@ function Open-HkzProject {
 $script:IfcIntoCurrent = '現在のデータの選択中のプランに読み込む'
 
 # The heights of 「天端の基準を選択」, from the bottom, for each number of storeys
-# (Ver.5.16A; docs/tools.md), and the storeys of the IFC they take by default.
+# (Ver.5.16A; docs/screens.md), and the storeys of the IFC they take by default.
 $script:IfcHeights = @{
     1 = @('土台天端', '1階床', '1階小屋梁天端')
     2 = @('土台天端', '1階床', '2階床梁天端', '2階床', '2階小屋梁天端')
@@ -2423,7 +2423,14 @@ function Import-HkzIfc {
     $names = @(Get-HkzIfcStoreyName $Path)
     $count = if ($Storeys) { $Storeys } else { Resolve-HkzIfcStorey $names $Levels }
     $heights = $script:IfcHeights[$count]
-    if (-not $Levels) { $Levels = Get-HkzIfcDefaultLevel $count }
+    if (-not $Levels) {
+        $Levels = Get-HkzIfcDefaultLevel $count
+        # The default names are ASCII, so how the IFC encodes its names does not matter here.
+        $missing = @($heights | Where-Object { $names -cnotcontains $Levels[$_] } | ForEach-Object { "$_=$($Levels[$_])" })
+        if ($names.Count -gt 0 -and $missing.Count -gt 0) {
+            throw (New-Object System.ArgumentException "the storeys of the IFC are $($names -join ', '), without the default names $($missing -join ', '): give -Levels, such as @{ $(($heights | ForEach-Object { "'$_' = '...'" }) -join '; ') }.")
+        }
+    }
     foreach ($k in $heights) {
         if (-not $Levels.ContainsKey($k)) { throw (New-Object System.ArgumentException "Levels must give '$k' for $count storeys.") }
     }
@@ -3551,7 +3558,7 @@ same for every storey, the default) is supported.
 The load pattern of each part: @{ '<部位>' = '<荷重パターン>' }, such as
 @{ '屋根' = '屋根（瓦）'; '外壁' = '外壁（窯業系サイディング）'; '床' = '床（畳・フローリング）' }.
 The parts are the headings of the screen (white space and line feeds do not
-matter); the patterns are the items of their lists (docs/tools.md).
+matter); the patterns are the items of their lists (docs/screens.md).
 
 .PARAMETER ProcessId
 The HomesKZ2 to use, when more than one runs.
@@ -6817,7 +6824,7 @@ tried.
 
 許容応力度計算 also needs the pitch and the peak wind pressure coefficients of
 「屋根関連設定」: Set-HkzRoofSetting. A flat roof can be read from an IFC as well
-(docs/tools.md, Import-HkzIfc).
+(docs/screens.md, Import-HkzIfc).
 
 The points are grid numbers (Get-HkzGridLine) turned into places on the drawing
 as 910 mm modules, as in Add-HkzBeam.

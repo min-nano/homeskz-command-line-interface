@@ -19,7 +19,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\inspect-vm.ps1 -Menu
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\inspect-vm.ps1 -Title 印刷選択
 ```
 
-- 画面を進めるときは、モジュールの内部の関数（[docs/tools.md](tools.md)「手順を調べる」）か、画面を直接操作します。どの操作でどの画面・メッセージが出たかを順に記録します。
+- 画面を進めるときは、モジュールの内部の関数（[docs/screens.md](screens.md)「手順を調べる」）か、画面を直接操作します。どの操作でどの画面・メッセージが出たかを順に記録します。
 - 終わったら `Close-HkzProject -DiscardChanges` で閉じます。
 
 ## 調べること

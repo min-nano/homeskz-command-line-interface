@@ -3,9 +3,9 @@
 @{
     Severity     = @('Error', 'Warning')
     ExcludeRules = @(
-        # New-HkzError / New-HkzStartInfo build values, and the internal
-        # Set-HkzFieldText is one step of a command: none of them is run by a
-        # person who would want -WhatIf.
+        # Of the internal functions only: New-HkzError / New-HkzStartInfo build
+        # values, and Set-HkzFieldText is one step of a command. Every exported
+        # command that changes something has -WhatIf (HomesKZ.Tests.ps1 checks it).
         'PSUseShouldProcessForStateChangingFunctions',
         # The commands that are not implemented yet already take their parameters.
         'PSReviewUnusedParameter'

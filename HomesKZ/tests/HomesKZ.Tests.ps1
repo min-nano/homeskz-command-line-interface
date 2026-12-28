@@ -697,6 +697,14 @@ Describe 'Import-HkzIfc' {
         "$w" | Should -BeLike '*2B, 2F, 3B, 3F*'
     }
 
+    It 'names the storeys of the IFC when the default names are not there (#97)' {
+        $f = Join-Path $TestDrive 'names.ifc'
+        Set-Content -LiteralPath $f -Value @("#1=IFCBUILDINGSTOREY('a',$,'\X2\571F53F0\X0\',$,$,$,$,$,$,400.);", "#2=IFCBUILDINGSTOREY('b',$,'1FL',$,$,$,$,$,$,450.);")
+        { Import-HkzIfc -Path $f -WhatIf } | Should -Throw '*土台, 1FL*-Levels*' -ExceptionType ([System.ArgumentException])
+        # Given, they are not looked for: HomesKZ2 tells.
+        { Import-HkzIfc -Path $f -Levels @{ '土台天端' = '土台'; '1階床' = '1FL'; '1階小屋梁天端' = 'x' } -ProcessId 1 } | Should -Throw '*no main window*'
+    }
+
     It 'takes -IntoCurrentPlan (#3)' {
         $ifc = Join-Path $TestDrive 'a.ifc'
         Set-Content -LiteralPath $ifc -Value 'ISO-10303-21;'

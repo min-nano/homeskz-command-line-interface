@@ -24,8 +24,8 @@
 
 ### 2. 文書
 
-- 利用者向けの文書（README・docs/design.md・docs/tools.md・docs/roadmap.md・各コマンドのコメントのヘルプ）に、開発者だけが分かる言い回しが無いか（調査の番号・issue の番号だけの説明・作業の日付の羅列・社内の事情など）
-- 利用者向けの文書と、開発者向けの文書（docs/survey.md・docs/survey-results.md・docs/review.md・CLAUDE.md・CONTRIBUTING.md）が、読み手に区別できるか
+- 利用者向けの文書（README・docs/guide.md・docs/tools.md・docs/design.md・docs/roadmap.md・各コマンドのコメントのヘルプ）に、開発者だけが分かる言い回しが無いか（調査の番号・issue の番号だけの説明・作業の日付の羅列・社内の事情など）
+- 利用者向けの文書と、開発者向けの文書（docs/screens.md・docs/survey.md・docs/survey-results.md・docs/review.md・CLAUDE.md・CONTRIBUTING.md）が、読み手に区別できるか
 - 用語・表記の揺れ（同じものを別の名前で呼ぶ、画面の名前の括弧の使い方など）
 - 例の正しさ（引数の名前・既定値・結果のプロパティが実装と一致するか）
 - 各コマンドのコメントのヘルプ（`.SYNOPSIS`・`.DESCRIPTION`・`.PARAMETER`・`.EXAMPLE`・`.OUTPUTS`）が揃っているか。`Get-Help <コマンド> -Full` だけで使い方が分かるか
