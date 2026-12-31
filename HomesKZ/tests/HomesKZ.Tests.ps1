@@ -1465,6 +1465,22 @@ Describe 'Get-HkzIfcBeam' {
         @($b | ForEach-Object Top | Sort-Object -Unique) | Should -Be @(3200, 5950, 8700)
     }
 
+    It 'reads the foundation beams of scripts/New-HkzTestIfc.ps1 -Foundation as sections along the beam (#105)' {
+        $f = Join-Path $TestDrive 'foundation.ifc'
+        & (Join-Path $PSScriptRoot '..\..\scripts\New-HkzTestIfc.ps1') -Path $f -SpanX (@(910) * 6) -SpanY (@(910) * 6) -Foundation
+        # The footings are read as beams: IfcFooting has one attribute more (PredefinedType).
+        $text = [System.IO.File]::ReadAllText($f) -replace "IFCFOOTING\((.*),\.STRIP_FOOTING\.\)", 'IFCBEAM($1)'
+        [System.IO.File]::WriteAllText($f, $text)
+        $b = @(Get-HkzIfcBeam $f)
+        $b.Count | Should -Be 6
+        @($b | ForEach-Object Top | Sort-Object -Unique) | Should -Be 400
+        $mid = @($b | Where-Object { $_.Name -eq 'Foundation Mid' })[0]
+        @($mid.Width, $mid.Depth, $mid.Length) | Should -Be @(180, 650, 5460)
+        $slant = @($b | Where-Object { $_.Name -eq 'Foundation Slant' })[0]
+        @($slant.Width, $slant.Depth) | Should -Be @(150, 550)
+        [Math]::Abs($slant.Length - 910 * [Math]::Sqrt(2)) | Should -BeLessThan 0.1
+    }
+
     It 'rejects a file that is not IFC' {
         $f = Join-Path $TestDrive 'x.ifc'
         Set-Content -LiteralPath $f -Value 'x'
