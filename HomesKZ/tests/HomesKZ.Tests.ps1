@@ -12,7 +12,7 @@ BeforeAll {
 Describe 'module' {
     It 'exports the task commands only' {
         @(Get-Command -Module HomesKZ | ForEach-Object Name | Sort-Object) |
-            Should -Be @('Add-HkzAdditionalLoad', 'Add-HkzBeam', 'Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Add-HkzHorizontalBrace', 'Add-HkzParapet', 'Add-HkzRoof', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAtticStorage', 'Remove-HkzBeam', 'Remove-HkzBearingWall', 'Remove-HkzParapet', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBeamMinDepth', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Set-HkzSiteCondition', 'Switch-HkzBeamJoint', 'Undo-HkzEdit')
+            Should -Be @('Add-HkzAdditionalLoad', 'Add-HkzAnchorBolt', 'Add-HkzBeam', 'Add-HkzBoardWall', 'Add-HkzColumn', 'Add-HkzDimensionPoint', 'Add-HkzFoundationBeam', 'Add-HkzHorizontalBrace', 'Add-HkzParapet', 'Add-HkzRoof', 'Close-HkzProject', 'Export-HkzAllowableStressReport', 'Export-HkzBeamReport', 'Export-HkzIfc', 'Export-HkzPermitReport', 'Export-HkzReport', 'Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzFoundation', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Import-HkzIfc', 'Invoke-HkzAllowableStressCalc', 'Invoke-HkzAutoInput', 'Invoke-HkzBeamCalc', 'Invoke-HkzCalc', 'Merge-HkzFoundationSlab', 'Move-HkzOpening', 'Open-HkzProject', 'Remove-HkzAnchorBolt', 'Remove-HkzAtticStorage', 'Remove-HkzBeam', 'Remove-HkzBearingWall', 'Remove-HkzFoundationBeam', 'Remove-HkzParapet', 'Resize-HkzOpening', 'Save-HkzProject', 'Set-HkzBeamLevel', 'Set-HkzBeamMinDepth', 'Set-HkzBrace', 'Set-HkzClearHeight', 'Set-HkzColumnBuckling', 'Set-HkzDesignerInfo', 'Set-HkzExternalForce', 'Set-HkzFoundation', 'Set-HkzFoundationSpec', 'Set-HkzLoadSetting', 'Set-HkzRoofSetting', 'Set-HkzSiteCondition', 'Split-HkzFoundationSlab', 'Switch-HkzBeamJoint', 'Undo-HkzEdit')
     }
 
     It 'has a valid manifest' {
@@ -72,7 +72,7 @@ Describe 'relative paths (#100)' {
 Describe '-WhatIf and -Confirm (#59)' {
     It 'every command but Get- and Open- has -WhatIf' {
         $without = @(Get-Command -Module HomesKZ | Where-Object { -not $_.Parameters.ContainsKey('WhatIf') } | ForEach-Object Name | Sort-Object)
-        $without | Should -Be @('Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Open-HkzProject')
+        $without | Should -Be @('Get-HkzBeam', 'Get-HkzColumn', 'Get-HkzFoundation', 'Get-HkzGridLine', 'Get-HkzIfcBeam', 'Open-HkzProject')
     }
 
     It '<name> does not look for HomesKZ2 with -WhatIf' -ForEach @(
@@ -1368,6 +1368,88 @@ Describe 'roofs and parapets by hand (#67)' {
         try { & $name @params -ProcessId 1 } catch { $err = $_ }
         $err | Should -Not -BeNullOrEmpty
         "$err" | Should -Not -BeLike '*HomesKZ2 が起動していません*'
+    }
+}
+
+Describe 'Add-HkzFoundationBeam and Remove-HkzFoundationBeam (#105)' {
+    It '<name> rejects the points <x1>,<y1> - <x2>,<y2>' -ForEach @(
+        @{ name = 'Add-HkzFoundationBeam'; x1 = 10.25; y1 = 12; x2 = 12; y2 = 12 }
+        @{ name = 'Add-HkzFoundationBeam'; x1 = 10; y1 = 12; x2 = 10; y2 = 12 }
+        @{ name = 'Remove-HkzFoundationBeam'; x1 = 10; y1 = 12; x2 = 10; y2 = 12.25 }
+        @{ name = 'Remove-HkzFoundationBeam'; x1 = 10; y1 = 12; x2 = 10; y2 = 12 }
+    ) {
+        { & $name -GridX $x1 -GridY $y1 -ToGridX $x2 -ToGridY $y2 -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It '<_> takes a slanted beam and half grid points, then looks for HomesKZ2' -ForEach 'Add-HkzFoundationBeam', 'Remove-HkzFoundationBeam' {
+        { & $_ -GridX 10.5 -GridY 12 -ToGridX 12 -ToGridY 13 -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
+    }
+}
+
+Describe 'Get-HkzFoundation and Set-HkzFoundation (#105)' {
+    It 'needs a value to set' {
+        { Set-HkzFoundation -GridX 12.5 -GridY 12 -ProcessId 1 } | Should -Throw '*少なくとも 1 つ*' -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'rejects values of a beam and of a slab together' {
+        { Set-HkzFoundation -GridX 12.5 -GridY 12 -BeamWidth 180 -SlabAboveGround 50 -ProcessId 1 } | Should -Throw '*一緒に指定できません*' -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'rejects -UseCalculated with <name>' -ForEach @(
+        @{ name = 'TopRebar'; params = @{ TopRebar = '2-D13' } }
+        @{ name = 'SlabRebarLongPitch'; params = @{ SlabRebarLongPitch = 200 } }
+    ) {
+        { Set-HkzFoundation -GridX 12.5 -GridY 12 -UseCalculated @params -ProcessId 1 } | Should -Throw "*-$name*" -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'rejects the main bars <bars>' -ForEach @(
+        @{ bars = @('D13') }
+        @{ bars = @('0-D13') }
+        @{ bars = @('21-D13') }
+        @{ bars = @('2-D13', '2-D13', '2-D13') }
+    ) {
+        { Set-HkzFoundation -GridX 12.5 -GridY 12 -TopRebar $bars -ProcessId 1 } | Should -Throw -ErrorId 'ParameterArgumentValidationError*'
+    }
+
+    It 'takes values of one kind, then looks for HomesKZ2' {
+        { Set-HkzFoundation -GridX 12.5 -GridY 12 -BeamWidth 180 -TopRebar 3-D16, 2-D13 -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
+        { Set-HkzFoundation -GridX 12.7 -GridY 13.2 -SlabThickness 180 -SlabRebarShort D13 -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
+        { Get-HkzFoundation -GridX 12.7 -GridY 13.2 -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
+    }
+}
+
+Describe 'Merge-HkzFoundationSlab and Split-HkzFoundationSlab (#105)' {
+    It 'rejects one point for the two slabs' {
+        { Merge-HkzFoundationSlab -GridX 11.5 -GridY 13.5 -ToGridX 11.5 -ToGridY 13.5 -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'takes points off the grid, then looks for HomesKZ2' {
+        { Merge-HkzFoundationSlab -GridX 11.3 -GridY 13.5 -ToGridX 14.5 -ToGridY 13.5 -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
+        { Split-HkzFoundationSlab -GridX 11.3 -GridY 13.5 -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
+    }
+}
+
+Describe 'Add-HkzAnchorBolt and Remove-HkzAnchorBolt (#105)' {
+    It 'places a bolt <mm> mm to <to> of 12,10 at <at>' -ForEach @(
+        @{ to = '上'; mm = 455; at = @(12, 9.5) }
+        @{ to = '下'; mm = 910; at = @(12, 11) }
+        @{ to = '左'; mm = 455; at = @(11.5, 10) }
+        @{ to = '右'; mm = 0; at = @(12, 10) }
+    ) {
+        & $script:Module { param($d, $m) Get-HkzBoltPlace 12 10 $d $m } $to $mm | Should -Be $at
+    }
+
+    It 'rejects a point that is not whole or half' {
+        { Add-HkzAnchorBolt -GridX 12.25 -GridY 12 -Direction 右 -Distance 200 -Kind M12 -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'rejects a direction without a distance' {
+        { Remove-HkzAnchorBolt -GridX 12 -GridY 12 -Direction 右 -ProcessId 1 } | Should -Throw '*-Distance*' -ExceptionType ([System.ArgumentException])
+    }
+
+    It 'takes good arguments, then looks for HomesKZ2' {
+        { Add-HkzAnchorBolt -GridX 12.5 -GridY 12 -Direction 右 -Distance 200 -Kind M12 -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
+        { Remove-HkzAnchorBolt -GridX 12.22 -GridY 12 -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }
 }
 
