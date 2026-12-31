@@ -893,7 +893,8 @@ $script:ThreeStoreyNotice = '3階建て建物では'
 # The caution of a storey without stairs (part of its text; Enter-HkzCalcScreen).
 $script:StairNotice = '階に階段が入力されていません'
 # What HomesKZ2 says on leaving 構造区画設定 with 構造区画 missing (OK only, docs/survey-results.md
-# 58): they are for the automatic input only, which says so itself (Enter-HkzCalcScreen).
+# 58): they are for the automatic input only. The commands of 基礎伏図 one by one go on
+# (the key Notices of their screens, Enter-HkzCalcScreen); Invoke-HkzAutoInput stops.
 $script:SectionNotice = '構造区画の入力が完了していません。'
 
 # The visible buttons of window $W whose text starts with $Start.
@@ -994,7 +995,7 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                     try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
                     continue
                 }
-                if ((Test-HkzTextHas $msg[0].Text $script:SectionNotice) -and $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
+                if ($Calc.ContainsKey('Notices') -and @($Calc.Notices | Where-Object { Test-HkzTextHas $msg[0].Text $_ }).Count -gt 0 -and $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
                     Write-Verbose "$($msg[0].Text) -> OK"
                     try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
                     continue
@@ -1876,10 +1877,10 @@ function Read-HkzContextMenuAfterEdit($View, [int[]]$Point) {
 }
 
 # Waits $Ms for the messages that follow an edit of the drawing: those that
-# only tell what was reset ($script:EditNotices) are closed with OK (and the
-# wait starts again); any other is closed and thrown.
-function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500) {
-    $notices = @($script:EditNotices) + $script:StairNotice
+# only tell what was reset ($script:EditNotices, and $Also) are closed with OK (and
+# the wait starts again); any other is closed and thrown.
+function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500, [string[]]$Also = @()) {
+    $notices = @($script:EditNotices) + $script:StairNotice + $Also
     $deadline = [DateTime]::UtcNow.AddMilliseconds($Ms)
     $tries = @{}   # notice window -> OK pressed, over the turns
     # Presses OK on a notice; the wait starts again. A notice that stays after
@@ -8647,14 +8648,20 @@ function Remove-HkzBeam {
 # they are on: an input of 基礎伏図 is left only through another screen (neither Esc,
 # a right click nor the button again ends it), and the menu screen need not be shown
 # (docs/survey-results.md 57).
-$script:FoundationAway = @{ Name = '構造区画設定'; Button = '構造区画'; Image = @(110, 61, 567, 267); Has = @('全自動', '構造区画 '); HasNot = @() }
-$script:FoundationBack = @{ Name = '基礎伏図'; Button = '基礎'; Image = @(110, 0, 686, 199); Has = @('全自動', '基礎 仕様設定'); HasNot = @() }
+$script:FoundationAway = @{ Name = '構造区画設定'; Button = '構造区画'; Image = @(110, 61, 567, 267); Has = @('全自動', '構造区画 '); HasNot = @(); Notices = @($script:EditNotices) }
+$script:FoundationBack = @{ Name = '基礎伏図'; Button = '基礎'; Image = @(110, 0, 686, 199); Has = @('全自動', '基礎 仕様設定'); HasNot = @(); Notices = @($script:EditNotices) + $script:SectionNotice }
+# 基礎伏図 entered from any screen: through the menu screen, as 建築基準法 has a ［基礎］ too.
+$script:FoundationScreen = $script:FoundationBack.Clone()
+$script:FoundationScreen.Button = $null
 
-# Ends the input going on in 基礎伏図 and shows 基礎伏図 again. 「元に戻す」 stays.
+# Ends the input going on in 基礎伏図 and shows 基礎伏図 again. 「元に戻す」 stays. The notices
+# that come late, before and after, are closed. Never throws: the caller may be throwing.
 function Exit-HkzFoundationInput([int]$ProcId, [int]$TimeoutSeconds) {
+    try { Complete-HkzEdit $ProcId 500 } catch { Write-Warning $_.Exception.Message }
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcId) $TimeoutSeconds $script:FoundationAway
         $null = Enter-HkzCalcScreen $main $TimeoutSeconds $script:FoundationBack
+        Complete-HkzEdit $ProcId 1000 @($script:SectionNotice)
     } catch { Write-Warning "基礎伏図の入力を終えられませんでした。このまま図をクリックすると基礎が変わるため、画面で別の伏図を表示してください: $($_.Exception.Message)" }
 }
 
@@ -8674,7 +8681,7 @@ function Start-HkzFoundationInput([int]$ProcId, [scriptblock]$Button, [string]$S
 # both taken while the input is on (the foundation beams are red then) with the
 # pointer at the same place.
 function Invoke-HkzFoundationSpan([int]$ProcessId, [scriptblock]$Find, [string]$Status, [double[]]$Span, [int]$TimeoutSeconds) {
-    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens['基礎伏図']
+    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:FoundationScreen
     $procId = $main.ProcessId
     Assert-HkzModule $main
     if (@($Span | Where-Object { $_ -ne [Math]::Floor($_) }).Count -gt 0) { Assert-HkzHalfGrid $main }
@@ -8691,7 +8698,6 @@ function Invoke-HkzFoundationSpan([int]$ProcessId, [scriptblock]$Find, [string]$
         $changed = Compare-HkzPlanImage $before (Get-HkzPlanImage $view)
         Write-Verbose "pixels changed: $changed"
     } finally { Exit-HkzFoundationInput $procId $TimeoutSeconds }
-    Complete-HkzEdit $procId 500
     return $changed
 }
 
@@ -8882,7 +8888,7 @@ $script:FoundationEditOnly = @('TopRebar', 'BottomRebar', 'ShearRebarPitch', 'Sl
 # Point (for a second click). The input stays on: the caller ends it with
 # Exit-HkzFoundationInput. $Place.ProcId is set once it may be on.
 function Open-HkzFoundationAt([int]$ProcessId, [double]$X, [double]$Y, [int]$TimeoutSeconds, [hashtable]$Place) {
-    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens['基礎伏図']
+    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:FoundationScreen
     Assert-HkzModule $main
     foreach ($t in $script:FoundationWindows.Keys) { Assert-HkzNotOpen $main.ProcessId $t }
     $view = Show-HkzPlanPoint $main $X $Y $TimeoutSeconds
@@ -9296,7 +9302,7 @@ function Set-HkzFoundation {
 # An input of ［べた基礎合成］ or ［解除］ on its line ($Button): the message $Guide (OK), the
 # status $Status, a click on each of $Points (x1, y1, …). Returns the pixels that changed.
 function Invoke-HkzSlabInput([int]$ProcessId, [string]$Button, [string]$Status, [string]$Guide, [double[]]$Points, [int]$TimeoutSeconds) {
-    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens['基礎伏図']
+    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:FoundationScreen
     $procId = $main.ProcessId
     Assert-HkzModule $main
     if (@(Get-HkzChild $main.Hwnd | Where-Object { (Test-HkzButton $_) -and ($_.Text -replace '\s', '') -ceq 'べた基礎合成' }).Count -eq 0) { throw (New-Object System.ArgumentException '基礎伏図に［べた基礎合成］がありません。底盤の区画の合成と解除は、基礎形式がべた基礎の物件だけで使えます') }
@@ -9309,7 +9315,6 @@ function Invoke-HkzSlabInput([int]$ProcessId, [string]$Button, [string]$Status, 
         $changed = Send-HkzRoofClick $view $clicks
         Write-Verbose "pixels changed: $changed"
     } finally { Exit-HkzFoundationInput $procId $TimeoutSeconds }
-    Complete-HkzEdit $procId 500
     return $changed
 }
 
@@ -9456,14 +9461,15 @@ function Find-HkzBoltWindow([int]$ProcId, [switch]$Entry) {
 # Throws unless a quarter of a grid is 8 pixels or more ($PixelsPerGrid; 8.6 at 1/100): a
 # click so far from a beam does not take it (within 7 px for the beams of a 伏図).
 function Assert-HkzBoltScale([double]$PixelsPerGrid) {
-    if ($PixelsPerGrid / 4 -lt 8) { throw (New-Object System.ArgumentException '図の縮尺が小さく、基準の点を通る別の基礎梁と区別できません。HomesKZ2 の画面で、図の縮尺を 1/100 か、それより大きく（1/50 など）してください') }
+    if ($PixelsPerGrid / 4 -lt 8) { throw (New-Object System.ArgumentException '図の縮尺が小さく、近くの別の基礎梁やアンカーボルトと区別できません。HomesKZ2 の画面で、図の縮尺を 1/100 か、それより大きく（1/50 など）してください') }
 }
 
-# Shows 基礎伏図 with the grid $Points (x1, y1, …) and the bolt $Bolt (x, y) in view, opens the window of ［アンカーボルト］, runs
-# $Work with the window, and closes it, which ends the input. $Work clicks and returns
-# the pixels that changed.
+# Shows 基礎伏図 with the grid $Points (x1, y1, …) and the bolt $Bolt (x, y) in view, opens
+# the window of ［アンカーボルト］, runs $Work with the window and the drawing, which starts the input, clicks $Points and closes
+# the window, which ends the input. Returns Changed (the pixels that changed) and Here
+# (whether the drawing changed at the bolt: HomesKZ2 takes what is near the click).
 function Invoke-HkzBoltInput([int]$ProcessId, [double[]]$Points, [double[]]$Bolt, [int]$TimeoutSeconds, [scriptblock]$Work) {
-    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens['基礎伏図']
+    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:FoundationScreen
     $procId = $main.ProcessId
     Assert-HkzModule $main
     Assert-HkzNotOpen $procId 'アンカーボルト'
@@ -9471,19 +9477,30 @@ function Invoke-HkzBoltInput([int]$ProcessId, [double[]]$Points, [double[]]$Bolt
     # The bolt too: the change is looked for in the part of the drawing shown.
     $view = Show-HkzPlanPoint $main (($Points[$n - 2] + $Bolt[0]) / 2) (($Points[$n - 1] + $Bolt[1]) / 2) $TimeoutSeconds -Ends ($Points + $Bolt)
     $null = Get-HkzPlanSpanPoint $view $Bolt[0] $Bolt[1]
-    if ($n -gt 2) { Assert-HkzBoltScale $view.PixelsPerGrid }
+    Assert-HkzBoltScale $view.PixelsPerGrid
     $clicks = @(for ($i = 0; $i -lt $n; $i += 2) { , (Get-HkzPlanSpanPoint $view $Points[$i] $Points[$i + 1]) })
     try {
         $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) 'アンカーボルト' }).Hwnd
         $small = Find-HkzRetry { $w = @(Find-HkzBoltWindow $procId); if ($w.Count -ne 1) { throw (New-HkzScreenError "expected 1 window アンカーボルト, found $($w.Count)") }; $w[0] }
-        $changed = & $Work $small $view $clicks
-        Write-Verbose "pixels changed: $changed"
+        $null = & $Work $small $view
+        Assert-HkzSameView $procId $view
+        $p = $clicks[0]
+        $b = Get-HkzPlanSpanPoint $view $Bolt[0] $Bolt[1]
+        [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
+        $before = Get-HkzPlanImage $view
+        foreach ($q in $clicks) { Send-HkzPlanStep $view $q }
+        [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
+        $after = Get-HkzPlanImage $view
+        $changed = Compare-HkzPlanImage $before $after
+        $width = [HomesKZ.Native]::ClientWidth($view.Hwnd)
+        $here = [HomesKZ.Native]::ImageSum($after, $width, $b[0], $b[1], 2) -ne [HomesKZ.Native]::ImageSum($before, $width, $b[0], $b[1], 2)
+        Write-Verbose "pixels changed: $changed; at the bolt: $here"
     } finally {
         # Closing the small window closes the other and ends the input.
         foreach ($w in @(Find-HkzBoltWindow $procId)) { try { Close-HkzWindow $w } catch { Write-Warning "「アンカーボルト」を閉じられませんでした。このまま図をクリックすると基礎が変わるため、画面で閉じてください: $($_.Exception.Message)" } }
     }
     Complete-HkzEdit $procId 500
-    return $changed
+    return [pscustomobject]@{ Changed = $changed; Here = $here }
 }
 
 # Waits until the status bar has $Status.
@@ -9565,28 +9582,27 @@ function Add-HkzAnchorBolt {
     $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
     $lock = Enter-HkzLock
     try {
-        # The beam is clicked a quarter of a grid from the point: only the one to that side is there.
+        # The beam is clicked a quarter of a grid from the point, off those that cross there.
         $beam = Get-HkzBoltPlace $GridX $GridY $Direction ($script:GridMm / 4)
         $at = Get-HkzBoltPlace $GridX $GridY $Direction $Distance
         $side = $script:BoltDirections[$Direction][2]
         $half = @(@($GridX, $GridY) | Where-Object { $_ -ne [Math]::Floor($_) }).Count -gt 0
-        $changed = Invoke-HkzBoltInput $ProcessId @($beam[0], $beam[1], $GridX, $GridY) $at $TimeoutSeconds {
-            param($small, $view, $clicks)
+        $r = Invoke-HkzBoltInput $ProcessId @($beam[0], $beam[1], $GridX, $GridY) $at $TimeoutSeconds {
+            param($small, $view)
             if ($half) { Assert-HkzHalfGrid (Get-HkzMainWindow $view.ProcessId) }
             $null = Invoke-HkzButton $small 'ｱﾝｶｰﾎﾞﾙﾄ'
             $dialog = Find-HkzRetry { $w = @(Find-HkzBoltWindow $view.ProcessId -Entry); if ($w.Count -ne 1) { throw (New-HkzScreenError "expected 1 window アンカーボルト with M12, found $($w.Count)") }; $w[0] }
-            $r = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.StartsWith($Kind, [StringComparison]::Ordinal) })
-            if ($r.Count -ne 1) { throw (New-HkzScreenError "expected 1 radio button '$Kind…' in 'アンカーボルト', found $($r.Count)") }
-            Set-HkzRadio $dialog $r[0].Text
+            $radio = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.StartsWith($Kind, [StringComparison]::Ordinal) })
+            if ($radio.Count -ne 1) { throw (New-HkzScreenError "expected 1 radio button '$Kind…' in 'アンカーボルト', found $($radio.Count)") }
+            Set-HkzRadio $dialog $radio[0].Text
             Set-HkzRadio $dialog $side
             $e = @(Get-HkzChild $dialog.Hwnd | Where-Object { $_.Visible -and ($_.Class -ceq 'Edit' -or $_.Class -like '*.EDIT.*') })
             if ($e.Count -ne 1) { throw (New-HkzScreenError "expected 1 edit box (mm) in 'アンカーボルト', found $($e.Count)") }
             Set-HkzEditText $e[0].Hwnd ([string]$Distance) '距離 (mm)'
             Wait-HkzStatus $view.ProcessId 'アンカーボルト入力(数値)'
-            Assert-HkzSameView $view.ProcessId $view
-            Send-HkzRoofClick $view $clicks
         }
-        if ($changed -eq 0) { throw (New-Object System.ArgumentException "グリッド ($GridX, $GridY) から${Direction}へ $Distance mm の所にアンカーボルトを入れても、図が変わりませんでした。基準の点の${Direction}の側に、基礎梁が無いと思われます") }
+        if ($r.Changed -eq 0) { throw (New-Object System.ArgumentException "グリッド ($GridX, $GridY) から${Direction}へ $Distance mm の所にアンカーボルトを入れても、図が変わりませんでした。基準の点の${Direction}の側に、基礎梁が無いと思われます") }
+        if (-not $r.Here) { throw (New-HkzError "アンカーボルトが、グリッド ($GridX, $GridY) から${Direction}へ $Distance mm の所に入りませんでした。基準の点を通る斜めの基礎梁などの上に入ったと思われます。Undo-HkzEdit で元に戻せます") }
         [pscustomobject]@{ GridX = $GridX; GridY = $GridY; Direction = $Direction; Distance = $Distance; Kind = $Kind; BoltGridX = [Math]::Round($at[0], 3); BoltGridY = [Math]::Round($at[1], 3) }
     } finally { Exit-HkzLock $lock }
 }
@@ -9599,8 +9615,9 @@ function Add-HkzAnchorBolt {
 指定した位置のアンカーボルトを消します。自動配置で入ったものも消せます。図が変わったことを確かめ、その位置に
 無いと例外になります。Undo-HkzEdit で図を戻せます。
 
-図の縮尺が 1/100 のとき、指定した位置から約 290 mm までのアンカーボルトが対象になります。近くに 2 本以上あるときは、
-消したいものの位置を正確に指定し、結果を画面で確かめてください。
+図の縮尺が 1/100 のとき、HomesKZ2 は、指定した位置から約 290 mm までのアンカーボルトを消します。指定した位置には
+無く、近くの別のものが消えたときも例外になります。そのときは Undo-HkzEdit で戻してください。図の縮尺は
+1/100 か、それより大きく（1/50 など）しておきます。
 
 位置はグリッド番号（Get-HkzGridLine）で指定します。モジュールが 910 mm の物件だけに対応しています。
 
@@ -9653,14 +9670,13 @@ function Remove-HkzAnchorBolt {
     $lock = Enter-HkzLock
     try {
         $at = if ($Direction) { Get-HkzBoltPlace $GridX $GridY $Direction $Distance } else { @($GridX, $GridY) }
-        $changed = Invoke-HkzBoltInput $ProcessId $at $at $TimeoutSeconds {
-            param($small, $view, $clicks)
+        $r = Invoke-HkzBoltInput $ProcessId $at $at $TimeoutSeconds {
+            param($small, $view)
             $null = Invoke-HkzButton $small '削除'
             Wait-HkzStatus $view.ProcessId 'アンカーボルト削除'
-            Assert-HkzSameView $view.ProcessId $view
-            Send-HkzRoofClick $view $clicks
         }
-        if ($changed -eq 0) { throw (New-Object System.ArgumentException "グリッド ($([Math]::Round($at[0], 3)), $([Math]::Round($at[1], 3))) に、アンカーボルトがありません") }
+        if ($r.Changed -eq 0) { throw (New-Object System.ArgumentException "グリッド ($([Math]::Round($at[0], 3)), $([Math]::Round($at[1], 3))) に、アンカーボルトがありません") }
+        if (-not $r.Here) { throw (New-HkzError "グリッド ($([Math]::Round($at[0], 3)), $([Math]::Round($at[1], 3))) にはアンカーボルトが無く、近くの別のアンカーボルトが消えたと思われます。Undo-HkzEdit で元に戻せます") }
         [pscustomobject]@{ BoltGridX = [Math]::Round($at[0], 3); BoltGridY = [Math]::Round($at[1], 3) }
     } finally { Exit-HkzLock $lock }
 }
