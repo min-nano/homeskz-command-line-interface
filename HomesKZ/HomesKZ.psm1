@@ -892,6 +892,9 @@ $script:PermitScreen = @{ Name = '確認申請'; Button = '確認申請'; Image 
 $script:ThreeStoreyNotice = '3階建て建物では'
 # The caution of a storey without stairs (part of its text; Enter-HkzCalcScreen).
 $script:StairNotice = '階に階段が入力されていません'
+# What HomesKZ2 says on leaving 構造区画設定 with 構造区画 missing (OK only, docs/survey-results.md
+# 58): they are for the automatic input only, which says so itself (Enter-HkzCalcScreen).
+$script:SectionNotice = '構造区画の入力が完了していません。'
 
 # The visible buttons of window $W whose text starts with $Start.
 function Get-HkzButtonStarting($W, [string]$Start) {
@@ -987,6 +990,11 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                 # caution (OK only), told as a warning.
                 if ((Test-HkzTextHas $msg[0].Text $script:StairNotice) -and $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
                     Write-Warning ($msg[0].Text -replace '\s+', ' ')
+                    try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
+                    continue
+                }
+                if ((Test-HkzTextHas $msg[0].Text $script:SectionNotice) -and $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
+                    Write-Verbose "$($msg[0].Text) -> OK"
                     try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
                     continue
                 }
