@@ -148,7 +148,7 @@ Add-HkzAnchorBolt -GridX 10 -GridY 10 -Direction 右 -Distance 200 -Kind M12
 | `Invoke-HkzAutoInput 屋根` | 手で入れた屋根の全て |
 | `Invoke-HkzCalc -Calculation 耐震等級`（帳票も） | 許容応力度計算の結果 |
 | `Invoke-HkzBeamCalc` | 基礎と許容応力度計算の結果。`-ResetManualDepth` では手入力の梁せいも |
-| 基礎伏図のコマンド（`Get-HkzFoundation` も） | 梁せい計算の後などに、構造計算の結果（基礎伏図を開くときに HomesKZ2 がリセットし、警告が出る） |
+| 基礎伏図のコマンド（`Get-HkzFoundation` も） | 基礎伏図を開くときに HomesKZ2 が構造計算の結果をリセットすることがある（警告が出る） |
 | 図の編集・設定のコマンド | 梁せい計算・許容応力度計算の結果。`Undo-HkzEdit` で図を戻しても、結果は戻らない |
 | `Close-HkzProject -DiscardChanges` | 保存していない変更の全て |
 | `Save-HkzProject` | `-Path` が無いと、開いたファイルの前の内容（確認なしで上書き） |

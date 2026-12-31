@@ -9459,7 +9459,7 @@ function Find-HkzBoltWindow([int]$ProcId, [switch]$Entry) {
 }
 
 # Throws unless a quarter of a grid is 8 pixels or more ($PixelsPerGrid; 8.6 at 1/100): a
-# click so far from a beam does not take it (within 7 px for the beams of a 伏図).
+# click so far from a beam does not take it (it does within 7 px, docs/survey-results.md 58).
 function Assert-HkzBoltScale([double]$PixelsPerGrid) {
     if ($PixelsPerGrid / 4 -lt 8) { throw (New-Object System.ArgumentException '図の縮尺が小さく、近くの別の基礎梁やアンカーボルトと区別できません。HomesKZ2 の画面で、図の縮尺を 1/100 か、それより大きく（1/50 など）してください') }
 }
