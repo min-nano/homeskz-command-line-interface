@@ -50,6 +50,13 @@ function New-HkzScreenError([string]$Detail) {
 # The start information of HomesKZ2.exe opening one project file. The command
 # line must be exactly "<exe>" "<path>": a trailing space breaks HomesKZ2, and
 # Start-Process in Windows PowerShell 5.1 appends one.
+# Warns in the middle of an operation on the screen: -WarningAction Stop must not leave
+# it half done, so the text is written and the operation goes on.
+function Write-HkzNotice([string]$Text) {
+    $flat = ($Text -replace '\s+', ' ').Trim()
+    if ($WarningPreference -eq 'Stop') { Write-Warning $flat -WarningAction Continue } else { Write-Warning $flat }
+}
+
 function New-HkzStartInfo([string]$Exe, [string]$Path) {
     $si = New-Object System.Diagnostics.ProcessStartInfo
     $si.FileName = $Exe
@@ -983,7 +990,7 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                 if ($msg[0].Text.Contains('モードへ切り替わったため') -and $buttons -ccontains 'OK') {
                     # Told for 基礎伏図: Get-HkzFoundation, which changes nothing else, enters it.
                     try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
-                    if ($Calc.Name -ceq '基礎伏図') { Write-Warning ($msg[0].Text -replace '\s+', ' ') } else { Write-Verbose "$($msg[0].Text) -> OK" }
+                    if ($Calc.Name -ceq '基礎伏図') { Write-HkzNotice $msg[0].Text } else { Write-Verbose "$($msg[0].Text) -> OK" }
                     continue
                 }
                 if (Resolve-HkzFoundationQuestion $msg[0]) { continue }
@@ -998,7 +1005,7 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                 if ($Calc.ContainsKey('Notices') -and @($Calc.Notices | Where-Object { Test-HkzTextHas $msg[0].Text $_ }).Count -gt 0 -and $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
                     try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
                     # What was reset is told; the missing 構造区画 are not needed here.
-                    if (Test-HkzTextHas $msg[0].Text $script:SectionNotice) { Write-Verbose "$($msg[0].Text) -> OK" } else { Write-Warning ($msg[0].Text -replace '\s+', ' ') }
+                    if (Test-HkzTextHas $msg[0].Text $script:SectionNotice) { Write-Verbose "$($msg[0].Text) -> OK" } else { Write-HkzNotice $msg[0].Text }
                     continue
                 }
                 Close-HkzMessage $msg[0]
@@ -1141,7 +1148,7 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
                 $answered[$w.Hwnd] = [DateTime]::UtcNow
                 try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
                 # What the change reset is told, once.
-                if ($presses[$w.Hwnd] -eq 1 -and @($script:ResetNotices | Where-Object { $text.Contains($_) }).Count -gt 0) { Write-Warning ($text -replace '\s+', ' ') }
+                if ($presses[$w.Hwnd] -eq 1 -and @($script:ResetNotices | Where-Object { $text.Contains($_) }).Count -gt 0) { Write-HkzNotice $text }
                 continue
             }
             # A message: a window with a button Close-HkzMessage presses, under a message
@@ -1899,12 +1906,11 @@ function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500, [string[]]$Also = @()) 
         # The caution of a storey without stairs is about the data: told once.
         if ($tries[$w.Hwnd] -eq 1 -and (Test-HkzTextHas $Text $script:StairNotice)) { Write-Warning (Get-HkzWindowText $w) }
         # So is what the edit reset (the undo does not bring the results back).
-        # Written after OK: with -WarningAction Stop the notice must not stay open.
         $reset = if ($tries[$w.Hwnd] -eq 1 -and @($script:EditNotices | Where-Object { Test-HkzTextHas $Text $_ }).Count -gt 0) { Get-HkzWindowText $w } else { $null }
         Write-Verbose "$Text -> OK ($($w.Title))"
         try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
         Set-Variable -Name deadline -Scope 1 -Value ([DateTime]::UtcNow.AddMilliseconds($Ms))
-        if ($reset) { Write-Warning $reset }
+        if ($reset) { Write-HkzNotice $reset }
     }
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 300
@@ -6878,7 +6884,7 @@ function Start-HkzRoofInput($Roof, [string]$Text, [string]$Status, [int]$Width =
         if (@(@($Guide) + $script:EditNotices + $script:StairNotice | Where-Object { $_ -and (Test-HkzTextHas $said $_) }).Count -gt 0) {
             $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $msg[0].Hwnd; Title = $msg[0].Title }) 'OK'
             $closed += $msg[0].Hwnd   # it can be listed a moment while it closes
-            if (@($script:EditNotices | Where-Object { Test-HkzTextHas $said $_ }).Count -gt 0) { Write-Warning ($said -replace '\s+', ' ') }
+            if (@($script:EditNotices | Where-Object { Test-HkzTextHas $said $_ }).Count -gt 0) { Write-HkzNotice $said }
             continue
         }
         if (++$unread -lt 10) { continue }   # 2 s
@@ -8965,6 +8971,11 @@ function Invoke-HkzFoundationClick($View, [int[]]$Point, [int]$TimeoutSeconds) {
         if ($w.Count -gt 0) { return $w[0] }
         $m = @(Get-HkzMessage $View.ProcessId)
         if ($m.Count -eq 0) { $unread = 0 }
+        elseif (@($script:EditNotices | Where-Object { Test-HkzTextHas $m[0].Text $_ }).Count -gt 0) {
+            # What the setting before reset, come late: the window is waited for anew.
+            Complete-HkzEdit $View.ProcessId 500
+            $unread = 0; $last = $false; $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        }
         elseif (++$unread -ge 7) { Close-HkzMessage $m[0]; throw (New-HkzError "HomesKZ2 のメッセージ: $($m[0].Text)") }   # 2 s
         Start-Sleep -Milliseconds 300
     }
