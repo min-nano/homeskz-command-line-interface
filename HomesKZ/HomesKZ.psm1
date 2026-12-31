@@ -1138,6 +1138,8 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
                 if ($answered.ContainsKey($w.Hwnd) -and ([DateTime]::UtcNow - $answered[$w.Hwnd]).TotalSeconds -lt 2) { continue }
                 $presses[$w.Hwnd] = 1 + $(if ($presses.ContainsKey($w.Hwnd)) { $presses[$w.Hwnd] } else { 0 })
                 if ($presses[$w.Hwnd] -gt 3) { & $fail "HomesKZ2 のお知らせが閉じません。画面で閉じ、図や設定が途中まで変わっていないかを確かめてから、やり直してください: $text" }
+                # What the change reset is told, once.
+                if ($presses[$w.Hwnd] -eq 1 -and @($script:ResetNotices | Where-Object { $text.Contains($_) }).Count -gt 0) { Write-Warning ($text -replace '\s+', ' ') }
                 $answered[$w.Hwnd] = [DateTime]::UtcNow
                 try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
                 continue
@@ -6872,6 +6874,7 @@ function Start-HkzRoofInput($Roof, [string]$Text, [string]$Status, [int]$Width =
         $said = $msg[0].Text
         # The guide, or a notice of what a change made by the press itself reset.
         if (@(@($Guide) + $script:EditNotices + $script:StairNotice | Where-Object { $_ -and (Test-HkzTextHas $said $_) }).Count -gt 0) {
+            if (@($script:EditNotices | Where-Object { Test-HkzTextHas $said $_ }).Count -gt 0) { Write-Warning ($said -replace '\s+', ' ') }
             $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $msg[0].Hwnd; Title = $msg[0].Title }) 'OK'
             $closed += $msg[0].Hwnd   # it can be listed a moment while it closes
             continue
