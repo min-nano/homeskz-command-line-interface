@@ -980,7 +980,8 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                 # 「未計算」の状態になりました。」 (Ver.5.20, after 梁せい計算): a notice, OK.
                 $buttons = @(Get-HkzChild $msg[0].Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
                 if ($msg[0].Text.Contains('モードへ切り替わったため') -and $buttons -ccontains 'OK') {
-                    Write-Verbose "$($msg[0].Text) -> OK"
+                    # Told for 基礎伏図: Get-HkzFoundation, which changes nothing else, enters it.
+                    if ($Calc.Name -ceq '基礎伏図') { Write-Warning ($msg[0].Text -replace '\s+', ' ') } else { Write-Verbose "$($msg[0].Text) -> OK" }
                     try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
                     continue
                 }
@@ -8895,10 +8896,10 @@ function Open-HkzFoundationAt([int]$ProcessId, [double]$X, [double]$Y, [int]$Tim
     return [pscustomobject]@{ Dialog = $dialog; Kind = $script:FoundationWindows[$dialog.Title]; View = $view; Point = $point }
 }
 
-# Throws if the drawing moved since $View was read.
-function Assert-HkzSameView([int]$ProcId, $View) {
+# Throws $Message if the drawing moved since $View was read.
+function Assert-HkzSameView([int]$ProcId, $View, [string]$Message = '入力の前に図が動きました。何も変更していません。もう一度実行してください') {
     $now = Get-HkzPlanView (Get-HkzMainWindow $ProcId)
-    if ($now.Left -ne $View.Left -or $now.Top -ne $View.Top -or $now.Scale -ne $View.Scale) { throw (New-HkzError '入力の前に図が動きました。何も変更していません。もう一度実行してください') }
+    if ($now.Left -ne $View.Left -or $now.Top -ne $View.Top -or $now.Scale -ne $View.Scale) { throw (New-HkzError $Message) }
 }
 
 # Clicks $Point while ［個別設定］ is on and returns the window that opens, or nothing
@@ -9043,8 +9044,11 @@ function Set-HkzFoundationDialog($Dialog, [string]$Kind, $Values, [bool]$UseCalc
 基礎伏図の基礎梁または底盤の、寸法と配筋を読みます。
 
 .DESCRIPTION
-指定した位置の「個別設定」を開いて読み、［キャンセル］で閉じます。何も変更しません。基礎梁の線の上なら
+指定した位置の「個別設定」を開いて読み、［キャンセル］で閉じます。基礎は変更しません。基礎梁の線の上なら
 基礎梁を、離れた所ならべた基礎の底盤を読みます。どちらも無いと例外になります。
+
+梁せい計算の後などに基礎伏図を開くと、HomesKZ2 が構造計算の結果をリセットすることがあります。そのときは
+HomesKZ2 の知らせを警告に出します。
 
 位置はグリッド番号（Get-HkzGridLine）で指定します。モジュールが 910 mm の物件だけに対応しています。
 
@@ -9268,7 +9272,7 @@ function Set-HkzFoundation {
         Complete-HkzEdit $place.ProcId 500
 
         # Read back what HomesKZ2 kept: the input is still on.
-        Assert-HkzSameView $place.ProcId $f.View
+        Assert-HkzSameView $place.ProcId $f.View '設定の後に図が動いたため、値が残ったかを確かめられませんでした。値は変わっています。Get-HkzFoundation で確かめてください'
         $dialog = Invoke-HkzFoundationClick $f.View $f.Point
         if (-not $dialog) { throw (New-HkzError '設定の後に「個別設定」が開かず、値が残ったかを確かめられませんでした。Get-HkzFoundation で確かめてください') }
         try { $kept = Read-HkzFoundationDialog $dialog $script:FoundationWindows[$dialog.Title] } finally { Stop-HkzInputDialog $dialog }
