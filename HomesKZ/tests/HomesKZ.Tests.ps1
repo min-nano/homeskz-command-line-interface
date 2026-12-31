@@ -1448,6 +1448,11 @@ Describe 'Add-HkzAnchorBolt and Remove-HkzAnchorBolt (#105)' {
         { Add-HkzAnchorBolt -GridX 12.25 -GridY 12 -Direction 右 -Distance 200 -Kind M12 -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
     }
 
+    It 'refuses a drawing on which the beams cannot be told apart' {
+        { & $script:Module { Assert-HkzBoltScale 17.2 } } | Should -Throw '*縮尺*' -ExceptionType ([System.ArgumentException])
+        { & $script:Module { Assert-HkzBoltScale 34.4 } } | Should -Not -Throw
+    }
+
     It 'rejects a direction without a distance' {
         { Remove-HkzAnchorBolt -GridX 12 -GridY 12 -Direction 右 -ProcessId 1 } | Should -Throw '*-Distance*' -ExceptionType ([System.ArgumentException])
     }

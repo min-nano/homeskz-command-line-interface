@@ -9453,17 +9453,26 @@ function Find-HkzBoltWindow([int]$ProcId, [switch]$Entry) {
         })
 }
 
-# Shows 基礎伏図 with the grid $Points (x1, y1, …) in view, opens the window of ［アンカーボルト］, runs
+# Throws unless a quarter of a grid is 8 pixels or more ($PixelsPerGrid; 8.6 at 1/100): a
+# click so far from a beam does not take it (within 7 px for the beams of a 伏図).
+function Assert-HkzBoltScale([double]$PixelsPerGrid) {
+    if ($PixelsPerGrid / 4 -lt 8) { throw (New-Object System.ArgumentException '図の縮尺が小さく、基準の点を通る別の基礎梁と区別できません。HomesKZ2 の画面で、図の縮尺を 1/100 か、それより大きく（1/50 など）してください') }
+}
+
+# Shows 基礎伏図 with the grid $Points (x1, y1, …) and the bolt $Bolt (x, y) in view, opens the window of ［アンカーボルト］, runs
 # $Work with the window, and closes it, which ends the input. $Work clicks and returns
 # the pixels that changed.
-function Invoke-HkzBoltInput([int]$ProcessId, [double[]]$Points, [int]$TimeoutSeconds, [scriptblock]$Work) {
+function Invoke-HkzBoltInput([int]$ProcessId, [double[]]$Points, [double[]]$Bolt, [int]$TimeoutSeconds, [scriptblock]$Work) {
     $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:InputScreens['基礎伏図']
     $procId = $main.ProcessId
     Assert-HkzModule $main
     Assert-HkzNotOpen $procId 'アンカーボルト'
     $n = $Points.Count
-    $view = Show-HkzPlanPoint $main $Points[$n - 2] $Points[$n - 1] $TimeoutSeconds -Ends $Points
-    $clicks = @(for ($i = 0; $i -lt $n; $i += 2) { , (Get-HkzPlanPoint $view $Points[$i] $Points[$i + 1]) })
+    # The bolt too: the change is looked for in the part of the drawing shown.
+    $view = Show-HkzPlanPoint $main (($Points[$n - 2] + $Bolt[0]) / 2) (($Points[$n - 1] + $Bolt[1]) / 2) $TimeoutSeconds -Ends ($Points + $Bolt)
+    $null = Get-HkzPlanSpanPoint $view $Bolt[0] $Bolt[1]
+    if ($n -gt 2) { Assert-HkzBoltScale $view.PixelsPerGrid }
+    $clicks = @(for ($i = 0; $i -lt $n; $i += 2) { , (Get-HkzPlanSpanPoint $view $Points[$i] $Points[$i + 1]) })
     try {
         $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) 'アンカーボルト' }).Hwnd
         $small = Find-HkzRetry { $w = @(Find-HkzBoltWindow $procId); if ($w.Count -ne 1) { throw (New-HkzScreenError "expected 1 window アンカーボルト, found $($w.Count)") }; $w[0] }
@@ -9495,6 +9504,7 @@ Direction の側に基礎梁が無いと例外になります。既にあるア�
 Undo-HkzEdit で図を戻せます。
 
 縦と横の基礎梁だけに対応しています。斜めの基礎梁の上には、画面で入れてください。土台が無くても入ります。
+図の縮尺は 1/100 か、それより大きく（1/50 など）しておきます。
 
 位置はグリッド番号（Get-HkzGridLine）で指定します。モジュールが 910 mm の物件だけに対応しています。
 
@@ -9557,9 +9567,10 @@ function Add-HkzAnchorBolt {
     try {
         # The beam is clicked a quarter of a grid from the point: only the one to that side is there.
         $beam = Get-HkzBoltPlace $GridX $GridY $Direction ($script:GridMm / 4)
+        $at = Get-HkzBoltPlace $GridX $GridY $Direction $Distance
         $side = $script:BoltDirections[$Direction][2]
         $half = @(@($GridX, $GridY) | Where-Object { $_ -ne [Math]::Floor($_) }).Count -gt 0
-        $changed = Invoke-HkzBoltInput $ProcessId @($beam[0], $beam[1], $GridX, $GridY) $TimeoutSeconds {
+        $changed = Invoke-HkzBoltInput $ProcessId @($beam[0], $beam[1], $GridX, $GridY) $at $TimeoutSeconds {
             param($small, $view, $clicks)
             if ($half) { Assert-HkzHalfGrid (Get-HkzMainWindow $view.ProcessId) }
             $null = Invoke-HkzButton $small 'ｱﾝｶｰﾎﾞﾙﾄ'
@@ -9576,7 +9587,6 @@ function Add-HkzAnchorBolt {
             Send-HkzRoofClick $view $clicks
         }
         if ($changed -eq 0) { throw (New-Object System.ArgumentException "グリッド ($GridX, $GridY) から${Direction}へ $Distance mm の所にアンカーボルトを入れても、図が変わりませんでした。基準の点の${Direction}の側に、基礎梁が無いと思われます") }
-        $at = Get-HkzBoltPlace $GridX $GridY $Direction $Distance
         [pscustomobject]@{ GridX = $GridX; GridY = $GridY; Direction = $Direction; Distance = $Distance; Kind = $Kind; BoltGridX = [Math]::Round($at[0], 3); BoltGridY = [Math]::Round($at[1], 3) }
     } finally { Exit-HkzLock $lock }
 }
@@ -9643,7 +9653,7 @@ function Remove-HkzAnchorBolt {
     $lock = Enter-HkzLock
     try {
         $at = if ($Direction) { Get-HkzBoltPlace $GridX $GridY $Direction $Distance } else { @($GridX, $GridY) }
-        $changed = Invoke-HkzBoltInput $ProcessId $at $TimeoutSeconds {
+        $changed = Invoke-HkzBoltInput $ProcessId $at $at $TimeoutSeconds {
             param($small, $view, $clicks)
             $null = Invoke-HkzButton $small '削除'
             Wait-HkzStatus $view.ProcessId 'アンカーボルト削除'
