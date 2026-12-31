@@ -83,6 +83,33 @@ Save-HkzProject
 - **2 階建てと 3 階建ての違い**: 3 階建ての梁せいの帳票は、許容応力度計算が済んでいないと出せません。`Invoke-HkzBeamCalc` → `Invoke-HkzAllowableStressCalc` → `Export-HkzBeamReport` の順にします。3 階建てでは、許容応力度計算の後に `Invoke-HkzBeamCalc` をやり直すことはできません（図を編集して結果がリセットされれば、また計算できます）。
 - 梁を IFC から読まないときは、`Add-HkzBeam` で 1 本ずつ入れます。
 
+### 自動入力を使わないとき
+
+`Invoke-HkzAutoInput` の結果は、設計の意図と合わないことがあります。自分で決めたものを入れるときは、上の手順を次のように変えます。この順番で通して確認したものではありません。
+
+- **構造区画**: 製品の操作マニュアルでは、構造区画が要るのは伏図の自動入力を使うときだけです。このモジュールで、構造区画を入れずに許容応力度計算まで通した確認はまだしていません。
+- **梁**: IFC から読む（`Import-HkzIfc -Beams`）か、`Add-HkzBeam` で 1 本ずつ入れます。
+- **屋根**: `Add-HkzRoof` で入れます。陸屋根は IFC の `IfcSlab` からも読めます。
+- **基礎伏図**: `Set-HkzFoundationSpec` で全体の寸法と配筋を決め、次の例のように 1 つずつ入れます。合成すると寸法と配筋が初期値に戻るので、`Set-HkzFoundation` は合成の後にします。
+
+```powershell
+Set-HkzFoundationSpec -ShearRebarTie フックあり -BearingCapacity 50 -BeamWidth 150 -SlabThickness 150
+
+# 基礎梁: 外周と、中の 1 本
+Add-HkzFoundationBeam -GridX 10 -GridY 10 -ToGridX 16 -ToGridY 10
+Add-HkzFoundationBeam -GridX 16 -GridY 10 -ToGridX 16 -ToGridY 16
+Add-HkzFoundationBeam -GridX 16 -GridY 16 -ToGridX 10 -ToGridY 16
+Add-HkzFoundationBeam -GridX 10 -GridY 16 -ToGridX 10 -ToGridY 10
+Add-HkzFoundationBeam -GridX 13 -GridY 10 -ToGridX 13 -ToGridY 16
+
+# 違う寸法と配筋にする部位
+Set-HkzFoundation -GridX 13 -GridY 12.5 -BeamWidth 180 -TopRebar 3-D16 -BottomRebar 3-D16 -ShearRebarPitch 200
+Set-HkzFoundation -GridX 14.5 -GridY 12.5 -SlabRebarShort D13 -SlabRebarShortPitch 150 -SlabRebarLongPitch 200
+
+# アンカーボルト: 柱の位置からの向きと距離で
+Add-HkzAnchorBolt -GridX 10 -GridY 10 -Direction 右 -Distance 200 -Kind M12
+```
+
 ### 画面で行う必要があるもの
 
 まだコマンドが無いので、HomesKZ2 の画面で入力します。
@@ -90,6 +117,7 @@ Save-HkzProject
 - 許容応力度計算の計算書に要る［建物及び設計概要］。未設定だと、1 回目の `Export-HkzAllowableStressReport` が例外になります
 - 壁量計算・偏心率・柱の小径に要る、「建物概要」の「必要壁量・柱の小径算定」の条件。IFC から読んだだけのデータでは未設定で、`Invoke-HkzCalc` が「壁量計算や柱の小径判定のための条件が未設定です。…」の例外になります
 - 地盤種別・計算ルート・建物の用途
+- 独立基礎、人通口、床束、斜めの基礎梁の上のアンカーボルト
 - 固定荷重の単位荷重の数値、梁の樹種と幅、床の水平構面の仕様、吹抜け、1 か所で 7.0 倍を超える耐力壁の扱い
 
 ## IFC を直して読み直す
@@ -116,10 +144,11 @@ Save-HkzProject
 | `Import-HkzIfc` | 開いている物件の、保存していない変更（`-DiscardChanges` を付けたとき。付けなければ例外） |
 | `Import-HkzIfc -IntoCurrentPlan` | 選択中のプランの内容の全て。後から入れた面材の耐力壁・屋根・パラペットは消え、屋根勾配・横架材間内法寸法・構造区画・線荷重・勝ち負け・梁せいの自動算定値は、消えるか IFC の値に戻る。固定荷重、平均高さ・粗度区分、地域係数・風速・積雪、屋根葺き材、基礎の仕様・寸法、軒桁・胴差の梁せいの最低値は残る |
 | `Invoke-HkzAutoInput 構造区画` | 今の構造区画の全て |
-| `Invoke-HkzAutoInput 基礎伏図 -Replace` | 今の基礎伏図 |
+| `Invoke-HkzAutoInput 基礎伏図 -Replace` | 今の基礎伏図（手で入れたアンカーボルトも） |
 | `Invoke-HkzAutoInput 屋根` | 手で入れた屋根の全て |
 | `Invoke-HkzCalc -Calculation 耐震等級`（帳票も） | 許容応力度計算の結果 |
 | `Invoke-HkzBeamCalc` | 基礎と許容応力度計算の結果。`-ResetManualDepth` では手入力の梁せいも |
+| 基礎伏図のコマンド（`Get-HkzFoundation` も） | 基礎伏図を開くときに HomesKZ2 が構造計算の結果をリセットすることがある（警告が出る） |
 | 図の編集・設定のコマンド | 梁せい計算・許容応力度計算の結果。`Undo-HkzEdit` で図を戻しても、結果は戻らない |
 | `Close-HkzProject -DiscardChanges` | 保存していない変更の全て |
 | `Save-HkzProject` | `-Path` が無いと、開いたファイルの前の内容（確認なしで上書き） |

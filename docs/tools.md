@@ -42,6 +42,7 @@
 - `Import-HkzIfc` は、新しいデータを作って読み込みます（元の物件のファイルは変わりません）。`-IntoCurrentPlan` を付けると、開いている物件の選択中のプランの内容を **確認なしで置き換え** ます。[実行すると消えるもの](guide.md#実行すると消えるものリセットされるもの) を先に読んでください。
 - `Export-HkzIfc` は、梁せいなどが未計算だと例外にします。`-AllowUncalculated` を付ければ出力しますが、未計算の梁が IFC から抜けたり、梁せいが変わったりします。
 - 物件の伏図を開いた後、HomesKZ2 を閉じずに梁のある IFC を読むと、`Export-HkzIfc` が「IFCファイルの出力に失敗しました。」になります。やり直しても直らないので、HomesKZ2 を閉じて開き直し、伏図を開く前に IFC を読んでください。
+- IFC の基礎（`IfcFooting`）は、位置だけが基礎梁として入ります。幅・高さ・天端は無視され、全体の初期値になります。`Set-HkzFoundationSpec` か `Set-HkzFoundation` で設定してください。
 - Vectorworks で読み込むときの設定は、まだ確認していません。
 
 ### IFC に求められること
@@ -140,10 +141,11 @@ Import-HkzIfc C:\work\house.ifc -WhatIf
 | `Set-HkzBeamMinDepth` | `-MinDepth`: 部位と、梁せいの最低値（mm の数値か `'無し'`）。`@{ '軒桁' = 120; '胴差' = 120 }` | `MinDepth` |
 | `Invoke-HkzAutoInput` | `-Target`: `構造区画`・`基礎伏図`・`梁伏図`・`屋根`、`-Plan`: `梁伏図` の伏図 `2階床`（既定）・`3階床`・`3階小屋`（伏図ごとに 1 回。3 階建てでは 3 つとも、2 階建てでは 2階床 と 3階床（2 階の小屋）が要る）、`-Replace`（`基礎伏図` だけ。既にある伏図を消して入れ直す。IFC から読んだデータには伏図があることがあり、付けないと例外） | `Target`・`Title` |
 
-- 計算の済んだ物件で設定を変えると、梁せい計算や許容応力度計算の結果がリセットされます。
+- 計算の済んだ物件で設定を変えると、梁せい計算や許容応力度計算の結果がリセットされます。HomesKZ2 が知らせを出したときは、警告に出します。
 - `Set-HkzLoadSetting` の部位は、屋根・軒天・天井・外壁・床・間仕切壁・外部袖壁・バルコニー腰壁・バルコニー床 などの画面の見出しです。荷重パターンは画面の一覧の項目と同じ文字で指定します。無い名前を指定すると、例外に一覧が出ます。単位荷重を数値で入れることはできません。
 - `Set-HkzDesignerInfo -ShowInFooter` は物件ではなく HomesKZ2 の設定です。以後に開く全ての物件に効き、保存せずに閉じても残ります。
 - `Set-HkzRoofSetting` の `-VergeEnd`・`-VergeTop` は、屋根があるときだけ指定できます。屋根があると、これを入れるまでほかの項目も変えられません。
+- `Invoke-HkzAutoInput 基礎伏図` のアンカーボルトは、土台の上にだけ入ります。土台が無いと 0 本ですが、例外にはなりません。`Export-HkzIfc` の IFC で本数を確かめてください。
 - `Invoke-HkzAutoInput` は、今の構造区画・屋根などを消して入れ直します（[実行すると消えるもの](guide.md#実行すると消えるものリセットされるもの)）。梁の架け方は設計で決めるものなので、`梁伏図` の自動入力ではなく、`Add-HkzBeam` か `Import-HkzIfc -Beams` で入れることを勧めます。
 
 ## 図の位置の指定
@@ -225,6 +227,29 @@ Add-HkzBoardWall -Storey 1 -GridX (12 + 105 / 910) -GridY 14 -ToGridX (12 + 105 
 - `Remove-HkzBeam` は、横切って分かれた梁ではクリックした側だけ、継手のある通しの梁では全長を消します。
 - `Switch-HkzBeamJoint` は、1 回ごとに次の状態へ進みます。今の勝ち負けは読めないので、画面で確かめてください。
 - ［1階床］の梁（土台・大引）と母屋は扱えません。平屋の小屋梁は `2階床` で指定します。
+
+## 基礎伏図
+
+| コマンド | 引数 | 結果 |
+| --- | --- | --- |
+| `Add-HkzFoundationBeam` | `-GridX`・`-GridY`・`-ToGridX`・`-ToGridY`: 始点と終点（グリッド番号。整数か半分。斜めも可） | `GridX`・`GridY`・`ToGridX`・`ToGridY` |
+| `Remove-HkzFoundationBeam` | `-GridX`・`-GridY`・`-ToGridX`・`-ToGridY`: 消す部分の両端（同上） | `GridX`・`GridY`・`ToGridX`・`ToGridY` |
+| `Get-HkzFoundation` | `-GridX`・`-GridY`: 基礎梁の線の上の点か、底盤の区画の中の点 | `GridX`・`GridY`・`Kind`（`基礎梁`・`底盤`・`布基礎`）・`RebarSource`（配筋に使う値。`編集値`・`自動算定値`）と、`Set-HkzFoundation` の引数と同じ名前の値。`Calculated` で始まるものは自動算定値 |
+| `Set-HkzFoundation` | `-GridX`・`-GridY`（同上）。基礎梁と布基礎: `-BeamWidth`（幅 b）・`-AboveGroundHeight`（地上高さ Dg）・`-EmbedmentDepth`（根入れ深さ Df）・`-TopRebar`・`-BottomRebar`（主筋。`3-D16, 2-D13` のように 1 段目、2 段目）・`-ShearRebar`（径）・`-ShearRebarPitch`。底盤: `-SlabThickness`（厚さ d）・`-SlabAboveGround`（地上高さ dh）・`-SlabRebarShort`・`-SlabRebarLong`（径）・`-SlabRebarShortPitch`・`-SlabRebarLongPitch`。布基礎はほかに `-FootingWidth`（底盤幅 B）と `-SlabThickness`。寸法とピッチは mm。`-UseCalculated`: 配筋を自動算定値に戻す（どれか 1 つ以上を指定） | 設定の後に開き直して読んだ値（`Get-HkzFoundation` と同じ） |
+| `Merge-HkzFoundationSlab` | `-GridX`・`-GridY`・`-ToGridX`・`-ToGridY`: 隣り合う 2 つの底盤の区画の中の点 | `GridX`・`GridY`・`ToGridX`・`ToGridY` |
+| `Split-HkzFoundationSlab` | `-GridX`・`-GridY`: 合成した区画の中の点 | `GridX`・`GridY` |
+| `Add-HkzAnchorBolt` | `-GridX`・`-GridY`: 基準の点（基礎梁の線の上。整数か半分）、`-Direction`: 図の上での向き `上`・`下`・`左`・`右`、`-Distance`: 基準の点からの mm、`-Kind`: `M12`・`M16` | 引数の値と、`BoltGridX`・`BoltGridY`（入れた位置） |
+| `Remove-HkzAnchorBolt` | `-GridX`・`-GridY`: アンカーボルトの位置。`-Direction` と `-Distance` を付けると、`Add-HkzAnchorBolt` と同じ基準の点 | `BoltGridX`・`BoltGridY` |
+
+- どれも自動入力を使わず、1 つずつ入れます。構造区画も要りません。全体の寸法と配筋は、先に `Set-HkzFoundationSpec` で設定します。
+- べた基礎の底盤を 1 枚ずつ描く操作は、HomesKZ2 にありません。基礎梁で囲んだ所が底盤の区画になります。
+- `Set-HkzFoundation` で主筋かピッチを指定すると、その部位の配筋は全て編集値になります。指定していない配筋も自動算定値を使わなくなるので、警告に出る値を確かめてください。
+- `Set-HkzFoundation` で変えた部位は、後の `Set-HkzFoundationSpec` では変わりません。変えていない項目も、そのときの値のまま残ります。
+- 交差する基礎梁を追加するか底盤の区画を合成すると、基礎梁の個別の設定が初期値に戻ることがあります。配置と合成を終えてから `Set-HkzFoundation` を行ってください。
+- 底盤の区画を合成するか分けると、その区画の寸法と配筋は初期値に戻ります。底盤の境の基礎梁を消して入れ直したときも同じです。
+- 基礎梁を消すと、その上のアンカーボルトも消えます。
+- `Add-HkzAnchorBolt`・`Remove-HkzAnchorBolt` は、図の縮尺が 1/100 より小さい（1/200 など）と例外になります。`Remove-HkzAnchorBolt` は、指定した位置から約 100 mm 以内にある別のものが消えても見分けられません。
+- 斜めの基礎梁の上のアンカーボルト、独立基礎、人通口、床束は扱えません。
 
 ## 占有
 

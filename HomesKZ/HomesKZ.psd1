@@ -11,7 +11,7 @@
                           'Set-HkzLoadSetting', 'Set-HkzExternalForce', 'Set-HkzRoofSetting', 'Set-HkzFoundationSpec', 'Invoke-HkzAutoInput', 'Set-HkzBeamMinDepth',
                           'Invoke-HkzBeamCalc', 'Export-HkzBeamReport', 'Invoke-HkzAllowableStressCalc', 'Export-HkzAllowableStressReport',
                           'Get-HkzGridLine', 'Remove-HkzBearingWall', 'Set-HkzBrace', 'Undo-HkzEdit',
-                          'Get-HkzBeam', 'Add-HkzBeam', 'Remove-HkzBeam', 'Set-HkzBeamLevel', 'Switch-HkzBeamJoint', 'Get-HkzIfcBeam', 'Get-HkzColumn', 'Set-HkzColumnBuckling', 'Add-HkzColumn', 'Remove-HkzAtticStorage', 'Add-HkzBoardWall', 'Move-HkzOpening', 'Resize-HkzOpening', 'Add-HkzDimensionPoint',
+                          'Get-HkzBeam', 'Add-HkzBeam', 'Remove-HkzBeam', 'Add-HkzFoundationBeam', 'Remove-HkzFoundationBeam', 'Get-HkzFoundation', 'Set-HkzFoundation', 'Merge-HkzFoundationSlab', 'Split-HkzFoundationSlab', 'Add-HkzAnchorBolt', 'Remove-HkzAnchorBolt', 'Set-HkzBeamLevel', 'Switch-HkzBeamJoint', 'Get-HkzIfcBeam', 'Get-HkzColumn', 'Set-HkzColumnBuckling', 'Add-HkzColumn', 'Remove-HkzAtticStorage', 'Add-HkzBoardWall', 'Move-HkzOpening', 'Resize-HkzOpening', 'Add-HkzDimensionPoint',
                           'Set-HkzSiteCondition', 'Add-HkzHorizontalBrace', 'Add-HkzAdditionalLoad', 'Add-HkzRoof', 'Add-HkzParapet', 'Remove-HkzParapet')
     CmdletsToExport   = @()
     VariablesToExport = @()

@@ -28,6 +28,12 @@ the storey that contains it, #83).
 
 -FlatRoof adds a roof slab of pitch 0 named 屋根, which HomesKZ2 reads as a roof (#84).
 
+-Foundation adds foundation beams (IfcFooting, top at 400, each with a name of its
+own; #105): along the four sides (150 x 550), one across the building on a middle
+grid line of X (180 x 650), and, with 2 or more spans in X and Y, a slanted one
+(150 x 550) between the second grid lines of X and Y. Their shape is a section
+extruded along the beam, unlike the footing of -Extra (a plan extruded upwards).
+
 Runs in Windows PowerShell 5.1 or PowerShell 7. The output is ASCII.
 
 .EXAMPLE
@@ -42,7 +48,8 @@ param(
     [int[]]$SpanX = @(9100),
     [int[]]$SpanY = @(7280),
     [switch]$Extra,
-    [switch]$FlatRoof
+    [switch]$FlatRoof,
+    [switch]$Foundation
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
@@ -217,6 +224,23 @@ if ($FlatRoof) {
     $h = $floors[-1].Top - $levels['RF']
     # 屋根 in the encoding of STEP (the output is ASCII).
     Add-Element 'RF' 'IFCSLAB' '\X2\5C4B6839\X0\' (New-Placement $storeyPl['RF'] 0 ($depth / 2) $h) (New-BoxShape $width $depth 50) '$,.ROOF.'
+}
+
+if ($Foundation) {
+    $pl = $storeyPl['FD']
+    # Width x depth; the top is that of the storey FD (400).
+    $foot = { param([string]$Label, [double]$X, [double]$Y, [string]$Dir, [double]$Length, [double]$W, [double]$D) Add-Element 'FD' 'IFCFOOTING' "Foundation $Label" (New-Placement $pl $X $Y (-$D) $Dir) (New-BeamShape $Length $W $D) '$,.STRIP_FOOTING.' }
+    & $foot 'S' 0 0 'E' $width 150 550
+    & $foot 'E' $width 0 'N' $depth 150 550
+    & $foot 'N' $width $depth 'W' $width 150 550
+    & $foot 'W' 0 $depth 'S' $depth 150 550
+    if ($xs.Count -ge 3) { & $foot 'Mid' $xs[[Math]::Floor($xs.Count / 2)] 0 'N' $depth 180 650 }
+    if ($xs.Count -ge 3 -and $ys.Count -ge 3) {
+        $len = [Math]::Sqrt($xs[1] * $xs[1] + $ys[1] * $ys[1])
+        # Unit vector: 4 decimals (Format-Number) would turn a long beam by up to 0.1 mm per m.
+        $dirs['Slant'] = Add-Entity ('IFCDIRECTION(({0},{1},0.))' -f (-$xs[1] / $len).ToString('0.0########', $inv), ($ys[1] / $len).ToString('0.0########', $inv))
+        & $foot 'Slant' $xs[1] 0 'Slant' $len 150 550
+    }
 }
 
 # The grid, in the first storey: one axis on each line of the spans.

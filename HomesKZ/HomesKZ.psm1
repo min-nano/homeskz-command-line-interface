@@ -47,6 +47,13 @@ function New-HkzScreenError([string]$Detail) {
     return (New-HkzError "HomesKZ2 の画面を操作できませんでした。画面で、開いている設定の窓やメッセージを閉じ、図や設定が途中まで変わっていないかを確かめてから、やり直してください（docs/tools.md「困ったとき」。詳細: $Detail）")
 }
 
+# Warns in the middle of an operation on the screen: -WarningAction Stop must not leave
+# it half done, so the text is written and the operation goes on.
+function Write-HkzNotice([string]$Text) {
+    $flat = ($Text -replace '\s+', ' ').Trim()
+    if ($WarningPreference -eq 'Stop') { Write-Warning $flat -WarningAction Continue } else { Write-Warning $flat }
+}
+
 # The start information of HomesKZ2.exe opening one project file. The command
 # line must be exactly "<exe>" "<path>": a trailing space breaks HomesKZ2, and
 # Start-Process in Windows PowerShell 5.1 appends one.
@@ -281,8 +288,8 @@ function Invoke-HkzPress([IntPtr]$Hwnd) {
 
 # Runs $Find until it returns without an error, for up to $script:FindWaitMs: a
 # window can be shown before its buttons and panels are made. Throws its last error.
-function Find-HkzRetry([scriptblock]$Find) {
-    $deadline = [DateTime]::UtcNow.AddMilliseconds($script:FindWaitMs)
+function Find-HkzRetry([scriptblock]$Find, [int]$FindMs = $script:FindWaitMs) {
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($FindMs)
     while ($true) {
         try { return (& $Find) }
         catch { if ([DateTime]::UtcNow -gt $deadline) { throw } }
@@ -892,6 +899,10 @@ $script:PermitScreen = @{ Name = '確認申請'; Button = '確認申請'; Image 
 $script:ThreeStoreyNotice = '3階建て建物では'
 # The caution of a storey without stairs (part of its text; Enter-HkzCalcScreen).
 $script:StairNotice = '階に階段が入力されていません'
+# What HomesKZ2 says on leaving 構造区画設定 with 構造区画 missing (OK only, docs/survey-results.md
+# 58): they are for the automatic input only. The commands of 基礎伏図 one by one go on
+# (the key Notices of their screens, Enter-HkzCalcScreen); Invoke-HkzAutoInput stops.
+$script:SectionNotice = '構造区画の入力が完了していません。'
 
 # The visible buttons of window $W whose text starts with $Start.
 function Get-HkzButtonStarting($W, [string]$Start) {
@@ -977,8 +988,9 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                 # 「未計算」の状態になりました。」 (Ver.5.20, after 梁せい計算): a notice, OK.
                 $buttons = @(Get-HkzChild $msg[0].Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Enabled } | ForEach-Object Text)
                 if ($msg[0].Text.Contains('モードへ切り替わったため') -and $buttons -ccontains 'OK') {
-                    Write-Verbose "$($msg[0].Text) -> OK"
+                    # Told for 基礎伏図: Get-HkzFoundation, which changes nothing else, enters it.
                     try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
+                    if ($Calc.Name -ceq '基礎伏図') { Write-HkzNotice $msg[0].Text } else { Write-Verbose "$($msg[0].Text) -> OK" }
                     continue
                 }
                 if (Resolve-HkzFoundationQuestion $msg[0]) { continue }
@@ -988,6 +1000,12 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                 if ((Test-HkzTextHas $msg[0].Text $script:StairNotice) -and $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
                     Write-Warning ($msg[0].Text -replace '\s+', ' ')
                     try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
+                    continue
+                }
+                if ($Calc.ContainsKey('Notices') -and @($Calc.Notices | Where-Object { Test-HkzTextHas $msg[0].Text $_ }).Count -gt 0 -and $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
+                    try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
+                    # What was reset is told; the missing 構造区画 are not needed here.
+                    if (Test-HkzTextHas $msg[0].Text $script:SectionNotice) { Write-Verbose "$($msg[0].Text) -> OK" } else { Write-HkzNotice $msg[0].Text }
                     continue
                 }
                 Close-HkzMessage $msg[0]
@@ -1129,6 +1147,8 @@ function Close-HkzInputDialog($Dialog, [string[]]$Notes, [int]$TimeoutSeconds, [
                 if ($presses[$w.Hwnd] -gt 3) { & $fail "HomesKZ2 のお知らせが閉じません。画面で閉じ、図や設定が途中まで変わっていないかを確かめてから、やり直してください: $text" }
                 $answered[$w.Hwnd] = [DateTime]::UtcNow
                 try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
+                # What the change reset is told, once.
+                if ($presses[$w.Hwnd] -eq 1 -and @($script:ResetNotices | Where-Object { $text.Contains($_) }).Count -gt 0) { Write-HkzNotice $text }
                 continue
             }
             # A message: a window with a button Close-HkzMessage presses, under a message
@@ -1867,10 +1887,10 @@ function Read-HkzContextMenuAfterEdit($View, [int[]]$Point) {
 }
 
 # Waits $Ms for the messages that follow an edit of the drawing: those that
-# only tell what was reset ($script:EditNotices) are closed with OK (and the
-# wait starts again); any other is closed and thrown.
-function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500) {
-    $notices = @($script:EditNotices) + $script:StairNotice
+# only tell what was reset ($script:EditNotices, and $Also) are closed with OK (and
+# the wait starts again); any other is closed and thrown.
+function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500, [string[]]$Also = @()) {
+    $notices = @($script:EditNotices) + $script:StairNotice + $Also
     $deadline = [DateTime]::UtcNow.AddMilliseconds($Ms)
     $tries = @{}   # notice window -> OK pressed, over the turns
     # Presses OK on a notice; the wait starts again. A notice that stays after
@@ -1885,9 +1905,12 @@ function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500) {
         $pressed[$w.Hwnd] = [DateTime]::UtcNow
         # The caution of a storey without stairs is about the data: told once.
         if ($tries[$w.Hwnd] -eq 1 -and (Test-HkzTextHas $Text $script:StairNotice)) { Write-Warning (Get-HkzWindowText $w) }
+        # So is what the edit reset (the undo does not bring the results back).
+        $reset = if ($tries[$w.Hwnd] -eq 1 -and @($script:EditNotices | Where-Object { Test-HkzTextHas $Text $_ }).Count -gt 0) { Get-HkzWindowText $w } else { $null }
         Write-Verbose "$Text -> OK ($($w.Title))"
         try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
         Set-Variable -Name deadline -Scope 1 -Value ([DateTime]::UtcNow.AddMilliseconds($Ms))
+        if ($reset) { Write-HkzNotice $reset }
     }
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 300
@@ -4147,6 +4170,8 @@ function Get-HkzSlabPitchBox($Dialog) {
 
 構造区画: 今の構造区画を全て消して作り直します。
 基礎伏図: 構造区画の後に行います。既に基礎伏図があると例外になり、-Replace を付けると消して作り直します。
+アンカーボルトは土台の上にだけ入り、土台が無いと 0 本のまま終わります。-Replace は、手で入れた
+アンカーボルトも消します。1 つずつ入れるには、Add-HkzFoundationBeam などを使います。
 梁伏図: -Plan の伏図の梁・桁を入れます。構造区画の後に、伏図ごとに 1 回行います。梁の架け方は設計で
 決めるものなので、Add-HkzBeam か Import-HkzIfc -Beams で入れることを勧めます。
 屋根: 手で入れた屋根を全て消して作り直します。新しいデータの条件は、寄棟・4 寸・軒の出 600 mm です。
@@ -6859,6 +6884,7 @@ function Start-HkzRoofInput($Roof, [string]$Text, [string]$Status, [int]$Width =
         if (@(@($Guide) + $script:EditNotices + $script:StairNotice | Where-Object { $_ -and (Test-HkzTextHas $said $_) }).Count -gt 0) {
             $null = Invoke-HkzButton ([pscustomobject]@{ Hwnd = $msg[0].Hwnd; Title = $msg[0].Title }) 'OK'
             $closed += $msg[0].Hwnd   # it can be listed a moment while it closes
+            if (@($script:EditNotices | Where-Object { Test-HkzTextHas $said $_ }).Count -gt 0) { Write-HkzNotice $said }
             continue
         }
         if (++$unread -lt 10) { continue }   # 2 s
@@ -7222,11 +7248,11 @@ $script:WallTable = @{ Width = 216; Height = 273; Head = 25; Row = 15; Shown = 1
 # One click of an input of several points on the drawing $View: waits until
 # HomesKZ2 answers, then closes the reset notices and throws on any other
 # message (Complete-HkzEdit), so that the next click is not lost.
-function Send-HkzPlanStep($View, [int[]]$Point) {
+function Send-HkzPlanStep($View, [int[]]$Point, [int]$WaitSeconds = 5) {
     # What came late from the click before: a notice is answered, another
     # message closed and thrown (the click would be refused, the message left open).
     Complete-HkzEdit $View.ProcessId 300
-    Send-HkzPlanClick $View $Point
+    Send-HkzPlanClick $View $Point $WaitSeconds
     if (-not [HomesKZ.Native]::Idle($View.Hwnd, 10000)) { throw (New-HkzError 'クリックの後、HomesKZ2 が応答しません。終わるのを待って、図を確かめてください') }
     Complete-HkzEdit $View.ProcessId
 }
@@ -7889,7 +7915,7 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
 # sent while one is open is lost). $script:PlanClicked tells a caller that
 # catches its error whether the click was sent.
 $script:PlanClicked = $false
-function Send-HkzPlanClick($View, [int[]]$Point) {
+function Send-HkzPlanClick($View, [int[]]$Point, [int]$WaitSeconds = 5) {
     $script:PlanClicked = $false
     if (-not [HomesKZ.Native]::Idle($View.Hwnd, 5000)) { throw (New-HkzError '図が応答しません（HomesKZ2 が処理中です）。終わるのを待ち、図や設定が途中まで変わっていないかを確かめてから、やり直してください') }
     $m = @(Get-HkzMessage $View.ProcessId)
@@ -7897,7 +7923,7 @@ function Send-HkzPlanClick($View, [int[]]$Point) {
     if ($m.Count -gt 0) { throw (New-HkzError "$($script:MessageOverDrawing): $($m[0].Text)") }
     $script:PlanClicked = $true
     [HomesKZ.Native]::PostClick($View.Hwnd, $Point[0], $Point[1])
-    if (-not [HomesKZ.Native]::Idle($View.Hwnd, 5000)) { throw (New-HkzError 'クリックの後、図が応答しません（HomesKZ2 が処理中です）。終わるのを待って、図を確かめてください') }
+    if (-not [HomesKZ.Native]::Idle($View.Hwnd, $WaitSeconds * 1000)) { throw (New-HkzError 'クリックの後、図が応答しません（HomesKZ2 が処理中です）。終わるのを待って、図を確かめてください') }
 }
 
 # The value of the heading $Head of $Window (「樹種名」 and the like of
@@ -8630,6 +8656,1104 @@ function Remove-HkzBeam {
     } finally { Exit-HkzLock $lock }
 }
 
+# ---------------------------------------------------------------- 基礎伏図 (#105)
+
+# The same screens as $script:InputScreens, reached with the text buttons of the tab
+# they are on: an input of 基礎伏図 is left only through another screen (neither Esc,
+# a right click nor the button again ends it), and the menu screen need not be shown
+# (docs/survey-results.md 57).
+$script:FoundationAway = @{ Name = '構造区画設定'; Button = '構造区画'; Image = @(110, 61, 567, 267); Has = @('全自動', '構造区画 '); HasNot = @(); Notices = @($script:EditNotices) }
+$script:FoundationBack = @{ Name = '基礎伏図'; Button = '基礎'; Image = @(110, 0, 686, 199); Has = @('全自動', '基礎 仕様設定'); HasNot = @(); Notices = @($script:EditNotices) + $script:SectionNotice }
+# 基礎伏図 entered from any screen: through the menu screen, as 建築基準法 has a ［基礎］ too.
+$script:FoundationScreen = $script:FoundationBack.Clone()
+$script:FoundationScreen.Button = $null
+
+# Ends the input going on in 基礎伏図 and shows 基礎伏図 again. 「元に戻す」 stays. The notices
+# that come late, before and after, are closed. Only warns when it fails: the caller may be throwing.
+function Exit-HkzFoundationInput([int]$ProcId, [int]$TimeoutSeconds) {
+    # A warning must not stop the cleaning up half way.
+    if ($WarningPreference -eq 'Stop') { $WarningPreference = 'Continue' }
+    # A window of ［個別設定］ that opened after the wait would keep the input on.
+    foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcId | Where-Object { $script:FoundationWindows.Contains($_.Title) -and [HomesKZ.Native]::IsWindowVisible($_.Hwnd) })) {
+        Write-Warning "遅れて開いた「$($w.Title)」を、変更せずに閉じます"
+        Stop-HkzInputDialog $w
+    }
+    try { Complete-HkzEdit $ProcId 500 } catch { Write-Warning $_.Exception.Message }
+    try {
+        $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcId) $TimeoutSeconds $script:FoundationAway
+        $null = Enter-HkzCalcScreen $main $TimeoutSeconds $script:FoundationBack
+        Complete-HkzEdit $ProcId 1000 @($script:SectionNotice)
+    } catch { Write-Warning "基礎伏図の入力を終えられませんでした。このまま図をクリックすると基礎が変わるため、画面で別の伏図を表示してください: $($_.Exception.Message)" }
+}
+
+# Shows 基礎伏図 with no input going on and returns the main window. One left on (by the
+# user, with a point picked perhaps) would take the first click as its second: it is ended.
+# A window of its settings open is the user's: refused first.
+function Enter-HkzFoundationScreen([int]$ProcessId, [int]$TimeoutSeconds) {
+    $main = Get-HkzMainWindow $ProcessId
+    foreach ($t in @($script:FoundationWindows.Keys) + 'アンカーボルト') { Assert-HkzNotOpen $main.ProcessId $t }
+    $main = Enter-HkzCalcScreen $main $TimeoutSeconds $script:FoundationScreen
+    if (-not (Test-HkzFoundationInput $main.ProcessId)) { return $main }
+    Write-Verbose 'an input of 基礎伏図 was on: ended'
+    Exit-HkzFoundationInput $main.ProcessId $TimeoutSeconds
+    if (Test-HkzFoundationInput $main.ProcessId) { throw (New-HkzError '基礎伏図で前の入力が続いていて、終えられませんでした。何も変更していません。画面で別の伏図を表示してから、もう一度実行してください') }
+    return (Enter-HkzCalcScreen (Get-HkzMainWindow $main.ProcessId) $TimeoutSeconds $script:FoundationScreen)
+}
+
+# Whether an input that waits for a click is on, from the status bar; throws if it cannot be read.
+function Test-HkzFoundationInput([int]$ProcId) {
+    $s = Find-HkzRetry {
+        $t = @([HomesKZ.Native]::StatusTexts((Get-HkzMainWindow $ProcId).Hwnd, 3000)) -join ' '
+        if (-not $t.Trim()) { throw (New-HkzScreenError 'cannot read the status bar of 基礎伏図') }
+        $t
+    }
+    return ($s -match '点入力|点指示|BOXで囲んだ')
+}
+
+# Shows 基礎伏図 and starts the input of the button $Button (a script block given the
+# main window; not named $Find, the parameter of Find-HkzRetry, which would hide it),
+# told by $Status in the status bar.
+function Start-HkzFoundationInput([int]$ProcId, [scriptblock]$Button, [string]$Status) {
+    $null = Invoke-HkzPress (Find-HkzRetry { & $Button (Get-HkzMainWindow $ProcId) }).Hwnd
+    $null = Find-HkzRetry {
+        $s = @([HomesKZ.Native]::StatusTexts((Get-HkzMainWindow $ProcId).Hwnd, 3000)) -join ' '
+        if (-not $s.Contains($Status)) { throw (New-HkzScreenError "the input 「$Status」 of 基礎伏図 did not start (status bar: $s)") }
+    }
+}
+
+# An input of two points in 基礎伏図 (Start-HkzFoundationInput). Returns the pixels of
+# the drawing that changed: HomesKZ2 says nothing when it does nothing. The images are
+# both taken while the input is on (the foundation beams are red then) with the
+# pointer at the same place.
+function Invoke-HkzFoundationSpan([int]$ProcessId, [scriptblock]$Find, [string]$Status, [double[]]$Span, [int]$TimeoutSeconds) {
+    $main = Enter-HkzFoundationScreen $ProcessId $TimeoutSeconds
+    $procId = $main.ProcessId
+    Assert-HkzModule $main
+    if (@($Span | Where-Object { $_ -ne [Math]::Floor($_) }).Count -gt 0) { Assert-HkzHalfGrid $main }
+    $view = Show-HkzPlanPoint $main (($Span[0] + $Span[2]) / 2) (($Span[1] + $Span[3]) / 2) $TimeoutSeconds -Ends $Span
+    $from = Get-HkzPlanSpanPoint $view $Span[0] $Span[1]
+    $to = Get-HkzPlanSpanPoint $view $Span[2] $Span[3]
+    try {
+        Start-HkzFoundationInput $procId $Find $Status
+        Assert-HkzSameView $procId $view
+        [HomesKZ.Native]::PostMove($view.Hwnd, $to[0], $to[1])
+        $before = Get-HkzPlanImage $view
+        foreach ($p in @($from, $to)) { Send-HkzPlanStep $view $p $TimeoutSeconds }
+        [HomesKZ.Native]::PostMove($view.Hwnd, $to[0], $to[1])
+        $changed = Compare-HkzPlanImage $before (Get-HkzPlanImage $view)
+        Write-Verbose "pixels changed: $changed"
+    } finally { Exit-HkzFoundationInput $procId $TimeoutSeconds }
+    return $changed
+}
+
+# Throws unless the four grid numbers of a foundation beam are whole or half and not one point.
+function Assert-HkzFoundationSpan([double[]]$Span) {
+    foreach ($v in $Span) { if ($v * 2 -ne [Math]::Round($v * 2)) { throw (New-Object System.ArgumentException "グリッド番号は整数か半分（41.5 など）で指定してください（$v は使えません。ほかの位置の基礎梁は、IFC から Import-HkzIfc で読み込めます）") } }
+    if ($Span[0] -eq $Span[2] -and $Span[1] -eq $Span[3]) { throw (New-Object System.ArgumentException '始点と終点が同じ点です') }
+}
+
+<#
+.SYNOPSIS
+基礎伏図に、基礎梁を 1 本追加します。
+
+.DESCRIPTION
+始点と終点を指定します。斜めも入れられます。図が変わったことを確かめます。Undo-HkzEdit で図を戻せます。
+
+構造区画も、基礎伏図の自動入力も要りません。べた基礎の底盤は、基礎梁で囲んだ所に HomesKZ2 が作ります。
+寸法と配筋は、全体の値（Set-HkzFoundationSpec）になります。
+
+同じ線の上の基礎梁と一部が重なると、つながって 1 本になります。全部が重なると、例外になります。
+建物の外でも、HomesKZ2 は何も言わずに入れます。
+
+位置はグリッド番号（Get-HkzGridLine）で指定します。モジュールが 910 mm の物件だけに対応しています。
+
+.PARAMETER GridX
+始点の横のグリッド番号。整数か半分（41.5 など）にします。半分を使うには、図の「グリッド分割」が 1/2 で
+なければなりません（既定は 1/2）。
+
+.PARAMETER GridY
+始点の縦のグリッド番号。
+
+.PARAMETER ToGridX
+終点の横のグリッド番号。
+
+.PARAMETER ToGridY
+終点の縦のグリッド番号。
+
+.PARAMETER ProcessId
+HomesKZ2 が複数動いているとき、使うものをプロセスの番号で指定します。
+
+.PARAMETER TimeoutSeconds
+画面ごとに待つ秒数。既定は 60 です。大きな物件で時間切れになるときに増やします。
+
+.OUTPUTS
+GridX、GridY、ToGridX、ToGridY。
+
+.EXAMPLE
+Add-HkzFoundationBeam -GridX 10 -GridY 12 -ToGridX 16 -ToGridY 12
+
+横の基礎梁を追加します。
+
+.EXAMPLE
+Add-HkzFoundationBeam -GridX 11 -GridY 16 -ToGridX 10 -ToGridY 15
+
+斜めの基礎梁を追加します。
+#>
+function Add-HkzFoundationBeam {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [Parameter(Mandatory = $true)]
+        [double]$ToGridX,
+        [Parameter(Mandatory = $true)]
+        [double]$ToGridY,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $span = @($GridX, $GridY, $ToGridX, $ToGridY)
+    Assert-HkzFoundationSpan $span
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "基礎梁を追加する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
+    $lock = Enter-HkzLock
+    try {
+        $changed = Invoke-HkzFoundationSpan $ProcessId { param($w) Get-HkzButtonLoose $w '基礎梁' } '基礎梁入力' $span $TimeoutSeconds
+        if ($changed -eq 0) { throw (New-Object System.ArgumentException "グリッド ($GridX, $GridY) から ($ToGridX, $ToGridY) に基礎梁を入れても、図が変わりませんでした。同じ所に、既に基礎梁があると思われます") }
+        [pscustomobject]@{ GridX = $GridX; GridY = $GridY; ToGridX = $ToGridX; ToGridY = $ToGridY }
+    } finally { Exit-HkzLock $lock }
+}
+
+<#
+.SYNOPSIS
+基礎伏図の基礎梁を、2 点の間だけ消します。
+
+.DESCRIPTION
+2 点を結ぶ線の上にある基礎梁のうち、2 点の間の部分を消します。途中を消すと、残りは 2 本に分かれます。
+1 本全部を消すには、その両端を指定します。横切る別の基礎梁は残ります。図が変わったことを確かめ、
+基礎梁が無いと例外になります。Undo-HkzEdit で図を戻せます。
+
+位置はグリッド番号（Get-HkzGridLine）で指定します。モジュールが 910 mm の物件だけに対応しています。
+
+.PARAMETER GridX
+消す部分の一方の端の、横のグリッド番号。整数か半分（41.5 など）にします。
+
+.PARAMETER GridY
+その端の縦のグリッド番号。
+
+.PARAMETER ToGridX
+もう一方の端の横のグリッド番号。
+
+.PARAMETER ToGridY
+その端の縦のグリッド番号。
+
+.PARAMETER ProcessId
+HomesKZ2 が複数動いているとき、使うものをプロセスの番号で指定します。
+
+.PARAMETER TimeoutSeconds
+画面ごとに待つ秒数。既定は 60 です。大きな物件で時間切れになるときに増やします。
+
+.OUTPUTS
+GridX、GridY、ToGridX、ToGridY。
+
+.EXAMPLE
+Remove-HkzFoundationBeam -GridX 12 -GridY 12 -ToGridX 13 -ToGridY 12
+
+横の基礎梁の、12 から 13 までの間を消します。
+#>
+function Remove-HkzFoundationBeam {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [Parameter(Mandatory = $true)]
+        [double]$ToGridX,
+        [Parameter(Mandatory = $true)]
+        [double]$ToGridY,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $span = @($GridX, $GridY, $ToGridX, $ToGridY)
+    Assert-HkzFoundationSpan $span
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "基礎梁を削除する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
+    $lock = Enter-HkzLock
+    try {
+        $changed = Invoke-HkzFoundationSpan $ProcessId { param($w) Get-HkzButtonOnLine $w '基礎梁' '削除' } '基礎梁削除' $span $TimeoutSeconds
+        if ($changed -eq 0) { throw (New-Object System.ArgumentException "グリッド ($GridX, $GridY) から ($ToGridX, $ToGridY) の間に、消せる基礎梁がありませんでした") }
+        [pscustomobject]@{ GridX = $GridX; GridY = $GridY; ToGridX = $ToGridX; ToGridY = $ToGridY }
+    } finally { Exit-HkzLock $lock }
+}
+
+# The windows of ［個別設定］ of 基礎伏図 by title, with the kind they are of
+# (docs/survey-results.md 57).
+$script:FoundationWindows = [ordered]@{
+    'べた基礎の基礎梁の個別設定' = '基礎梁'
+    'べた基礎の底盤の個別設定'   = '底盤'
+    '布基礎の個別設定'           = '布基礎'
+    '独立基礎 個別設定'          = '独立基礎'
+}
+
+# The headings of the sizes (mm) in those windows by the parameter of Set-HkzFoundation,
+# and the kinds that have them.
+$script:FoundationPartSizes = [ordered]@{
+    BeamWidth         = @{ Label = '基礎梁幅 b'; Kind = @('基礎梁', '布基礎') }
+    AboveGroundHeight = @{ Label = '地上高さ Dg'; Kind = @('基礎梁', '布基礎') }
+    EmbedmentDepth    = @{ Label = '根入れ深さ Df'; Kind = @('基礎梁', '布基礎') }
+    FootingWidth      = @{ Label = '底盤幅 B'; Kind = @('布基礎') }
+    SlabThickness     = @{ Label = '底盤厚 d'; Kind = @('底盤', '布基礎') }
+    SlabAboveGround   = @{ Label = '底盤地上高さ dh'; Kind = @('底盤') }
+}
+
+# The kinds that have each of the other parameters of Set-HkzFoundation.
+$script:FoundationPartRebar = [ordered]@{
+    TopRebar            = @('基礎梁', '布基礎')
+    BottomRebar         = @('基礎梁', '布基礎')
+    ShearRebar          = @('基礎梁', '布基礎')
+    ShearRebarPitch     = @('基礎梁', '布基礎')
+    SlabRebarShort      = @('底盤')
+    SlabRebarShortPitch = @('底盤')
+    SlabRebarLong       = @('底盤')
+    SlabRebarLongPitch  = @('底盤')
+}
+
+# The parameters whose box takes a value only with 「編集値を使う」.
+$script:FoundationEditOnly = @('TopRebar', 'BottomRebar', 'ShearRebarPitch', 'SlabRebarShortPitch', 'SlabRebarLongPitch')
+
+# Starts ［個別設定］ of 基礎伏図 and clicks grid ($X, $Y). Returns Dialog, Kind, Main, View and
+# Point (for a second click). The input stays on: the caller ends it with
+# Exit-HkzFoundationInput. $Place.ProcId is set once it may be on.
+function Open-HkzFoundationAt([int]$ProcessId, [double]$X, [double]$Y, [int]$TimeoutSeconds, [hashtable]$Place) {
+    $main = Enter-HkzFoundationScreen $ProcessId $TimeoutSeconds
+    Assert-HkzModule $main
+    $view = Show-HkzPlanPoint $main $X $Y $TimeoutSeconds
+    $point = Get-HkzPlanPoint $view $X $Y
+    $Place.ProcId = $main.ProcessId
+    # The guide 「基礎梁、基礎底盤、独立基礎をクリックしてください。」 (布基礎: 「基礎梁、独立基礎を…」).
+    Start-HkzRoofInput ([pscustomobject]@{ Main = $main; Window = $main }) '個別設定' '基礎個別設定' 0 '独立基礎をクリックしてください'
+    Assert-HkzSameView $main.ProcessId $view
+    $dialog = Invoke-HkzFoundationClick $view $point $TimeoutSeconds
+    if (-not $dialog) { throw (New-Object System.ArgumentException "基礎伏図のグリッド ($X, $Y) に、基礎梁も底盤もありません") }
+    return [pscustomobject]@{ Dialog = $dialog; Kind = $script:FoundationWindows[$dialog.Title]; View = $view; Point = $point }
+}
+
+# Throws $Message if the drawing moved since $View was read.
+function Assert-HkzSameView([int]$ProcId, $View, [string]$Message = '入力の前に図が動きました。何も変更していません。もう一度実行してください') {
+    $now = Get-HkzPlanView (Get-HkzMainWindow $ProcId)
+    if ($now.Left -ne $View.Left -or $now.Top -ne $View.Top -or $now.Scale -ne $View.Scale) { throw (New-HkzError $Message) }
+}
+
+# Clicks $Point while ［個別設定］ is on and returns the window that opens, or nothing
+# if none does within 5 s of HomesKZ2 answering again (it can take more than 0.35 s).
+function Invoke-HkzFoundationClick($View, [int[]]$Point, [int]$TimeoutSeconds) {
+    Send-HkzPlanClick $View $Point $TimeoutSeconds
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    $unread = 0
+    $last = $false
+    while ($true) {
+        # After 5 s, 1.5 s more once HomesKZ2 answers: it may have been busy with the click.
+        if ([DateTime]::UtcNow -ge $deadline) {
+            # Not while a message waits to be read (below).
+            if ($last -and $unread -eq 0) { return }
+            if (-not [HomesKZ.Native]::Idle($View.Hwnd, $TimeoutSeconds * 1000)) { throw (New-HkzError 'クリックの後、図が応答しません（HomesKZ2 が処理中です）。終わるのを待って、開いた窓を画面で閉じてから、-TimeoutSeconds を増やしてやり直してください') }
+            if (-not $last) { $last = $true; $deadline = [DateTime]::UtcNow.AddMilliseconds(1500) }
+        }
+        $w = @(Get-HkzTopWindow -ProcessId $View.ProcessId | Where-Object { $script:FoundationWindows.Contains($_.Title) -and [HomesKZ.Native]::IsWindowVisible($_.Hwnd) })
+        if ($w.Count -gt 0) { return $w[0] }
+        $m = @(Get-HkzMessage $View.ProcessId)
+        if ($m.Count -eq 0) { $unread = 0 }
+        elseif (@($script:EditNotices | Where-Object { Test-HkzTextHas $m[0].Text $_ }).Count -gt 0) {
+            # What the setting before reset, come late: the window is waited for anew.
+            Complete-HkzEdit $View.ProcessId 500
+            $unread = 0; $last = $false; $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        }
+        elseif (++$unread -ge 7) { Close-HkzMessage $m[0]; throw (New-HkzError "HomesKZ2 のメッセージ: $($m[0].Text)") }   # 2 s
+        Start-Sleep -Milliseconds 300
+    }
+}
+
+# The boxes of the reinforcement in the part of $Dialog headed $Head: its combo boxes and
+# edit boxes from the top, then from the left (the first combo box is 種類, the steel).
+function Get-HkzRebarBox($Dialog, [string]$Head) {
+    $kids = @(Get-HkzChild (Get-HkzLabelLoose $Dialog $Head).Parent | Where-Object { $_.Visible })
+    $sort = @({ $_.Rect[1] }, { $_.Rect[0] })
+    return [pscustomobject]@{
+        Head  = $Head
+        Combo = @($kids | Where-Object { $_.Class -like '*COMBOBOX*' } | Sort-Object $sort | Select-Object -Skip 1 | ForEach-Object Hwnd)
+        Edit  = @($kids | Where-Object { $_.Class -ceq 'Edit' -or $_.Class -like '*.EDIT.*' } | Where-Object { $p = $_.Parent; @($kids | Where-Object { $_.Hwnd -eq $p -and $_.Class -like '*COMBOBOX*' }).Count -eq 0 } | Sort-Object $sort | ForEach-Object Hwnd)
+        Kids  = $kids
+    }
+}
+
+# Throws unless the part has the numbers of boxes the survey found.
+function Assert-HkzRebarBox($Box, [int]$Combos, [int]$Edits) {
+    if ($Box.Combo.Count -ne $Combos -or $Box.Edit.Count -lt $Edits) { throw (New-HkzScreenError "unexpected boxes under '$($Box.Head)': $($Box.Combo.Count) combo boxes after 種類 (expected $Combos), $($Box.Edit.Count) edit boxes (expected $Edits or more)") }
+}
+
+# The label right of $Left (a label or an edit box) on its line: the value 「自動算定値」 shows.
+function Read-HkzCalculatedValue($Kids, $Left) {
+    $lr = $Left.Rect
+    $v = @($Kids | Where-Object {
+            (Test-HkzLabel $_) -and $_.Rect[0] -ge $lr[0] + $lr[2] - 2 -and
+            [Math]::Abs(($_.Rect[1] + $_.Rect[3] / 2) - ($lr[1] + $lr[3] / 2)) -le [Math]::Max($lr[3], $_.Rect[3]) / 2
+        } | Sort-Object { $_.Rect[0] })
+    if ($v.Count -eq 0) { return $null }
+    return ($v[0].Text -replace '\s+', ' ').Trim()
+}
+
+# Reads the window $Dialog of a foundation of the kind $Kind into an ordered table.
+function Read-HkzFoundationDialog($Dialog, [string]$Kind) {
+    $r = [ordered]@{ Kind = $Kind; RebarSource = $(if (Test-HkzOn $Dialog '編集値を使う') { '編集値' } elseif (Test-HkzOn $Dialog '自動算定値を使う') { '自動算定値' } else { $null }) }
+    foreach ($k in $script:FoundationPartSizes.Keys) {
+        $s = $script:FoundationPartSizes[$k]
+        $r[$k] = if ($s.Kind -ccontains $Kind) { ConvertTo-HkzNumber ([HomesKZ.Native]::Text((Get-HkzEditOnLine $Dialog (Get-HkzLabelLoose $Dialog $s.Label)))) } else { $null }
+    }
+    foreach ($k in @($script:FoundationPartRebar.Keys) + @('CalculatedTopRebar', 'CalculatedBottomRebar', 'CalculatedShearRebarPitch', 'CalculatedSlabRebarShortPitch', 'CalculatedSlabRebarLongPitch')) { $r[$k] = $null }
+    if ($Kind -ceq '底盤') {
+        $b = Get-HkzRebarBox $Dialog '底盤 補強筋'
+        Assert-HkzRebarBox $b 2 2
+        $i = 0
+        foreach ($d in 'Short', 'Long') {
+            $r["SlabRebar$d"] = Read-HkzComboText $b.Combo[$i]
+            $r["SlabRebar${d}Pitch"] = ConvertTo-HkzNumber ([HomesKZ.Native]::Text($b.Edit[$i]))
+            $edit = $b.Edit[$i]
+            $r["CalculatedSlabRebar${d}Pitch"] = Read-HkzCalculatedValue $b.Kids @($b.Kids | Where-Object { $_.Hwnd -eq $edit })[0]
+            $i++
+        }
+        return $r
+    }
+    foreach ($p in @(@('TopRebar', '基礎梁 上端主筋'), @('BottomRebar', '基礎梁 下端主筋'))) {
+        $b = Get-HkzRebarBox $Dialog $p[1]
+        Assert-HkzRebarBox $b 4 0
+        $rows = @()
+        foreach ($i in 0, 2) {
+            $n = Read-HkzComboText $b.Combo[$i]; $d = Read-HkzComboText $b.Combo[$i + 1]
+            if ($n -or $d) { $rows += "$n-$d" }
+        }
+        $r[$p[0]] = $rows
+        $r["Calculated$($p[0])"] = Read-HkzCalculatedValue $b.Kids (Get-HkzCalculatedHead $b)
+    }
+    $b = Get-HkzRebarBox $Dialog '基礎梁 せん断補強筋'
+    Assert-HkzRebarBox $b 1 2
+    $r.ShearRebar = Read-HkzComboText $b.Combo[0]
+    $r.ShearRebarPitch = ConvertTo-HkzNumber ([HomesKZ.Native]::Text($b.Edit[1]))
+    $r.CalculatedShearRebarPitch = Read-HkzCalculatedValue $b.Kids (Get-HkzCalculatedHead $b)
+    return $r
+}
+
+# The result of Get-HkzFoundation and Set-HkzFoundation: the place and the table $Read.
+function ConvertTo-HkzFoundation([double]$X, [double]$Y, $Read) {
+    $r = [ordered]@{ GridX = $X; GridY = $Y }
+    foreach ($k in $Read.Keys) { $r[$k] = $Read[$k] }
+    return [pscustomobject]$r
+}
+
+# The label 「(自動算定値)」 of a part of the reinforcement of a beam.
+function Get-HkzCalculatedHead($Box) {
+    $l = @($Box.Kids | Where-Object { (Test-HkzLabel $_) -and ($_.Text -replace '\s', '') -ceq '(自動算定値)' })
+    if ($l.Count -ne 1) { throw (New-HkzScreenError "expected 1 label (自動算定値) under '$($Box.Head)', found $($l.Count)") }
+    return $l[0]
+}
+
+# Sets the values $Values (parameter of Set-HkzFoundation -> value) in the window $Dialog.
+function Set-HkzFoundationDialog($Dialog, [string]$Kind, $Values, [bool]$UseCalculated) {
+    $edit = @($script:FoundationEditOnly | Where-Object { $Values.Contains($_) }).Count -gt 0
+    if ($UseCalculated -and -not (Test-HkzOn $Dialog '自動算定値を使う')) { Set-HkzRadio $Dialog '自動算定値を使う' }
+    if ($edit -and -not (Test-HkzOn $Dialog '編集値を使う')) { Set-HkzRadio $Dialog '編集値を使う' }
+    foreach ($k in $script:FoundationPartSizes.Keys) {
+        if (-not $Values.Contains($k)) { continue }
+        $label = $script:FoundationPartSizes[$k].Label
+        Set-HkzEditText (Get-HkzEditOnLine $Dialog (Get-HkzLabelLoose $Dialog $label)) ([string]$Values[$k]) $label
+    }
+    if ($Kind -ceq '底盤') {
+        $b = Get-HkzRebarBox $Dialog '底盤 補強筋'
+        Assert-HkzRebarBox $b 2 2
+        $i = 0
+        foreach ($d in @(@('Short', '短辺方向'), @('Long', '長辺方向'))) {
+            if ($Values.Contains("SlabRebar$($d[0])")) { Set-HkzComboItem $b.Combo[$i] $Values["SlabRebar$($d[0])"] "底盤の補強筋の$($d[1])の径" }
+            if ($Values.Contains("SlabRebar$($d[0])Pitch")) { Set-HkzEditText $b.Edit[$i] ([string]$Values["SlabRebar$($d[0])Pitch"]) "底盤の補強筋の$($d[1])のピッチ" }
+            $i++
+        }
+        return
+    }
+    foreach ($p in @(@('TopRebar', '基礎梁 上端主筋'), @('BottomRebar', '基礎梁 下端主筋'))) {
+        if (-not $Values.Contains($p[0])) { continue }
+        $b = Get-HkzRebarBox $Dialog $p[1]
+        Assert-HkzRebarBox $b 4 0
+        # A second row that is not wanted: both its boxes emptied (the number alone is refused).
+        $cells = @()
+        foreach ($i in 0, 1) { $cells += if ($i -lt @($Values[$p[0]]).Count) { @($Values[$p[0]])[$i] -split '-' } else { '', '' } }
+        for ($i = 0; $i -lt 4; $i++) { Set-HkzComboItem $b.Combo[$i] $cells[$i] "$($p[1])の$([Math]::Floor($i / 2) + 1) 段目の$(@('本数', '径')[$i % 2])" }
+    }
+    if ($Values.Contains('ShearRebar') -or $Values.Contains('ShearRebarPitch')) {
+        $b = Get-HkzRebarBox $Dialog '基礎梁 せん断補強筋'
+        Assert-HkzRebarBox $b 1 2
+        if ($Values.Contains('ShearRebar')) { Set-HkzComboItem $b.Combo[0] $Values['ShearRebar'] 'せん断補強筋の径' }
+        if ($Values.Contains('ShearRebarPitch')) { Set-HkzEditText $b.Edit[1] ([string]$Values['ShearRebarPitch']) 'せん断補強筋のピッチ' }
+    }
+}
+
+<#
+.SYNOPSIS
+基礎伏図の基礎梁または底盤の、寸法と配筋を読みます。
+
+.DESCRIPTION
+指定した位置の「個別設定」を開いて読み、［キャンセル］で閉じます。基礎は変更しません。基礎梁の線の上なら
+基礎梁を、離れた所ならべた基礎の底盤を読みます。どちらも無いと例外になります。
+
+梁せい計算の後などに基礎伏図を開くと、HomesKZ2 が構造計算の結果をリセットすることがあります。そのときは
+HomesKZ2 の知らせを警告に出します。
+
+位置はグリッド番号（Get-HkzGridLine）で指定します。モジュールが 910 mm の物件だけに対応しています。
+
+.PARAMETER GridX
+基礎梁の線の上の、ほかの基礎梁から離れた点か、底盤の区画の中の、基礎梁から離れた点の、横のグリッド番号。
+
+.PARAMETER GridY
+その点の縦のグリッド番号。
+
+.PARAMETER ProcessId
+HomesKZ2 が複数動いているとき、使うものをプロセスの番号で指定します。
+
+.PARAMETER TimeoutSeconds
+画面ごとに待つ秒数。既定は 60 です。大きな物件で時間切れになるときに増やします。
+
+.OUTPUTS
+GridX、GridY、Kind（基礎梁・底盤・布基礎）、RebarSource（配筋に使う値: 編集値・自動算定値）と、Set-HkzFoundation の
+パラメーターと同じ名前の値。その種類に無い項目は空です。名前が Calculated で始まるものは自動算定値で、画面の
+文字のまま（計算の前は「未計算」など）です。
+
+.EXAMPLE
+Get-HkzFoundation -GridX 12.5 -GridY 12
+
+グリッド 12 の線の上の基礎梁を読みます。
+#>
+function Get-HkzFoundation {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $lock = Enter-HkzLock
+    $place = @{ ProcId = 0 }
+    try {
+        $f = Open-HkzFoundationAt $ProcessId $GridX $GridY $TimeoutSeconds $place
+        try {
+            if ($f.Kind -ceq '独立基礎') { throw (New-Object System.ArgumentException "グリッド ($GridX, $GridY) は独立基礎です。独立基礎には対応していません") }
+            $read = Find-HkzRetry { Read-HkzFoundationDialog $f.Dialog $f.Kind }
+        } finally { Stop-HkzInputDialog $f.Dialog }
+        ConvertTo-HkzFoundation $GridX $GridY $read
+    } finally {
+        # Nested: a warning throws with -WarningAction Stop.
+        try { if ($place.ProcId) { Exit-HkzFoundationInput $place.ProcId $TimeoutSeconds } } finally { Exit-HkzLock $lock }
+    }
+}
+
+<#
+.SYNOPSIS
+基礎伏図の基礎梁 1 本または底盤 1 区画の、寸法と配筋を設定します。
+
+.DESCRIPTION
+指定した位置の「個別設定」を開いて設定します。基礎梁の線の上なら基礎梁を、離れた所ならべた基礎の底盤を
+変えます。少なくとも 1 つを指定します。省略した項目は変えません。設定した後に開き直して、値が残ったかを
+確かめます。
+
+主筋とピッチを指定すると、配筋は「編集値を使う」になります。このとき、指定していない配筋も、自動算定値では
+なく画面の編集値になります。残りの値は、警告と戻り値で確かめてください。
+
+個別に設定した部位は、後で Set-HkzFoundationSpec を実行しても変わりません。全体の値に戻すには、基礎梁を消して
+入れ直します。逆に、交差する基礎梁を追加するか底盤の区画を合成すると、設定した値が初期値に戻ることが
+あります。基礎梁の配置と合成を終えてから設定してください。Undo-HkzEdit で設定を戻せます。
+
+位置はグリッド番号（Get-HkzGridLine）で指定します。モジュールが 910 mm の物件だけに対応しています。
+
+.PARAMETER GridX
+基礎梁の線の上の、ほかの基礎梁から離れた点か、底盤の区画の中の、基礎梁から離れた点の、横のグリッド番号。
+
+.PARAMETER GridY
+その点の縦のグリッド番号。
+
+.PARAMETER BeamWidth
+基礎梁幅 b（mm）。基礎梁と布基礎で使います。
+
+.PARAMETER AboveGroundHeight
+地上高さ Dg（立上りの高さ、mm）。基礎梁と布基礎で使います。
+
+.PARAMETER EmbedmentDepth
+根入れ深さ Df（mm）。基礎梁と布基礎で使います。「地中梁なし」の基礎梁で底盤の底面（底盤厚から底盤地上高さを
+引いた深さ）より深くすると、HomesKZ2 が確認を求めるため、変更せずに例外になります。
+
+.PARAMETER FootingWidth
+底盤幅 B（mm）。布基礎で使います。
+
+.PARAMETER SlabThickness
+底盤厚 d（mm）。底盤と布基礎で使います。
+
+.PARAMETER SlabAboveGround
+底盤地上高さ dh（mm）。底盤で使います。
+
+.PARAMETER TopRebar
+上端主筋の本数と径（'2-D13' など）。1 段目、2 段目の順に 2 つまで。1 つだけ指定すると、2 段目は無くなります。
+
+.PARAMETER BottomRebar
+下端主筋の本数と径。指定のしかたは TopRebar と同じです。
+
+.PARAMETER ShearRebar
+せん断補強筋の径（'D10' など）。
+
+.PARAMETER ShearRebarPitch
+せん断補強筋のピッチ（mm）。
+
+.PARAMETER SlabRebarShort
+底盤の補強筋の、短辺方向の径（'D13' など）。底盤で使います。
+
+.PARAMETER SlabRebarShortPitch
+短辺方向の補強筋のピッチ（mm）。底盤で使います。
+
+.PARAMETER SlabRebarLong
+底盤の補強筋の、長辺方向の径（'D13' など）。底盤で使います。
+
+.PARAMETER SlabRebarLongPitch
+長辺方向の補強筋のピッチ（mm）。底盤で使います。
+
+.PARAMETER UseCalculated
+配筋を「自動算定値を使う」に戻します。主筋・ピッチとは一緒に指定できません。
+
+.PARAMETER ProcessId
+HomesKZ2 が複数動いているとき、使うものをプロセスの番号で指定します。
+
+.PARAMETER TimeoutSeconds
+画面ごとに待つ秒数。既定は 60 です。大きな物件で時間切れになるときに増やします。
+
+.OUTPUTS
+設定の後に開き直して読んだ値。Get-HkzFoundation と同じ項目です。
+
+.EXAMPLE
+Set-HkzFoundation -GridX 12.5 -GridY 12 -BeamWidth 180 -AboveGroundHeight 400
+
+基礎梁の幅と地上高さを変えます。
+
+.EXAMPLE
+Set-HkzFoundation -GridX 12.5 -GridY 12 -TopRebar 3-D16, 2-D13 -BottomRebar 3-D16 -ShearRebar D10 -ShearRebarPitch 200
+
+基礎梁の配筋を変えます。上端主筋は 2 段、下端主筋は 1 段になります。
+
+.EXAMPLE
+Set-HkzFoundation -GridX 13.5 -GridY 14.5 -SlabThickness 180 -SlabRebarShort D13 -SlabRebarShortPitch 150
+
+底盤の 1 区画の厚さと、短辺方向の配筋を変えます。
+#>
+function Set-HkzFoundation {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [ValidateRange(1, 10000)]
+        [int]$BeamWidth,
+        [ValidateRange(1, 10000)]
+        [int]$AboveGroundHeight,
+        [ValidateRange(1, 10000)]
+        [int]$EmbedmentDepth,
+        [ValidateRange(1, 10000)]
+        [int]$FootingWidth,
+        [ValidateRange(1, 10000)]
+        [int]$SlabThickness,
+        [ValidateRange(1, 10000)]
+        [int]$SlabAboveGround,
+        [ValidateCount(1, 2)]
+        [ValidatePattern('^([1-9]|1\d|20)-D\d+$')]
+        [string[]]$TopRebar,
+        [ValidateCount(1, 2)]
+        [ValidatePattern('^([1-9]|1\d|20)-D\d+$')]
+        [string[]]$BottomRebar,
+        [ValidatePattern('^D\d+$')]
+        [string]$ShearRebar,
+        [ValidateRange(1, 10000)]
+        [int]$ShearRebarPitch,
+        [ValidatePattern('^D\d+$')]
+        [string]$SlabRebarShort,
+        [ValidateRange(1, 10000)]
+        [int]$SlabRebarShortPitch,
+        [ValidatePattern('^D\d+$')]
+        [string]$SlabRebarLong,
+        [ValidateRange(1, 10000)]
+        [int]$SlabRebarLongPitch,
+        [switch]$UseCalculated,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    $values = [ordered]@{}
+    $kinds = @('基礎梁', '底盤', '布基礎')
+    foreach ($k in @($script:FoundationPartSizes.Keys) + @($script:FoundationPartRebar.Keys)) {
+        if (-not $PSBoundParameters.ContainsKey($k)) { continue }
+        $values[$k] = $PSBoundParameters[$k]
+        $has = if ($script:FoundationPartSizes.Contains($k)) { $script:FoundationPartSizes[$k].Kind } else { $script:FoundationPartRebar[$k] }
+        $kinds = @($kinds | Where-Object { $has -ccontains $_ })
+    }
+    if ($values.Count -eq 0 -and -not $UseCalculated) { throw (New-Object System.ArgumentException '設定する値を、少なくとも 1 つ指定してください') }
+    if ($kinds.Count -eq 0) { throw (New-Object System.ArgumentException "基礎梁の項目と底盤の項目は、一緒に指定できません（$($values.Keys -join ', ')）。それぞれの位置で 1 回ずつ実行してください") }
+    $edit = @($script:FoundationEditOnly | Where-Object { $values.Contains($_) })
+    if ($UseCalculated -and $edit.Count -gt 0) { throw (New-Object System.ArgumentException "-UseCalculated（自動算定値を使う）は、-$($edit -join '・-') と一緒に指定できません") }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "基礎の寸法と配筋を設定する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
+    $lock = Enter-HkzLock
+    $place = @{ ProcId = 0 }
+    try {
+        $f = Open-HkzFoundationAt $ProcessId $GridX $GridY $TimeoutSeconds $place
+        try {
+            if ($kinds -cnotcontains $f.Kind) { throw (New-Object System.ArgumentException "グリッド ($GridX, $GridY) は$($f.Kind)なので、指定した項目（$($values.Keys -join ', ')）は設定できません。何も変更していません") }
+            $was = (Find-HkzRetry { Read-HkzFoundationDialog $f.Dialog $f.Kind }).RebarSource
+            Set-HkzFoundationDialog $f.Dialog $f.Kind $values $UseCalculated.IsPresent
+        } catch { Stop-HkzInputDialog $f.Dialog; throw }
+        try { Close-HkzInputDialog $f.Dialog $script:ResetNotices $TimeoutSeconds }
+        catch {
+            # The question of a beam 「地中梁なし」 deeper than the slab: answered with キャンセル.
+            if (-not (Test-HkzTextHas $_.Exception.Message '根入れ深さが底盤の底面より深く設定されており')) { throw }
+            throw (New-Object System.ArgumentException "グリッド ($GridX, $GridY) の基礎梁は「地中梁なし」なので、根入れ深さを底盤の底面より深くできません。何も変更していません。地中梁にするときは、画面の「個別設定」で「地中梁」を「あり」にしてください（$(($_.Exception.Message -replace '\s+', '').Trim())）")
+        }
+        Complete-HkzEdit $place.ProcId 500
+
+        # Read back what HomesKZ2 kept: the input is still on.
+        Assert-HkzSameView $place.ProcId $f.View '設定の後に図が動いたため、値が残ったかを確かめられませんでした。値は変わっています。Get-HkzFoundation で確かめてください'
+        $dialog = Invoke-HkzFoundationClick $f.View $f.Point $TimeoutSeconds
+        if (-not $dialog) { throw (New-HkzError '設定の後に「個別設定」が開かず、値が残ったかを確かめられませんでした。Get-HkzFoundation で確かめてください') }
+        try { $kept = Find-HkzRetry { Read-HkzFoundationDialog $dialog $script:FoundationWindows[$dialog.Title] } } finally { Stop-HkzInputDialog $dialog }
+        $bad = @()
+        if ($kept.Kind -cne $f.Kind) { $bad += "開き直すと$($kept.Kind)でした" }
+        foreach ($k in $values.Keys) { if ((@($kept[$k]) -join ', ') -cne (@($values[$k]) -join ', ')) { $bad += "${k} が「$(@($kept[$k]) -join ', ')」" } }
+        $want = if ($UseCalculated) { '自動算定値' } elseif ($edit.Count -gt 0) { '編集値' } else { $was }
+        if ($kept.RebarSource -cne $want) { $bad += "配筋の設定方法が「$($kept.RebarSource)」" }
+        if ($bad.Count -gt 0) { throw (New-HkzError "「$($f.Dialog.Title)」に、指定した値が残りませんでした: $($bad -join '; ')") }
+        if ($edit.Count -gt 0 -and $was -cne '編集値') {
+            $rest = @($script:FoundationEditOnly | Where-Object { -not $values.Contains($_) -and $script:FoundationPartRebar[$_] -ccontains $f.Kind } | ForEach-Object { "$_ $(@($kept[$_]) -join ', ')" })
+            if ($rest.Count -gt 0) { Write-Warning "配筋の設定方法が「自動算定値を使う」から「編集値を使う」に変わりました。指定していない配筋も、次の編集値になります: $($rest -join '、')" }
+        }
+        ConvertTo-HkzFoundation $GridX $GridY $kept
+    } finally {
+        # Nested: a warning throws with -WarningAction Stop.
+        try { if ($place.ProcId) { Exit-HkzFoundationInput $place.ProcId $TimeoutSeconds } } finally { Exit-HkzLock $lock }
+    }
+}
+
+# An input of ［べた基礎合成］ or ［解除］ on its line ($Button): the message $Guide (OK), the
+# status $Status, a click on each of $Points (x1, y1, …). Returns the pixels that changed.
+function Invoke-HkzSlabInput([int]$ProcessId, [string]$Button, [string]$Status, [string]$Guide, [double[]]$Points, [int]$TimeoutSeconds) {
+    $main = Enter-HkzFoundationScreen $ProcessId $TimeoutSeconds
+    $procId = $main.ProcessId
+    Assert-HkzModule $main
+    if (@(Get-HkzChild $main.Hwnd | Where-Object { (Test-HkzButton $_) -and ($_.Text -replace '\s', '') -ceq 'べた基礎合成' }).Count -eq 0) { throw (New-Object System.ArgumentException '基礎伏図に［べた基礎合成］がありません。底盤の区画の合成と解除は、基礎形式がべた基礎の物件だけで使えます') }
+    $n = $Points.Count
+    $view = Show-HkzPlanPoint $main (($Points[0] + $Points[$n - 2]) / 2) (($Points[1] + $Points[$n - 1]) / 2) $TimeoutSeconds -Ends $Points
+    $clicks = @(for ($i = 0; $i -lt $n; $i += 2) { , (Get-HkzPlanSpanPoint $view $Points[$i] $Points[$i + 1]) })
+    try {
+        Start-HkzRoofInput ([pscustomobject]@{ Main = $main; Window = $main }) $Button $Status 0 $Guide
+        Assert-HkzSameView $procId $view
+        $p = $clicks[0]
+        [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
+        $before = Get-HkzPlanImage $view
+        $picked = $null
+        for ($i = 0; $i -lt $clicks.Count; $i++) {
+            Send-HkzPlanStep $view $clicks[$i] $TimeoutSeconds
+            if ($i + 1 -eq $clicks.Count) { break }
+            # The slab picked first turns dark red (docs/survey-results.md 58): without one, the
+            # next click would be the first, and its color taken for the change.
+            [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
+            $picked = Get-HkzPlanImage $view
+            if ((Compare-HkzPlanImage $before $picked) -eq 0) { throw (New-Object System.ArgumentException "グリッド ($($Points[2 * $i]), $($Points[2 * $i + 1])) に底盤の区画がありません。何も変更していません") }
+        }
+        [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
+        $after = Get-HkzPlanImage $view
+        $changed = Compare-HkzPlanImage $before $after
+        # As with only the first slab picked: the last click did nothing.
+        if ($null -ne $picked) { $changed = [Math]::Min($changed, (Compare-HkzPlanImage $picked $after)) }
+        Write-Verbose "pixels changed: $changed"
+    } finally { Exit-HkzFoundationInput $procId $TimeoutSeconds }
+    return $changed
+}
+
+<#
+.SYNOPSIS
+べた基礎の隣り合う 2 つの底盤の区画を、1 つに合成します。
+
+.DESCRIPTION
+底盤の区画は、基礎梁で囲んだ所に HomesKZ2 が作ります。それを 2 つずつ合成します。図が変わったことを
+確かめます。隣り合っていない区画・同じ区画では例外になります。Undo-HkzEdit で図を戻せます。
+
+合成した区画の寸法と配筋は、初期値に戻ります。Set-HkzFoundation は、合成の後に行ってください。
+
+位置はグリッド番号（Get-HkzGridLine）で指定します。モジュールが 910 mm の物件だけに対応しています。
+
+.PARAMETER GridX
+一方の区画の中の、基礎梁から離れた点の、横のグリッド番号。
+
+.PARAMETER GridY
+その点の縦のグリッド番号。
+
+.PARAMETER ToGridX
+もう一方の区画の中の点の、横のグリッド番号。
+
+.PARAMETER ToGridY
+その点の縦のグリッド番号。
+
+.PARAMETER ProcessId
+HomesKZ2 が複数動いているとき、使うものをプロセスの番号で指定します。
+
+.PARAMETER TimeoutSeconds
+画面ごとに待つ秒数。既定は 60 です。大きな物件で時間切れになるときに増やします。
+
+.OUTPUTS
+GridX、GridY、ToGridX、ToGridY。
+
+.EXAMPLE
+Merge-HkzFoundationSlab -GridX 11.5 -GridY 13.5 -ToGridX 14.5 -ToGridY 13.5
+
+左右に隣り合う 2 つの区画を合成します。
+#>
+function Merge-HkzFoundationSlab {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [Parameter(Mandatory = $true)]
+        [double]$ToGridX,
+        [Parameter(Mandatory = $true)]
+        [double]$ToGridY,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    if ($GridX -eq $ToGridX -and $GridY -eq $ToGridY) { throw (New-Object System.ArgumentException '2 つの区画に、同じ点を指定しています') }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "底盤の区画を合成する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
+    $lock = Enter-HkzLock
+    try {
+        $changed = Invoke-HkzSlabInput $ProcessId 'べた基礎合成' 'べた基礎合成' '指定された２つのべた基礎の区画を' @($GridX, $GridY, $ToGridX, $ToGridY) $TimeoutSeconds
+        if ($changed -eq 0) { throw (New-Object System.ArgumentException "グリッド ($GridX, $GridY) と ($ToGridX, $ToGridY) の区画を合成しても、図が変わりませんでした。どちらかに底盤の区画が無いと思われます") }
+        [pscustomobject]@{ GridX = $GridX; GridY = $GridY; ToGridX = $ToGridX; ToGridY = $ToGridY }
+    } finally { Exit-HkzLock $lock }
+}
+
+<#
+.SYNOPSIS
+合成したべた基礎の底盤の区画を、元の区画に分けます。
+
+.DESCRIPTION
+3 つ以上を合成した区画も、1 回で元の全ての区画に分かれます。図が変わったことを確かめます。合成した区画が
+無いと例外になります。
+
+分けた区画の寸法と配筋は、初期値に戻ります。
+
+位置はグリッド番号（Get-HkzGridLine）で指定します。モジュールが 910 mm の物件だけに対応しています。
+
+.PARAMETER GridX
+合成した区画の中の、基礎梁から離れた点の、横のグリッド番号。
+
+.PARAMETER GridY
+その点の縦のグリッド番号。
+
+.PARAMETER ProcessId
+HomesKZ2 が複数動いているとき、使うものをプロセスの番号で指定します。
+
+.PARAMETER TimeoutSeconds
+画面ごとに待つ秒数。既定は 60 です。大きな物件で時間切れになるときに増やします。
+
+.OUTPUTS
+GridX、GridY。
+
+.EXAMPLE
+Split-HkzFoundationSlab -GridX 11.5 -GridY 13.5
+
+合成した区画を元に戻します。
+#>
+function Split-HkzFoundationSlab {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "底盤の区画の合成を解除する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
+    $lock = Enter-HkzLock
+    try {
+        $changed = Invoke-HkzSlabInput $ProcessId '解除' 'べた基礎合成リセット' '合成済の区画を解除します' @($GridX, $GridY) $TimeoutSeconds
+        if ($changed -eq 0) { throw (New-Object System.ArgumentException "グリッド ($GridX, $GridY) に、合成した底盤の区画がありません") }
+        [pscustomobject]@{ GridX = $GridX; GridY = $GridY }
+    } finally { Exit-HkzLock $lock }
+}
+
+# The directions of Add-HkzAnchorBolt: the step (x, y) on the drawing, whose y goes down,
+# and the radio button of the window 「アンカーボルト」.
+$script:BoltDirections = @{ '上' = @(0, -1, '上/右に'); '右' = @(1, 0, '上/右に'); '下' = @(0, 1, '下/左に'); '左' = @(-1, 0, '下/左に') }
+
+# The grid ($X, $Y) moved $Distance mm to $Direction.
+function Get-HkzBoltPlace([double]$X, [double]$Y, [string]$Direction, [double]$Distance) {
+    $d = $script:BoltDirections[$Direction]
+    return @(($X + $d[0] * $Distance / $script:GridMm), ($Y + $d[1] * $Distance / $script:GridMm))
+}
+
+# The windows titled 「アンカーボルト」: with $Entry the one with the radio button M12, else the
+# one with the buttons ｱﾝｶｰﾎﾞﾙﾄ and 削除.
+function Find-HkzBoltWindow([int]$ProcId, [switch]$Entry) {
+    return @(Get-HkzTopWindow -Title 'アンカーボルト' -ProcessId $ProcId | Where-Object {
+            $_.Title -ceq 'アンカーボルト' -and [HomesKZ.Native]::IsWindowVisible($_.Hwnd) -and
+            (@(Get-HkzChild $_.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text.StartsWith('M12', [StringComparison]::Ordinal) }).Count -gt 0) -eq $Entry.IsPresent
+        })
+}
+
+# Throws unless a quarter of a grid is 8 pixels or more ($PixelsPerGrid; 8.6 at 1/100): a
+# click so far from a beam does not take it (it does within 7 px, docs/survey-results.md 58).
+function Assert-HkzBoltScale([double]$PixelsPerGrid) {
+    if ($PixelsPerGrid / 4 -lt 8) { throw (New-Object System.ArgumentException '図の縮尺が小さく、近くの別の基礎梁やアンカーボルトと区別できません。HomesKZ2 の画面で、図の縮尺を 1/100 か、それより大きく（1/50 など）してください') }
+}
+
+# Shows 基礎伏図 with the grid $Points (x1, y1, …) and the bolt $Bolt (x, y) in view, opens
+# the window of ［アンカーボルト］, runs $Work with the window and the drawing, which starts the input, clicks $Points and closes
+# the window, which ends the input. Returns Changed (the pixels that changed) and Here
+# (whether the drawing changed at the bolt: HomesKZ2 takes what is near the click).
+function Invoke-HkzBoltInput([int]$ProcessId, [double[]]$Points, [double[]]$Bolt, [int]$TimeoutSeconds, [scriptblock]$Work) {
+    $main = Enter-HkzFoundationScreen $ProcessId $TimeoutSeconds
+    $procId = $main.ProcessId
+    Assert-HkzModule $main
+    $n = $Points.Count
+    # The bolt too: the change is looked for in the part of the drawing shown.
+    $view = Show-HkzPlanPoint $main (($Points[$n - 2] + $Bolt[0]) / 2) (($Points[$n - 1] + $Bolt[1]) / 2) $TimeoutSeconds -Ends ($Points + $Bolt)
+    $null = Get-HkzPlanSpanPoint $view $Bolt[0] $Bolt[1]
+    Assert-HkzBoltScale $view.PixelsPerGrid
+    $clicks = @(for ($i = 0; $i -lt $n; $i += 2) { , (Get-HkzPlanSpanPoint $view $Points[$i] $Points[$i + 1]) })
+    try {
+        $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) 'アンカーボルト' }).Hwnd
+        $small = Find-HkzRetry { $w = @(Find-HkzBoltWindow $procId); if ($w.Count -ne 1) { throw (New-HkzScreenError "expected 1 window アンカーボルト, found $($w.Count)") }; $w[0] } ($TimeoutSeconds * 1000)
+        $null = & $Work $small $view
+        Assert-HkzSameView $procId $view
+        $p = $clicks[0]
+        $b = Get-HkzPlanSpanPoint $view $Bolt[0] $Bolt[1]
+        [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
+        $before = Get-HkzPlanImage $view
+        foreach ($q in $clicks) { Send-HkzPlanStep $view $q $TimeoutSeconds }
+        [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
+        $after = Get-HkzPlanImage $view
+        $changed = Compare-HkzPlanImage $before $after
+        $width = [HomesKZ.Native]::ClientWidth($view.Hwnd)
+        $here = [HomesKZ.Native]::ImageSum($after, $width, $b[0], $b[1], 2) -ne [HomesKZ.Native]::ImageSum($before, $width, $b[0], $b[1], 2)
+        Write-Verbose "pixels changed: $changed; at the bolt: $here"
+    } finally {
+        # Closing the small window closes the other and ends the input.
+        foreach ($w in @(Find-HkzBoltWindow $procId)) { try { Close-HkzWindow $w } catch { Write-Warning "「アンカーボルト」を閉じられませんでした。このまま図をクリックすると基礎が変わるため、画面で閉じてください: $($_.Exception.Message)" } }
+    }
+    Complete-HkzEdit $procId 500
+    return [pscustomobject]@{ Changed = $changed; Here = $here }
+}
+
+# Waits until the status bar has $Status.
+function Wait-HkzStatus([int]$ProcId, [string]$Status) {
+    $null = Find-HkzRetry {
+        $s = @([HomesKZ.Native]::StatusTexts((Get-HkzMainWindow $ProcId).Hwnd, 3000)) -join ' '
+        if (-not $s.Contains($Status)) { throw (New-HkzScreenError "the input 「$Status」 did not start (status bar: $s)") }
+    }
+}
+
+<#
+.SYNOPSIS
+基礎伏図の基礎梁の上に、アンカーボルトを 1 本追加します。
+
+.DESCRIPTION
+基準の点から、基礎梁に沿って Distance mm 離れた所に入れます。図が変わったことを確かめます。基準の点から
+Direction の側に基礎梁が無いと例外になります。既にあるアンカーボルトから 50 mm 以内には入れられません。
+Undo-HkzEdit で図を戻せます。
+
+縦と横の基礎梁だけに対応しています。斜めの基礎梁の上には、画面で入れてください。土台が無くても入ります。
+図の縮尺は 1/100 か、それより大きく（1/50 など）しておきます。
+
+位置はグリッド番号（Get-HkzGridLine）で指定します。モジュールが 910 mm の物件だけに対応しています。
+
+.PARAMETER GridX
+基準の点（柱の位置など）の横のグリッド番号。基礎梁の線の上の点です。整数か半分（41.5 など）にします。半分を
+使うには、図の「グリッド分割」が 1/2 でなければなりません（既定は 1/2）。
+
+.PARAMETER GridY
+基準の点の縦のグリッド番号。
+
+.PARAMETER Direction
+基準の点から見た、図の上での向き: 上、下、左、右。
+
+.PARAMETER Distance
+基準の点からの距離（mm）。
+
+.PARAMETER Kind
+アンカーボルトの種類: M12、M16。
+
+.PARAMETER ProcessId
+HomesKZ2 が複数動いているとき、使うものをプロセスの番号で指定します。
+
+.PARAMETER TimeoutSeconds
+画面ごとに待つ秒数。既定は 60 です。大きな物件で時間切れになるときに増やします。
+
+.OUTPUTS
+GridX、GridY、Direction、Distance、Kind、BoltGridX、BoltGridY（入れたアンカーボルトの位置のグリッド番号）。
+
+.EXAMPLE
+Add-HkzAnchorBolt -GridX 12 -GridY 12 -Direction 右 -Distance 200 -Kind M12
+
+グリッド (12, 12) の柱から、右へ 200 mm の所に M12 を入れます。
+#>
+function Add-HkzAnchorBolt {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('上', '下', '左', '右')]
+        [string]$Direction,
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(0, 9999)]
+        [int]$Distance,
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('M12', 'M16')]
+        [string]$Kind,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    Assert-HkzHalfPoint @($GridX, $GridY)
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "アンカーボルトを追加する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
+    $lock = Enter-HkzLock
+    try {
+        # The beam is clicked a quarter of a grid from the point, off those that cross there.
+        $beam = Get-HkzBoltPlace $GridX $GridY $Direction ($script:GridMm / 4)
+        $at = Get-HkzBoltPlace $GridX $GridY $Direction $Distance
+        $side = $script:BoltDirections[$Direction][2]
+        $half = @(@($GridX, $GridY) | Where-Object { $_ -ne [Math]::Floor($_) }).Count -gt 0
+        $r = Invoke-HkzBoltInput $ProcessId @($beam[0], $beam[1], $GridX, $GridY) $at $TimeoutSeconds {
+            param($small, $view)
+            if ($half) { Assert-HkzHalfGrid (Get-HkzMainWindow $view.ProcessId) }
+            $null = Invoke-HkzButton $small 'ｱﾝｶｰﾎﾞﾙﾄ'
+            $dialog = Find-HkzRetry { $w = @(Find-HkzBoltWindow $view.ProcessId -Entry); if ($w.Count -ne 1) { throw (New-HkzScreenError "expected 1 window アンカーボルト with M12, found $($w.Count)") }; $w[0] } ($TimeoutSeconds * 1000)
+            $radio = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.StartsWith($Kind, [StringComparison]::Ordinal) })
+            if ($radio.Count -ne 1) { throw (New-HkzScreenError "expected 1 radio button '$Kind…' in 'アンカーボルト', found $($radio.Count)") }
+            Set-HkzRadio $dialog $radio[0].Text
+            Set-HkzRadio $dialog $side
+            $e = @(Get-HkzChild $dialog.Hwnd | Where-Object { $_.Visible -and ($_.Class -ceq 'Edit' -or $_.Class -like '*.EDIT.*') })
+            if ($e.Count -ne 1) { throw (New-HkzScreenError "expected 1 edit box (mm) in 'アンカーボルト', found $($e.Count)") }
+            Set-HkzEditText $e[0].Hwnd ([string]$Distance) '距離 (mm)'
+            Wait-HkzStatus $view.ProcessId 'アンカーボルト入力(数値)'
+        }
+        if ($r.Changed -eq 0) { throw (New-Object System.ArgumentException "グリッド ($GridX, $GridY) から${Direction}へ $Distance mm の所にアンカーボルトを入れても、図が変わりませんでした。基準の点の${Direction}の側に、基礎梁が無いと思われます") }
+        if (-not $r.Here) { throw (New-HkzError "アンカーボルトが、グリッド ($GridX, $GridY) から${Direction}へ $Distance mm の所に入りませんでした。基準の点を通る斜めの基礎梁などの上に入ったと思われます。Undo-HkzEdit で元に戻せます") }
+        [pscustomobject]@{ GridX = $GridX; GridY = $GridY; Direction = $Direction; Distance = $Distance; Kind = $Kind; BoltGridX = [Math]::Round($at[0], 3); BoltGridY = [Math]::Round($at[1], 3) }
+    } finally { Exit-HkzLock $lock }
+}
+
+<#
+.SYNOPSIS
+基礎伏図のアンカーボルトを 1 本消します。
+
+.DESCRIPTION
+指定した位置のアンカーボルトを消します。自動配置で入ったものも消せます。図が変わったことを確かめ、その位置に
+無いと例外になります。Undo-HkzEdit で図を戻せます。
+
+図の縮尺が 1/100 のとき、HomesKZ2 は、指定した位置から約 290 mm までのアンカーボルトを消します。指定した位置には
+無く、近くの別のものが消えたときも例外になります。そのときは Undo-HkzEdit で戻してください。ただし、約 100 mm より
+小さい違いは図で見分けられず、例外になりません。図の縮尺は 1/100 か、それより大きく（1/50 など）しておきます。
+
+位置はグリッド番号（Get-HkzGridLine）で指定します。モジュールが 910 mm の物件だけに対応しています。
+
+.PARAMETER GridX
+アンカーボルトの横のグリッド番号。Direction と Distance を付けるときは、Add-HkzAnchorBolt と同じ基準の点です。
+
+.PARAMETER GridY
+その縦のグリッド番号。
+
+.PARAMETER Direction
+基準の点から見た、図の上での向き: 上、下、左、右。Distance と一緒に指定します。
+
+.PARAMETER Distance
+基準の点からの距離（mm）。
+
+.PARAMETER ProcessId
+HomesKZ2 が複数動いているとき、使うものをプロセスの番号で指定します。
+
+.PARAMETER TimeoutSeconds
+画面ごとに待つ秒数。既定は 60 です。大きな物件で時間切れになるときに増やします。
+
+.OUTPUTS
+BoltGridX、BoltGridY（クリックした位置のグリッド番号）。
+
+.EXAMPLE
+Remove-HkzAnchorBolt -GridX 12 -GridY 12 -Direction 右 -Distance 200
+
+グリッド (12, 12) から右へ 200 mm の所のアンカーボルトを消します。
+#>
+function Remove-HkzAnchorBolt {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [double]$GridX,
+        [Parameter(Mandatory = $true)]
+        [double]$GridY,
+        [ValidateSet('上', '下', '左', '右')]
+        [string]$Direction,
+        [ValidateRange(0, 9999)]
+        [int]$Distance,
+        [int]$ProcessId,
+        [ValidateRange(1, 3600)]
+        [int]$TimeoutSeconds = 60
+    )
+    $ErrorActionPreference = 'Stop'
+    if ($PSBoundParameters.ContainsKey('Direction') -ne $PSBoundParameters.ContainsKey('Distance')) { throw (New-Object System.ArgumentException '-Direction と -Distance は、両方を指定するか、両方を省略してください') }
+    if (-not $PSCmdlet.ShouldProcess("HomesKZ2 で開いているデータ", "アンカーボルトを削除する$(Format-HkzArgument $PSBoundParameters)")) { return }
+    $ConfirmPreference = 'None'   # -Confirm was answered: no more questions of the cmdlets below
+    $lock = Enter-HkzLock
+    try {
+        $at = if ($Direction) { Get-HkzBoltPlace $GridX $GridY $Direction $Distance } else { @($GridX, $GridY) }
+        $r = Invoke-HkzBoltInput $ProcessId $at $at $TimeoutSeconds {
+            param($small, $view)
+            $null = Invoke-HkzButton $small '削除'
+            Wait-HkzStatus $view.ProcessId 'アンカーボルト削除'
+        }
+        if ($r.Changed -eq 0) { throw (New-Object System.ArgumentException "グリッド ($([Math]::Round($at[0], 3)), $([Math]::Round($at[1], 3))) に、アンカーボルトがありません") }
+        if (-not $r.Here) { throw (New-HkzError "グリッド ($([Math]::Round($at[0], 3)), $([Math]::Round($at[1], 3))) にはアンカーボルトが無く、近くの別のアンカーボルトが消えたと思われます。Undo-HkzEdit で元に戻せます") }
+        [pscustomobject]@{ BoltGridX = [Math]::Round($at[0], 3); BoltGridY = [Math]::Round($at[1], 3) }
+    } finally { Exit-HkzLock $lock }
+}
+
 # ---------------------------------------------------------------- beams of an IFC file (#26)
 
 # Splits the arguments of a STEP entity, such as "'a',#12,(1.,2.),$,.T.", into
@@ -8886,5 +10010,5 @@ function Get-HkzIfcBeam {
     }
 }
 
-Export-ModuleMember -Function Add-HkzRoof, Add-HkzParapet, Remove-HkzParapet, Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Set-HkzBeamMinDepth, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Add-HkzBeam, Remove-HkzBeam, Set-HkzBeamLevel, Switch-HkzBeamJoint, Get-HkzIfcBeam, Get-HkzColumn, Set-HkzColumnBuckling, Add-HkzColumn, Remove-HkzAtticStorage, Add-HkzBoardWall, Move-HkzOpening, Resize-HkzOpening, Add-HkzDimensionPoint, Set-HkzSiteCondition, Add-HkzHorizontalBrace, Add-HkzAdditionalLoad
+Export-ModuleMember -Function Add-HkzRoof, Add-HkzParapet, Remove-HkzParapet, Open-HkzProject, Import-HkzIfc, Invoke-HkzCalc, Export-HkzReport, Export-HkzPermitReport, Set-HkzDesignerInfo, Set-HkzClearHeight, Close-HkzProject, Save-HkzProject, Export-HkzIfc, Set-HkzLoadSetting, Set-HkzExternalForce, Set-HkzRoofSetting, Set-HkzFoundationSpec, Invoke-HkzAutoInput, Set-HkzBeamMinDepth, Invoke-HkzBeamCalc, Export-HkzBeamReport, Invoke-HkzAllowableStressCalc, Export-HkzAllowableStressReport, Get-HkzGridLine, Remove-HkzBearingWall, Set-HkzBrace, Undo-HkzEdit, Get-HkzBeam, Add-HkzBeam, Remove-HkzBeam, Add-HkzFoundationBeam, Remove-HkzFoundationBeam, Get-HkzFoundation, Set-HkzFoundation, Merge-HkzFoundationSlab, Split-HkzFoundationSlab, Add-HkzAnchorBolt, Remove-HkzAnchorBolt, Set-HkzBeamLevel, Switch-HkzBeamJoint, Get-HkzIfcBeam, Get-HkzColumn, Set-HkzColumnBuckling, Add-HkzColumn, Remove-HkzAtticStorage, Add-HkzBoardWall, Move-HkzOpening, Resize-HkzOpening, Add-HkzDimensionPoint, Set-HkzSiteCondition, Add-HkzHorizontalBrace, Add-HkzAdditionalLoad
 

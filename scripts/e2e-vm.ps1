@@ -31,7 +31,8 @@ logged-on desktop session with Windows PowerShell 5.1. CI cannot run it.
    8. Import-HkzIfc box2.ifc -Storeys 2, box3.ifc -Storeys 3, many3.ifc -Storeys 3
       (its entity table scrolls), each discarding the data before
       then a self-made IFC of 910 mm grids: Add-HkzRoof, Add-HkzParapet (two heights; one over
-      another is refused), Remove-HkzParapet and Undo-HkzEdit
+      another is refused), Remove-HkzParapet and Undo-HkzEdit; and 基礎伏図 one by one (#105):
+      foundation beams, their sizes and reinforcement, slabs merged and split, anchor bolts
    9. Close-HkzProject -DiscardChanges
   10. With -Project3 (a copy of a 3-storey project): Open-HkzProject; the
       calculations of 建築基準法 and 住宅性能表示 and 確認申請 must be refused (HomesKZ2 has
@@ -259,6 +260,41 @@ if ($opened) {
         }
         $null = Invoke-Step 'Remove-HkzParapet' { Remove-HkzParapet -Storey 2 -GridX 13 -GridY 12 }
         $null = Invoke-Step 'Undo-HkzEdit (parapet removed)' { Undo-HkzEdit }
+        # 基礎伏図 one by one (#105): four sides, one across the middle, a slanted one.
+        $null = Invoke-Step 'Add-HkzFoundationBeam' {
+            foreach ($s in @(@(10, 10, 16, 10), @(16, 10, 16, 16), @(16, 16, 10, 16), @(10, 16, 10, 10), @(13, 10, 13, 16), @(11, 16, 10, 15))) {
+                Add-HkzFoundationBeam -GridX $s[0] -GridY $s[1] -ToGridX $s[2] -ToGridY $s[3]
+            }
+        }
+        $refused = {
+            param([string]$Like, [scriptblock]$Body)
+            try { $null = & $Body } catch { if ($_.Exception.Message -notlike $Like) { throw }; return $_.Exception.Message }
+            throw 'it was done'
+        }
+        $null = Invoke-Step 'Add-HkzFoundationBeam over another is refused' { & $refused '*図が変わりませんでした*' { Add-HkzFoundationBeam -GridX 13 -GridY 10 -ToGridX 13 -ToGridY 16 } }
+        $null = Invoke-Step 'Remove-HkzFoundationBeam' { Remove-HkzFoundationBeam -GridX 13 -GridY 12 -ToGridX 13 -ToGridY 13 }
+        $null = Invoke-Step 'Undo-HkzEdit (foundation beam removed)' { Undo-HkzEdit }
+        $null = Invoke-Step 'Get-HkzFoundation' {
+            $r = @((Get-HkzFoundation -GridX 13 -GridY 12.5), (Get-HkzFoundation -GridX 14.5 -GridY 12.5))
+            if ($r[0].Kind -cne '基礎梁' -or $r[1].Kind -cne '底盤') { throw "read as $($r[0].Kind) and $($r[1].Kind)" }
+            $r
+        }
+        $null = Invoke-Step 'Set-HkzFoundation (beam)' { Set-HkzFoundation -GridX 13 -GridY 12.5 -BeamWidth 180 -AboveGroundHeight 350 -TopRebar 3-D16, 2-D13 -BottomRebar 2-D16 -ShearRebar D13 -ShearRebarPitch 200 }
+        $null = Invoke-Step 'Set-HkzFoundation (beam, one row)' { Set-HkzFoundation -GridX 13 -GridY 12.5 -TopRebar 2-D16 }
+        $null = Invoke-Step 'Set-HkzFoundation (slab)' { Set-HkzFoundation -GridX 14.5 -GridY 12.5 -SlabThickness 180 -SlabRebarShort D16 -SlabRebarShortPitch 150 -SlabRebarLongPitch 200 }
+        $null = Invoke-Step 'Set-HkzFoundation of a slab on a beam is refused' { & $refused '*は基礎梁なので*' { Set-HkzFoundation -GridX 13 -GridY 12.5 -SlabAboveGround 60 } }
+        $null = Invoke-Step 'Merge-HkzFoundationSlab' { Merge-HkzFoundationSlab -GridX 11.5 -GridY 12.5 -ToGridX 14.5 -ToGridY 12.5 }
+        $null = Invoke-Step 'Split-HkzFoundationSlab' { Split-HkzFoundationSlab -GridX 11.5 -GridY 12.5 }
+        $null = Invoke-Step 'Split-HkzFoundationSlab again is refused' { & $refused '*合成した底盤の区画がありません*' { Split-HkzFoundationSlab -GridX 11.5 -GridY 12.5 } }
+        foreach ($d in '上', '下', '左', '右') {
+            # From a point on the beam that runs that way.
+            $at = if ($d -ceq '上' -or $d -ceq '下') { @{ GridX = 13; GridY = 12 } } else { @{ GridX = 12; GridY = 10 } }
+            $null = Invoke-Step "Add-HkzAnchorBolt $d" { Add-HkzAnchorBolt @at -Direction $d -Distance 200 -Kind M12 }
+        }
+        $null = Invoke-Step 'Add-HkzAnchorBolt off a beam is refused' { & $refused '*基礎梁が無いと思われます*' { Add-HkzAnchorBolt -GridX 13 -GridY 12 -Direction 右 -Distance 200 -Kind M16 } }
+        $null = Invoke-Step 'Remove-HkzAnchorBolt' { Remove-HkzAnchorBolt -GridX 12 -GridY 10 -Direction 右 -Distance 200 }
+        $null = Invoke-Step 'Remove-HkzAnchorBolt again is refused' { & $refused '*アンカーボルトがありません*' { Remove-HkzAnchorBolt -GridX 12 -GridY 10 -Direction 右 -Distance 200 } }
+        $null = Invoke-Step 'Undo-HkzEdit (anchor bolt removed)' { Undo-HkzEdit }
     }
     # Into the plan of the open (3-storey) data, which becomes 1 storey (#3).
     $null = Invoke-Step 'Import-HkzIfc -IntoCurrentPlan' { Import-HkzIfc -Path (& $fixture 'box.ifc') -IntoCurrentPlan }
