@@ -9111,7 +9111,8 @@ function Get-HkzFoundation {
 なく画面の編集値になります。残りの値は、警告と戻り値で確かめてください。
 
 個別に設定した部位は、後で Set-HkzFoundationSpec を実行しても変わりません。全体の値に戻すには、基礎梁を消して
-入れ直します。Undo-HkzEdit で設定を戻せるかは、確認していません。
+入れ直します。逆に、交差する基礎梁を追加するか底盤の区画を合成すると、設定した値が初期値に戻ることが
+あります。基礎梁の配置と合成を終えてから設定してください。Undo-HkzEdit で設定を戻せます。
 
 位置はグリッド番号（Get-HkzGridLine）で指定します。モジュールが 910 mm の物件だけに対応しています。
 
@@ -9128,8 +9129,8 @@ function Get-HkzFoundation {
 地上高さ Dg（立上りの高さ、mm）。基礎梁と布基礎で使います。
 
 .PARAMETER EmbedmentDepth
-根入れ深さ Df（mm）。基礎梁と布基礎で使います。「地中梁なし」の基礎梁で底盤の底面より深くすると、HomesKZ2 が
-確認を求めるため、変更せずに例外になります。
+根入れ深さ Df（mm）。基礎梁と布基礎で使います。「地中梁なし」の基礎梁で底盤の底面（底盤厚から底盤地上高さを
+引いた深さ）より深くすると、HomesKZ2 が確認を求めるため、変更せずに例外になります。
 
 .PARAMETER FootingWidth
 底盤幅 B（mm）。布基礎で使います。
@@ -9177,9 +9178,9 @@ HomesKZ2 が複数動いているとき、使うものをプロセスの番号�
 設定の後に開き直して読んだ値。Get-HkzFoundation と同じ項目です。
 
 .EXAMPLE
-Set-HkzFoundation -GridX 12.5 -GridY 12 -BeamWidth 180 -EmbedmentDepth 250
+Set-HkzFoundation -GridX 12.5 -GridY 12 -BeamWidth 180 -AboveGroundHeight 400
 
-基礎梁の幅と根入れ深さを変えます。
+基礎梁の幅と地上高さを変えます。
 
 .EXAMPLE
 Set-HkzFoundation -GridX 12.5 -GridY 12 -TopRebar 3-D16, 2-D13 -BottomRebar 3-D16 -ShearRebar D10 -ShearRebarPitch 200
@@ -9258,7 +9259,12 @@ function Set-HkzFoundation {
             $was = (Read-HkzFoundationDialog $f.Dialog $f.Kind).RebarSource
             Set-HkzFoundationDialog $f.Dialog $f.Kind $values $UseCalculated.IsPresent
         } catch { Stop-HkzInputDialog $f.Dialog; throw }
-        Close-HkzInputDialog $f.Dialog $script:ResetNotices $TimeoutSeconds
+        try { Close-HkzInputDialog $f.Dialog $script:ResetNotices $TimeoutSeconds }
+        catch {
+            # The question of a beam 「地中梁なし」 deeper than the slab: answered with キャンセル.
+            if (-not (Test-HkzTextHas $_.Exception.Message '根入れ深さが底盤の底面より深く設定されており')) { throw }
+            throw (New-Object System.ArgumentException "グリッド ($GridX, $GridY) の基礎梁は「地中梁なし」なので、根入れ深さを底盤の底面より深くできません。何も変更していません。地中梁にするときは、画面の「個別設定」で「地中梁」を「あり」にしてください（$(($_.Exception.Message -replace '\s+', '').Trim())）")
+        }
         Complete-HkzEdit $place.ProcId 500
 
         # Read back what HomesKZ2 kept: the input is still on.
