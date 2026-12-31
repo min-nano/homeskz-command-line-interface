@@ -1381,6 +1381,11 @@ Describe 'Add-HkzFoundationBeam and Remove-HkzFoundationBeam (#105)' {
         { & $name -GridX $x1 -GridY $y1 -ToGridX $x2 -ToGridY $y2 -ProcessId 1 } | Should -Throw -ExceptionType ([System.ArgumentException])
     }
 
+    It 'looks for the button through Find-HkzRetry without hiding it' {
+        Mock -ModuleName HomesKZ Get-HkzMainWindow { [pscustomobject]@{ Hwnd = [IntPtr]::Zero } }
+        { & $script:Module { Start-HkzFoundationInput 1 { throw 'no such button' } '基礎梁入力' } } | Should -Throw '*no such button*'
+    }
+
     It '<_> takes a slanted beam and half grid points, then looks for HomesKZ2' -ForEach 'Add-HkzFoundationBeam', 'Remove-HkzFoundationBeam' {
         { & $_ -GridX 10.5 -GridY 12 -ToGridX 12 -ToGridY 13 -ProcessId 1 } | Should -Throw '*HomesKZ2 が起動していません*'
     }

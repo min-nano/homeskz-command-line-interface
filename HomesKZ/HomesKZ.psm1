@@ -8649,10 +8649,11 @@ function Exit-HkzFoundationInput([int]$ProcId, [int]$TimeoutSeconds) {
     } catch { Write-Warning "基礎伏図の入力を終えられませんでした。このまま図をクリックすると基礎が変わるため、画面で別の伏図を表示してください: $($_.Exception.Message)" }
 }
 
-# Shows 基礎伏図 and starts the input of the button $Find (a script block given the
-# main window), told by $Status in the status bar.
-function Start-HkzFoundationInput([int]$ProcId, [scriptblock]$Find, [string]$Status) {
-    $null = Invoke-HkzPress (Find-HkzRetry { & $Find (Get-HkzMainWindow $ProcId) }).Hwnd
+# Shows 基礎伏図 and starts the input of the button $Button (a script block given the
+# main window; not named $Find, the parameter of Find-HkzRetry, which would hide it),
+# told by $Status in the status bar.
+function Start-HkzFoundationInput([int]$ProcId, [scriptblock]$Button, [string]$Status) {
+    $null = Invoke-HkzPress (Find-HkzRetry { & $Button (Get-HkzMainWindow $ProcId) }).Hwnd
     $null = Find-HkzRetry {
         $s = @([HomesKZ.Native]::StatusTexts((Get-HkzMainWindow $ProcId).Hwnd, 3000)) -join ' '
         if (-not $s.Contains($Status)) { throw (New-HkzScreenError "the input 「$Status」 of 基礎伏図 did not start (status bar: $s)") }
