@@ -996,7 +996,8 @@ function Enter-HkzCalcScreen($Main, [int]$TimeoutSeconds, $Calc) {
                     continue
                 }
                 if ($Calc.ContainsKey('Notices') -and @($Calc.Notices | Where-Object { Test-HkzTextHas $msg[0].Text $_ }).Count -gt 0 -and $buttons.Count -eq 1 -and $buttons[0] -ceq 'OK') {
-                    Write-Verbose "$($msg[0].Text) -> OK"
+                    # What was reset is told; the missing 構造区画 are not needed here.
+                    if (Test-HkzTextHas $msg[0].Text $script:SectionNotice) { Write-Verbose "$($msg[0].Text) -> OK" } else { Write-Warning ($msg[0].Text -replace '\s+', ' ') }
                     try { $null = Invoke-HkzButton $msg[0] 'OK' } catch { Write-Verbose "could not answer: $_" }
                     continue
                 }
@@ -1895,6 +1896,8 @@ function Complete-HkzEdit([int]$ProcId, [int]$Ms = 1500, [string[]]$Also = @()) 
         $pressed[$w.Hwnd] = [DateTime]::UtcNow
         # The caution of a storey without stairs is about the data: told once.
         if ($tries[$w.Hwnd] -eq 1 -and (Test-HkzTextHas $Text $script:StairNotice)) { Write-Warning (Get-HkzWindowText $w) }
+        # So is what the edit reset (the undo does not bring the results back).
+        if ($tries[$w.Hwnd] -eq 1 -and @($script:EditNotices | Where-Object { Test-HkzTextHas $Text $_ }).Count -gt 0) { Write-Warning (Get-HkzWindowText $w) }
         Write-Verbose "$Text -> OK ($($w.Title))"
         try { $null = Invoke-HkzButton $w 'OK' } catch { Write-Verbose "could not press OK: $_" }
         Set-Variable -Name deadline -Scope 1 -Value ([DateTime]::UtcNow.AddMilliseconds($Ms))
@@ -8944,11 +8947,12 @@ function Invoke-HkzFoundationClick($View, [int[]]$Point, [int]$TimeoutSeconds) {
     $unread = 0
     $last = $false
     while ($true) {
-        # After 5 s, once more when HomesKZ2 answers: it may have been busy with the click.
+        # After 5 s, 1.5 s more once HomesKZ2 answers: it may have been busy with the click.
         if ([DateTime]::UtcNow -ge $deadline) {
-            if ($last) { return }
-            $last = $true
+            # Not while a message waits to be read (below).
+            if ($last -and $unread -eq 0) { return }
             if (-not [HomesKZ.Native]::Idle($View.Hwnd, $TimeoutSeconds * 1000)) { throw (New-HkzError 'クリックの後、図が応答しません（HomesKZ2 が処理中です）。終わるのを待って、開いた窓を画面で閉じてから、-TimeoutSeconds を増やしてやり直してください') }
+            if (-not $last) { $last = $true; $deadline = [DateTime]::UtcNow.AddMilliseconds(1500) }
         }
         $w = @(Get-HkzTopWindow -ProcessId $View.ProcessId | Where-Object { $script:FoundationWindows.Contains($_.Title) -and [HomesKZ.Native]::IsWindowVisible($_.Hwnd) })
         if ($w.Count -gt 0) { return $w[0] }
@@ -9350,16 +9354,21 @@ function Invoke-HkzSlabInput([int]$ProcessId, [string]$Button, [string]$Status, 
         $p = $clicks[0]
         [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
         $before = Get-HkzPlanImage $view
+        $picked = $null
         for ($i = 0; $i -lt $clicks.Count; $i++) {
             Send-HkzPlanStep $view $clicks[$i] $TimeoutSeconds
             if ($i + 1 -eq $clicks.Count) { break }
             # The slab picked first turns dark red (docs/survey-results.md 58): without one, the
             # next click would be the first, and its color taken for the change.
             [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
-            if ((Compare-HkzPlanImage $before (Get-HkzPlanImage $view)) -eq 0) { throw (New-Object System.ArgumentException "グリッド ($($Points[2 * $i]), $($Points[2 * $i + 1])) に底盤の区画がありません。何も変更していません") }
+            $picked = Get-HkzPlanImage $view
+            if ((Compare-HkzPlanImage $before $picked) -eq 0) { throw (New-Object System.ArgumentException "グリッド ($($Points[2 * $i]), $($Points[2 * $i + 1])) に底盤の区画がありません。何も変更していません") }
         }
         [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
-        $changed = Compare-HkzPlanImage $before (Get-HkzPlanImage $view)
+        $after = Get-HkzPlanImage $view
+        $changed = Compare-HkzPlanImage $before $after
+        # As with only the first slab picked: the last click did nothing.
+        if ($null -ne $picked) { $changed = [Math]::Min($changed, (Compare-HkzPlanImage $picked $after)) }
         Write-Verbose "pixels changed: $changed"
     } finally { Exit-HkzFoundationInput $procId $TimeoutSeconds }
     return $changed
