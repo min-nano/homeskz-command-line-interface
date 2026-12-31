@@ -9434,12 +9434,12 @@ function Get-HkzBoltPlace([double]$X, [double]$Y, [string]$Direction, [double]$D
     return @(($X + $d[0] * $Distance / $script:GridMm), ($Y + $d[1] * $Distance / $script:GridMm))
 }
 
-# The windows titled 「アンカーボルト」: with $Entry the one with the heading 種類, else the
+# The windows titled 「アンカーボルト」: with $Entry the one with the radio button M12, else the
 # one with the buttons ｱﾝｶｰﾎﾞﾙﾄ and 削除.
 function Find-HkzBoltWindow([int]$ProcId, [switch]$Entry) {
     return @(Get-HkzTopWindow -Title 'アンカーボルト' -ProcessId $ProcId | Where-Object {
             $_.Title -ceq 'アンカーボルト' -and [HomesKZ.Native]::IsWindowVisible($_.Hwnd) -and
-            (@(Get-HkzChild $_.Hwnd | Where-Object { (Test-HkzLabel $_) -and $_.Text.Trim() -ceq '種類' }).Count -gt 0) -eq $Entry.IsPresent
+            (@(Get-HkzChild $_.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text.StartsWith('M12', [StringComparison]::Ordinal) }).Count -gt 0) -eq $Entry.IsPresent
         })
 }
 
@@ -9553,7 +9553,7 @@ function Add-HkzAnchorBolt {
             param($small, $view, $clicks)
             if ($half) { Assert-HkzHalfGrid (Get-HkzMainWindow $view.ProcessId) }
             $null = Invoke-HkzButton $small 'ｱﾝｶｰﾎﾞﾙﾄ'
-            $dialog = Find-HkzRetry { $w = @(Find-HkzBoltWindow $view.ProcessId -Entry); if ($w.Count -ne 1) { throw (New-HkzScreenError "expected 1 window アンカーボルト with 種類, found $($w.Count)") }; $w[0] }
+            $dialog = Find-HkzRetry { $w = @(Find-HkzBoltWindow $view.ProcessId -Entry); if ($w.Count -ne 1) { throw (New-HkzScreenError "expected 1 window アンカーボルト with M12, found $($w.Count)") }; $w[0] }
             $r = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.StartsWith($Kind, [StringComparison]::Ordinal) })
             if ($r.Count -ne 1) { throw (New-HkzScreenError "expected 1 radio button '$Kind…' in 'アンカーボルト', found $($r.Count)") }
             Set-HkzRadio $dialog $r[0].Text
