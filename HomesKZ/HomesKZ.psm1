@@ -281,8 +281,8 @@ function Invoke-HkzPress([IntPtr]$Hwnd) {
 
 # Runs $Find until it returns without an error, for up to $script:FindWaitMs: a
 # window can be shown before its buttons and panels are made. Throws its last error.
-function Find-HkzRetry([scriptblock]$Find) {
-    $deadline = [DateTime]::UtcNow.AddMilliseconds($script:FindWaitMs)
+function Find-HkzRetry([scriptblock]$Find, [int]$FindMs = $script:FindWaitMs) {
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($FindMs)
     while ($true) {
         try { return (& $Find) }
         catch { if ([DateTime]::UtcNow -gt $deadline) { throw } }
@@ -7901,7 +7901,7 @@ function Enter-HkzFramingPlan($Main, [string]$Plan, [int]$TimeoutSeconds) {
 # sent while one is open is lost). $script:PlanClicked tells a caller that
 # catches its error whether the click was sent.
 $script:PlanClicked = $false
-function Send-HkzPlanClick($View, [int[]]$Point) {
+function Send-HkzPlanClick($View, [int[]]$Point, [int]$WaitSeconds = 5) {
     $script:PlanClicked = $false
     if (-not [HomesKZ.Native]::Idle($View.Hwnd, 5000)) { throw (New-HkzError '図が応答しません（HomesKZ2 が処理中です）。終わるのを待ち、図や設定が途中まで変わっていないかを確かめてから、やり直してください') }
     $m = @(Get-HkzMessage $View.ProcessId)
@@ -7909,7 +7909,7 @@ function Send-HkzPlanClick($View, [int[]]$Point) {
     if ($m.Count -gt 0) { throw (New-HkzError "$($script:MessageOverDrawing): $($m[0].Text)") }
     $script:PlanClicked = $true
     [HomesKZ.Native]::PostClick($View.Hwnd, $Point[0], $Point[1])
-    if (-not [HomesKZ.Native]::Idle($View.Hwnd, 5000)) { throw (New-HkzError 'クリックの後、図が応答しません（HomesKZ2 が処理中です）。終わるのを待って、図を確かめてください') }
+    if (-not [HomesKZ.Native]::Idle($View.Hwnd, $WaitSeconds * 1000)) { throw (New-HkzError 'クリックの後、図が応答しません（HomesKZ2 が処理中です）。終わるのを待って、図を確かめてください') }
 }
 
 # The value of the heading $Head of $Window (「樹種名」 and the like of
@@ -8916,8 +8916,7 @@ function Assert-HkzSameView([int]$ProcId, $View, [string]$Message = '入力の�
 # Clicks $Point while ［個別設定］ is on and returns the window that opens, or nothing
 # if none does within 5 s of HomesKZ2 answering again (it can take more than 0.35 s).
 function Invoke-HkzFoundationClick($View, [int[]]$Point, [int]$TimeoutSeconds) {
-    Send-HkzPlanClick $View $Point
-    if (-not [HomesKZ.Native]::Idle($View.Hwnd, $TimeoutSeconds * 1000)) { throw (New-HkzError "クリックの後、HomesKZ2 が $TimeoutSeconds 秒以内に応答しませんでした。「個別設定」の窓が開いていれば画面で閉じてから、-TimeoutSeconds を増やしてやり直してください") }
+    Send-HkzPlanClick $View $Point $TimeoutSeconds
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     $unread = 0
     while ([DateTime]::UtcNow -lt $deadline) {
@@ -9499,7 +9498,7 @@ function Invoke-HkzBoltInput([int]$ProcessId, [double[]]$Points, [double[]]$Bolt
     $clicks = @(for ($i = 0; $i -lt $n; $i += 2) { , (Get-HkzPlanSpanPoint $view $Points[$i] $Points[$i + 1]) })
     try {
         $null = Invoke-HkzPress (Find-HkzRetry { Get-HkzButtonLoose (Get-HkzMainWindow $procId) 'アンカーボルト' }).Hwnd
-        $small = Find-HkzRetry { $w = @(Find-HkzBoltWindow $procId); if ($w.Count -ne 1) { throw (New-HkzScreenError "expected 1 window アンカーボルト, found $($w.Count)") }; $w[0] }
+        $small = Find-HkzRetry { $w = @(Find-HkzBoltWindow $procId); if ($w.Count -ne 1) { throw (New-HkzScreenError "expected 1 window アンカーボルト, found $($w.Count)") }; $w[0] } ($TimeoutSeconds * 1000)
         $null = & $Work $small $view
         Assert-HkzSameView $procId $view
         $p = $clicks[0]
@@ -9609,7 +9608,7 @@ function Add-HkzAnchorBolt {
             param($small, $view)
             if ($half) { Assert-HkzHalfGrid (Get-HkzMainWindow $view.ProcessId) }
             $null = Invoke-HkzButton $small 'ｱﾝｶｰﾎﾞﾙﾄ'
-            $dialog = Find-HkzRetry { $w = @(Find-HkzBoltWindow $view.ProcessId -Entry); if ($w.Count -ne 1) { throw (New-HkzScreenError "expected 1 window アンカーボルト with M12, found $($w.Count)") }; $w[0] }
+            $dialog = Find-HkzRetry { $w = @(Find-HkzBoltWindow $view.ProcessId -Entry); if ($w.Count -ne 1) { throw (New-HkzScreenError "expected 1 window アンカーボルト with M12, found $($w.Count)") }; $w[0] } ($TimeoutSeconds * 1000)
             $radio = @(Get-HkzChild $dialog.Hwnd | Where-Object { (Test-HkzButton $_) -and $_.Text -and $_.Text.StartsWith($Kind, [StringComparison]::Ordinal) })
             if ($radio.Count -ne 1) { throw (New-HkzScreenError "expected 1 radio button '$Kind…' in 'アンカーボルト', found $($radio.Count)") }
             Set-HkzRadio $dialog $radio[0].Text
