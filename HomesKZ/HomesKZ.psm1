@@ -8672,12 +8672,26 @@ function Exit-HkzFoundationInput([int]$ProcId, [int]$TimeoutSeconds) {
 
 # Shows 基礎伏図 with no input going on and returns the main window. One left on (by the
 # user, with a point picked perhaps) would take the first click as its second: it is ended.
+# A window of its settings open is the user's: refused first.
 function Enter-HkzFoundationScreen([int]$ProcessId, [int]$TimeoutSeconds) {
-    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:FoundationScreen
-    if ((@([HomesKZ.Native]::StatusTexts($main.Hwnd, 3000)) -join ' ') -notmatch '点入力|点指示|BOXで囲んだ') { return $main }
+    $main = Get-HkzMainWindow $ProcessId
+    foreach ($t in @($script:FoundationWindows.Keys) + 'アンカーボルト') { Assert-HkzNotOpen $main.ProcessId $t }
+    $main = Enter-HkzCalcScreen $main $TimeoutSeconds $script:FoundationScreen
+    if (-not (Test-HkzFoundationInput $main.ProcessId)) { return $main }
     Write-Verbose 'an input of 基礎伏図 was on: ended'
     Exit-HkzFoundationInput $main.ProcessId $TimeoutSeconds
-    return (Get-HkzMainWindow $main.ProcessId)
+    if (Test-HkzFoundationInput $main.ProcessId) { throw (New-HkzError '基礎伏図で前の入力が続いていて、終えられませんでした。何も変更していません。画面で別の伏図を表示してから、もう一度実行してください') }
+    return (Enter-HkzCalcScreen (Get-HkzMainWindow $main.ProcessId) $TimeoutSeconds $script:FoundationScreen)
+}
+
+# Whether an input that waits for a click is on, from the status bar; throws if it cannot be read.
+function Test-HkzFoundationInput([int]$ProcId) {
+    $s = Find-HkzRetry {
+        $t = @([HomesKZ.Native]::StatusTexts((Get-HkzMainWindow $ProcId).Hwnd, 3000)) -join ' '
+        if (-not $t.Trim()) { throw (New-HkzScreenError 'cannot read the status bar of 基礎伏図') }
+        $t
+    }
+    return ($s -match '点入力|点指示|BOXで囲んだ')
 }
 
 # Shows 基礎伏図 and starts the input of the button $Button (a script block given the
@@ -8905,7 +8919,6 @@ $script:FoundationEditOnly = @('TopRebar', 'BottomRebar', 'ShearRebarPitch', 'Sl
 function Open-HkzFoundationAt([int]$ProcessId, [double]$X, [double]$Y, [int]$TimeoutSeconds, [hashtable]$Place) {
     $main = Enter-HkzFoundationScreen $ProcessId $TimeoutSeconds
     Assert-HkzModule $main
-    foreach ($t in $script:FoundationWindows.Keys) { Assert-HkzNotOpen $main.ProcessId $t }
     $view = Show-HkzPlanPoint $main $X $Y $TimeoutSeconds
     $point = Get-HkzPlanPoint $view $X $Y
     $Place.ProcId = $main.ProcessId
@@ -8929,7 +8942,14 @@ function Invoke-HkzFoundationClick($View, [int[]]$Point, [int]$TimeoutSeconds) {
     Send-HkzPlanClick $View $Point $TimeoutSeconds
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     $unread = 0
-    while ([DateTime]::UtcNow -lt $deadline) {
+    $last = $false
+    while ($true) {
+        # After 5 s, once more when HomesKZ2 answers: it may have been busy with the click.
+        if ([DateTime]::UtcNow -ge $deadline) {
+            if ($last) { return }
+            $last = $true
+            if (-not [HomesKZ.Native]::Idle($View.Hwnd, $TimeoutSeconds * 1000)) { throw (New-HkzError 'クリックの後、図が応答しません（HomesKZ2 が処理中です）。終わるのを待って、開いた窓を画面で閉じてから、-TimeoutSeconds を増やしてやり直してください') }
+        }
         $w = @(Get-HkzTopWindow -ProcessId $View.ProcessId | Where-Object { $script:FoundationWindows.Contains($_.Title) -and [HomesKZ.Native]::IsWindowVisible($_.Hwnd) })
         if ($w.Count -gt 0) { return $w[0] }
         $m = @(Get-HkzMessage $View.ProcessId)
@@ -9114,7 +9134,7 @@ function Get-HkzFoundation {
         $f = Open-HkzFoundationAt $ProcessId $GridX $GridY $TimeoutSeconds $place
         try {
             if ($f.Kind -ceq '独立基礎') { throw (New-Object System.ArgumentException "グリッド ($GridX, $GridY) は独立基礎です。独立基礎には対応していません") }
-            $read = Read-HkzFoundationDialog $f.Dialog $f.Kind
+            $read = Find-HkzRetry { Read-HkzFoundationDialog $f.Dialog $f.Kind }
         } finally { Stop-HkzInputDialog $f.Dialog }
         ConvertTo-HkzFoundation $GridX $GridY $read
     } finally {
@@ -9281,7 +9301,7 @@ function Set-HkzFoundation {
         $f = Open-HkzFoundationAt $ProcessId $GridX $GridY $TimeoutSeconds $place
         try {
             if ($kinds -cnotcontains $f.Kind) { throw (New-Object System.ArgumentException "グリッド ($GridX, $GridY) は$($f.Kind)なので、指定した項目（$($values.Keys -join ', ')）は設定できません。何も変更していません") }
-            $was = (Read-HkzFoundationDialog $f.Dialog $f.Kind).RebarSource
+            $was = (Find-HkzRetry { Read-HkzFoundationDialog $f.Dialog $f.Kind }).RebarSource
             Set-HkzFoundationDialog $f.Dialog $f.Kind $values $UseCalculated.IsPresent
         } catch { Stop-HkzInputDialog $f.Dialog; throw }
         try { Close-HkzInputDialog $f.Dialog $script:ResetNotices $TimeoutSeconds }
@@ -9296,7 +9316,7 @@ function Set-HkzFoundation {
         Assert-HkzSameView $place.ProcId $f.View '設定の後に図が動いたため、値が残ったかを確かめられませんでした。値は変わっています。Get-HkzFoundation で確かめてください'
         $dialog = Invoke-HkzFoundationClick $f.View $f.Point $TimeoutSeconds
         if (-not $dialog) { throw (New-HkzError '設定の後に「個別設定」が開かず、値が残ったかを確かめられませんでした。Get-HkzFoundation で確かめてください') }
-        try { $kept = Read-HkzFoundationDialog $dialog $script:FoundationWindows[$dialog.Title] } finally { Stop-HkzInputDialog $dialog }
+        try { $kept = Find-HkzRetry { Read-HkzFoundationDialog $dialog $script:FoundationWindows[$dialog.Title] } } finally { Stop-HkzInputDialog $dialog }
         $bad = @()
         if ($kept.Kind -cne $f.Kind) { $bad += "開き直すと$($kept.Kind)でした" }
         foreach ($k in $values.Keys) { if ((@($kept[$k]) -join ', ') -cne (@($values[$k]) -join ', ')) { $bad += "${k} が「$(@($kept[$k]) -join ', ')」" } }
@@ -9499,7 +9519,6 @@ function Invoke-HkzBoltInput([int]$ProcessId, [double[]]$Points, [double[]]$Bolt
     $main = Enter-HkzFoundationScreen $ProcessId $TimeoutSeconds
     $procId = $main.ProcessId
     Assert-HkzModule $main
-    Assert-HkzNotOpen $procId 'アンカーボルト'
     $n = $Points.Count
     # The bolt too: the change is looked for in the part of the drawing shown.
     $view = Show-HkzPlanPoint $main (($Points[$n - 2] + $Bolt[0]) / 2) (($Points[$n - 1] + $Bolt[1]) / 2) $TimeoutSeconds -Ends ($Points + $Bolt)
