@@ -47,9 +47,6 @@ function New-HkzScreenError([string]$Detail) {
     return (New-HkzError "HomesKZ2 の画面を操作できませんでした。画面で、開いている設定の窓やメッセージを閉じ、図や設定が途中まで変わっていないかを確かめてから、やり直してください（docs/tools.md「困ったとき」。詳細: $Detail）")
 }
 
-# The start information of HomesKZ2.exe opening one project file. The command
-# line must be exactly "<exe>" "<path>": a trailing space breaks HomesKZ2, and
-# Start-Process in Windows PowerShell 5.1 appends one.
 # Warns in the middle of an operation on the screen: -WarningAction Stop must not leave
 # it half done, so the text is written and the operation goes on.
 function Write-HkzNotice([string]$Text) {
@@ -57,6 +54,9 @@ function Write-HkzNotice([string]$Text) {
     if ($WarningPreference -eq 'Stop') { Write-Warning $flat -WarningAction Continue } else { Write-Warning $flat }
 }
 
+# The start information of HomesKZ2.exe opening one project file. The command
+# line must be exactly "<exe>" "<path>": a trailing space breaks HomesKZ2, and
+# Start-Process in Windows PowerShell 5.1 appends one.
 function New-HkzStartInfo([string]$Exe, [string]$Path) {
     $si = New-Object System.Diagnostics.ProcessStartInfo
     $si.FileName = $Exe
