@@ -6,10 +6,10 @@
 > [!IMPORTANT]
 > - **非公式のプロジェクトです。** 株式会社インテグラルとは関係がなく、同社の承認や支援を受けていません。本ツールに関するお問い合わせを同社へ送らないでください。
 > - **ホームズ君構造EX は同梱していません。** 利用者ご自身が正規にライセンスを受けた製品を、その使用許諾の範囲で使用してください。
-> - **ネイティブ形式（.HK5）の解析・リバースエンジニアリングは行いません。** 本ツールは画面の操作（UI Automation / MSAA）と、製品が備える IFC の読込・帳票の出力機能のみを使用します。
+> - **ネイティブ形式（.HK5）の読み書きも、製品のプログラムの解析（逆コンパイル・逆アセンブルなど）も行いません。** 本ツールは画面の操作（UI Automation / MSAA）と、製品が備える IFC の読込・帳票の出力機能のみを使用します。
 > - 開発中です。まだできないことは [ロードマップ](docs/roadmap.md) にあります。計算結果と帳票の内容は、必ず設計者が確認してください。
 
-English: An unofficial PowerShell module for Integral's HomesKZ (ホームズ君構造EX) structural design software on Windows. It drives the application through UI Automation; it does not include HomesKZ and does not parse its native file format. You need your own licensed copy. Documentation is mainly in Japanese; issues and pull requests in English are welcome.
+English: An unofficial PowerShell module for Integral's HomesKZ (ホームズ君構造EX) structural design software on Windows. It drives the application through UI Automation; it does not include HomesKZ and does not read or write its native file format. You need your own licensed copy. Documentation is mainly in Japanese; issues and pull requests in English are welcome.
 
 ## できること
 
