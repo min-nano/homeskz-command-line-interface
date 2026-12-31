@@ -8657,6 +8657,11 @@ $script:FoundationScreen.Button = $null
 # Ends the input going on in 基礎伏図 and shows 基礎伏図 again. 「元に戻す」 stays. The notices
 # that come late, before and after, are closed. Never throws: the caller may be throwing.
 function Exit-HkzFoundationInput([int]$ProcId, [int]$TimeoutSeconds) {
+    # A window of ［個別設定］ that opened after the wait would keep the input on.
+    foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcId | Where-Object { $script:FoundationWindows.Contains($_.Title) -and [HomesKZ.Native]::IsWindowVisible($_.Hwnd) })) {
+        Write-Warning "遅れて開いた「$($w.Title)」を、変更せずに閉じます"
+        Stop-HkzInputDialog $w
+    }
     try { Complete-HkzEdit $ProcId 500 } catch { Write-Warning $_.Exception.Message }
     try {
         $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcId) $TimeoutSeconds $script:FoundationAway
@@ -8897,7 +8902,7 @@ function Open-HkzFoundationAt([int]$ProcessId, [double]$X, [double]$Y, [int]$Tim
     # The guide 「基礎梁、基礎底盤、独立基礎をクリックしてください。」 (布基礎: 「基礎梁、独立基礎を…」).
     Start-HkzRoofInput ([pscustomobject]@{ Main = $main; Window = $main }) '個別設定' '基礎個別設定' 0 '独立基礎をクリックしてください'
     Assert-HkzSameView $main.ProcessId $view
-    $dialog = Invoke-HkzFoundationClick $view $point
+    $dialog = Invoke-HkzFoundationClick $view $point $TimeoutSeconds
     if (-not $dialog) { throw (New-Object System.ArgumentException "基礎伏図のグリッド ($X, $Y) に、基礎梁も底盤もありません") }
     return [pscustomobject]@{ Dialog = $dialog; Kind = $script:FoundationWindows[$dialog.Title]; View = $view; Point = $point }
 }
@@ -8909,9 +8914,10 @@ function Assert-HkzSameView([int]$ProcId, $View, [string]$Message = '入力の�
 }
 
 # Clicks $Point while ［個別設定］ is on and returns the window that opens, or nothing
-# if none does within 5 s (it can take more than 0.35 s).
-function Invoke-HkzFoundationClick($View, [int[]]$Point) {
+# if none does within 5 s of HomesKZ2 answering again (it can take more than 0.35 s).
+function Invoke-HkzFoundationClick($View, [int[]]$Point, [int]$TimeoutSeconds) {
     Send-HkzPlanClick $View $Point
+    if (-not [HomesKZ.Native]::Idle($View.Hwnd, $TimeoutSeconds * 1000)) { throw (New-HkzError "クリックの後、HomesKZ2 が $TimeoutSeconds 秒以内に応答しませんでした。「個別設定」の窓が開いていれば画面で閉じてから、-TimeoutSeconds を増やしてやり直してください") }
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     $unread = 0
     while ([DateTime]::UtcNow -lt $deadline) {
@@ -9279,7 +9285,7 @@ function Set-HkzFoundation {
 
         # Read back what HomesKZ2 kept: the input is still on.
         Assert-HkzSameView $place.ProcId $f.View '設定の後に図が動いたため、値が残ったかを確かめられませんでした。値は変わっています。Get-HkzFoundation で確かめてください'
-        $dialog = Invoke-HkzFoundationClick $f.View $f.Point
+        $dialog = Invoke-HkzFoundationClick $f.View $f.Point $TimeoutSeconds
         if (-not $dialog) { throw (New-HkzError '設定の後に「個別設定」が開かず、値が残ったかを確かめられませんでした。Get-HkzFoundation で確かめてください') }
         try { $kept = Read-HkzFoundationDialog $dialog $script:FoundationWindows[$dialog.Title] } finally { Stop-HkzInputDialog $dialog }
         $bad = @()
@@ -9312,7 +9318,19 @@ function Invoke-HkzSlabInput([int]$ProcessId, [string]$Button, [string]$Status, 
     try {
         Start-HkzRoofInput ([pscustomobject]@{ Main = $main; Window = $main }) $Button $Status 0 $Guide
         Assert-HkzSameView $procId $view
-        $changed = Send-HkzRoofClick $view $clicks
+        $p = $clicks[0]
+        [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
+        $before = Get-HkzPlanImage $view
+        for ($i = 0; $i -lt $clicks.Count; $i++) {
+            Send-HkzPlanStep $view $clicks[$i]
+            if ($i + 1 -eq $clicks.Count) { break }
+            # The slab picked first turns dark red (docs/survey-results.md 58): without one, the
+            # next click would be the first, and its color taken for the change.
+            [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
+            if ((Compare-HkzPlanImage $before (Get-HkzPlanImage $view)) -eq 0) { throw (New-Object System.ArgumentException "グリッド ($($Points[2 * $i]), $($Points[2 * $i + 1])) に底盤の区画がありません。何も変更していません") }
+        }
+        [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
+        $changed = Compare-HkzPlanImage $before (Get-HkzPlanImage $view)
         Write-Verbose "pixels changed: $changed"
     } finally { Exit-HkzFoundationInput $procId $TimeoutSeconds }
     return $changed
@@ -9616,8 +9634,8 @@ function Add-HkzAnchorBolt {
 無いと例外になります。Undo-HkzEdit で図を戻せます。
 
 図の縮尺が 1/100 のとき、HomesKZ2 は、指定した位置から約 290 mm までのアンカーボルトを消します。指定した位置には
-無く、近くの別のものが消えたときも例外になります。そのときは Undo-HkzEdit で戻してください。図の縮尺は
-1/100 か、それより大きく（1/50 など）しておきます。
+無く、近くの別のものが消えたときも例外になります。そのときは Undo-HkzEdit で戻してください。ただし、約 100 mm より
+小さい違いは図で見分けられず、例外になりません。図の縮尺は 1/100 か、それより大きく（1/50 など）しておきます。
 
 位置はグリッド番号（Get-HkzGridLine）で指定します。モジュールが 910 mm の物件だけに対応しています。
 
