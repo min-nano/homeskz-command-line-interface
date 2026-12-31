@@ -7234,11 +7234,11 @@ $script:WallTable = @{ Width = 216; Height = 273; Head = 25; Row = 15; Shown = 1
 # One click of an input of several points on the drawing $View: waits until
 # HomesKZ2 answers, then closes the reset notices and throws on any other
 # message (Complete-HkzEdit), so that the next click is not lost.
-function Send-HkzPlanStep($View, [int[]]$Point) {
+function Send-HkzPlanStep($View, [int[]]$Point, [int]$WaitSeconds = 5) {
     # What came late from the click before: a notice is answered, another
     # message closed and thrown (the click would be refused, the message left open).
     Complete-HkzEdit $View.ProcessId 300
-    Send-HkzPlanClick $View $Point
+    Send-HkzPlanClick $View $Point $WaitSeconds
     if (-not [HomesKZ.Native]::Idle($View.Hwnd, 10000)) { throw (New-HkzError 'クリックの後、HomesKZ2 が応答しません。終わるのを待って、図を確かめてください') }
     Complete-HkzEdit $View.ProcessId
 }
@@ -8670,6 +8670,16 @@ function Exit-HkzFoundationInput([int]$ProcId, [int]$TimeoutSeconds) {
     } catch { Write-Warning "基礎伏図の入力を終えられませんでした。このまま図をクリックすると基礎が変わるため、画面で別の伏図を表示してください: $($_.Exception.Message)" }
 }
 
+# Shows 基礎伏図 with no input going on and returns the main window. One left on (by the
+# user, with a point picked perhaps) would take the first click as its second: it is ended.
+function Enter-HkzFoundationScreen([int]$ProcessId, [int]$TimeoutSeconds) {
+    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:FoundationScreen
+    if ((@([HomesKZ.Native]::StatusTexts($main.Hwnd, 3000)) -join ' ') -notmatch '点入力|点指示|BOXで囲んだ') { return $main }
+    Write-Verbose 'an input of 基礎伏図 was on: ended'
+    Exit-HkzFoundationInput $main.ProcessId $TimeoutSeconds
+    return (Get-HkzMainWindow $main.ProcessId)
+}
+
 # Shows 基礎伏図 and starts the input of the button $Button (a script block given the
 # main window; not named $Find, the parameter of Find-HkzRetry, which would hide it),
 # told by $Status in the status bar.
@@ -8686,7 +8696,7 @@ function Start-HkzFoundationInput([int]$ProcId, [scriptblock]$Button, [string]$S
 # both taken while the input is on (the foundation beams are red then) with the
 # pointer at the same place.
 function Invoke-HkzFoundationSpan([int]$ProcessId, [scriptblock]$Find, [string]$Status, [double[]]$Span, [int]$TimeoutSeconds) {
-    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:FoundationScreen
+    $main = Enter-HkzFoundationScreen $ProcessId $TimeoutSeconds
     $procId = $main.ProcessId
     Assert-HkzModule $main
     if (@($Span | Where-Object { $_ -ne [Math]::Floor($_) }).Count -gt 0) { Assert-HkzHalfGrid $main }
@@ -8698,7 +8708,7 @@ function Invoke-HkzFoundationSpan([int]$ProcessId, [scriptblock]$Find, [string]$
         Assert-HkzSameView $procId $view
         [HomesKZ.Native]::PostMove($view.Hwnd, $to[0], $to[1])
         $before = Get-HkzPlanImage $view
-        foreach ($p in @($from, $to)) { Send-HkzPlanStep $view $p }
+        foreach ($p in @($from, $to)) { Send-HkzPlanStep $view $p $TimeoutSeconds }
         [HomesKZ.Native]::PostMove($view.Hwnd, $to[0], $to[1])
         $changed = Compare-HkzPlanImage $before (Get-HkzPlanImage $view)
         Write-Verbose "pixels changed: $changed"
@@ -8893,7 +8903,7 @@ $script:FoundationEditOnly = @('TopRebar', 'BottomRebar', 'ShearRebarPitch', 'Sl
 # Point (for a second click). The input stays on: the caller ends it with
 # Exit-HkzFoundationInput. $Place.ProcId is set once it may be on.
 function Open-HkzFoundationAt([int]$ProcessId, [double]$X, [double]$Y, [int]$TimeoutSeconds, [hashtable]$Place) {
-    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:FoundationScreen
+    $main = Enter-HkzFoundationScreen $ProcessId $TimeoutSeconds
     Assert-HkzModule $main
     foreach ($t in $script:FoundationWindows.Keys) { Assert-HkzNotOpen $main.ProcessId $t }
     $view = Show-HkzPlanPoint $main $X $Y $TimeoutSeconds
@@ -9307,7 +9317,7 @@ function Set-HkzFoundation {
 # An input of ［べた基礎合成］ or ［解除］ on its line ($Button): the message $Guide (OK), the
 # status $Status, a click on each of $Points (x1, y1, …). Returns the pixels that changed.
 function Invoke-HkzSlabInput([int]$ProcessId, [string]$Button, [string]$Status, [string]$Guide, [double[]]$Points, [int]$TimeoutSeconds) {
-    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:FoundationScreen
+    $main = Enter-HkzFoundationScreen $ProcessId $TimeoutSeconds
     $procId = $main.ProcessId
     Assert-HkzModule $main
     if (@(Get-HkzChild $main.Hwnd | Where-Object { (Test-HkzButton $_) -and ($_.Text -replace '\s', '') -ceq 'べた基礎合成' }).Count -eq 0) { throw (New-Object System.ArgumentException '基礎伏図に［べた基礎合成］がありません。底盤の区画の合成と解除は、基礎形式がべた基礎の物件だけで使えます') }
@@ -9321,7 +9331,7 @@ function Invoke-HkzSlabInput([int]$ProcessId, [string]$Button, [string]$Status, 
         [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
         $before = Get-HkzPlanImage $view
         for ($i = 0; $i -lt $clicks.Count; $i++) {
-            Send-HkzPlanStep $view $clicks[$i]
+            Send-HkzPlanStep $view $clicks[$i] $TimeoutSeconds
             if ($i + 1 -eq $clicks.Count) { break }
             # The slab picked first turns dark red (docs/survey-results.md 58): without one, the
             # next click would be the first, and its color taken for the change.
@@ -9486,7 +9496,7 @@ function Assert-HkzBoltScale([double]$PixelsPerGrid) {
 # the window, which ends the input. Returns Changed (the pixels that changed) and Here
 # (whether the drawing changed at the bolt: HomesKZ2 takes what is near the click).
 function Invoke-HkzBoltInput([int]$ProcessId, [double[]]$Points, [double[]]$Bolt, [int]$TimeoutSeconds, [scriptblock]$Work) {
-    $main = Enter-HkzCalcScreen (Get-HkzMainWindow $ProcessId) $TimeoutSeconds $script:FoundationScreen
+    $main = Enter-HkzFoundationScreen $ProcessId $TimeoutSeconds
     $procId = $main.ProcessId
     Assert-HkzModule $main
     Assert-HkzNotOpen $procId 'アンカーボルト'
@@ -9505,7 +9515,7 @@ function Invoke-HkzBoltInput([int]$ProcessId, [double[]]$Points, [double[]]$Bolt
         $b = Get-HkzPlanSpanPoint $view $Bolt[0] $Bolt[1]
         [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
         $before = Get-HkzPlanImage $view
-        foreach ($q in $clicks) { Send-HkzPlanStep $view $q }
+        foreach ($q in $clicks) { Send-HkzPlanStep $view $q $TimeoutSeconds }
         [HomesKZ.Native]::PostMove($view.Hwnd, $p[0], $p[1])
         $after = Get-HkzPlanImage $view
         $changed = Compare-HkzPlanImage $before $after
