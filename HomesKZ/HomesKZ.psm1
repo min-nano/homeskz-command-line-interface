@@ -8665,6 +8665,8 @@ $script:FoundationScreen.Button = $null
 # Ends the input going on in 基礎伏図 and shows 基礎伏図 again. 「元に戻す」 stays. The notices
 # that come late, before and after, are closed. Only warns when it fails: the caller may be throwing.
 function Exit-HkzFoundationInput([int]$ProcId, [int]$TimeoutSeconds) {
+    # A warning must not stop the cleaning up half way.
+    if ($WarningPreference -eq 'Stop') { $WarningPreference = 'Continue' }
     # A window of ［個別設定］ that opened after the wait would keep the input on.
     foreach ($w in @(Get-HkzTopWindow -ProcessId $ProcId | Where-Object { $script:FoundationWindows.Contains($_.Title) -and [HomesKZ.Native]::IsWindowVisible($_.Hwnd) })) {
         Write-Warning "遅れて開いた「$($w.Title)」を、変更せずに閉じます"
