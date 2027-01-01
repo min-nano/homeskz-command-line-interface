@@ -11,5 +11,5 @@ software this project operates.
 This repository contains no part of HomesKZ. Using this project requires a
 licensed copy of HomesKZ, used under its own license terms. This project
 operates HomesKZ only through its user interface and documented file import
-and export functions; it does not read, write, or reverse-engineer the
-native project file format.
+and export functions; it does not read or write the native project file
+format, and it does not decompile or disassemble HomesKZ.
